@@ -13,6 +13,10 @@ from app.commerce_taxonomy import FAMILIES as FAMILIES
 from app.search_models import ProductFilters
 from app.storefronts import StorefrontID
 
+ACTIVE_TASK_LIMIT = 5
+ARCHIVED_TASK_LIMIT = 20
+TASK_LIMIT = ACTIVE_TASK_LIMIT + ARCHIVED_TASK_LIMIT
+
 FieldName = Literal[
     "query",
     "need",
@@ -98,7 +102,7 @@ class IntentPlan(BaseModel):
     changes: list[Change] = Field(default_factory=list, max_length=20)
     requests: list[TaskRequest] = Field(default_factory=list, max_length=5)
     positions: list[int] = Field(default_factory=list, max_length=5)
-    task_id: int | None = Field(default=None, ge=1, le=5)
+    task_id: int | None = Field(default=None, ge=1, le=TASK_LIMIT)
     feedback: Literal["like", "dislike"] | None = None
     cheaper_than_reference: StrictBool = False
     interpretation: SearchInterpretation | None = None
@@ -148,11 +152,22 @@ class ShoppingTask(BaseModel):
         }
 
 
+class PendingSearch(BaseModel):
+    message: str = Field(max_length=4000)
+    plan: IntentPlan
+
+
 class ShoppingState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: Literal[1] = 1
     storefront_id: StorefrontID | None = None
-    tasks: list[ShoppingTask] = Field(default_factory=list, max_length=5)
+    tasks: list[ShoppingTask] = Field(default_factory=list, max_length=ACTIVE_TASK_LIMIT)
+    archived_tasks: list[ShoppingTask] = Field(
+        default_factory=list, max_length=ARCHIVED_TASK_LIMIT, exclude_if=lambda tasks: not tasks
+    )
+    pending_request: PendingSearch | None = Field(
+        default=None, exclude_if=lambda pending: pending is None
+    )
     active_task_id: int | None = None
     pending_question: str = ""
     pending_kind: str = ""
@@ -162,9 +177,19 @@ class ShoppingState(BaseModel):
     def active(self):
         return next((task for task in self.tasks if task.id == self.active_task_id), None)
 
+    def add_task(self):
+        last_id = max((task.id for task in [*self.tasks, *self.archived_tasks]), default=0)
+        task = ShoppingTask(id=last_id + 1)
+        self.tasks.append(task)
+        return task
+
 
 def preference_view(state):
-    value = state.model_dump(mode="json", exclude={"tasks"})
+    value = state.model_dump(mode="json", exclude={"tasks", "archived_tasks", "pending_request"})
+    if state.archived_tasks:
+        value["archived_tasks"] = [
+            {"id": task.id, "query": task.query} for task in state.archived_tasks
+        ]
     value["tasks"] = [
         dict(
             task.model_dump(mode="json", exclude={"shown", "last_search", "seen_ids"}),

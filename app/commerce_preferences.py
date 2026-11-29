@@ -353,6 +353,20 @@ def apply_changes(task, plan, message, *, storefront_id=None):
             "evidence": message,
             "source": "user_numeric_comparator",
         }
+    free_from = re.findall(r"\b(?:parabens?|sulphates?|sulfates?)[ -]free\b", message, re.I)
+    if (
+        len(free_from) == 1
+        and plan.recommendation_requested is not False
+        and not negated(free_from[0], message)
+        and not any(change.field == "attribute.material_type_free" for change in plan.changes)
+    ):
+        literal = free_from[0]
+        fields["attributes"]["material_type_free"] = literal
+        task.sources["attribute.material_type_free"] = {
+            "value": literal,
+            "evidence": literal,
+            "source": "user",
+        }
     if (
         plan.recommendation_requested is not False
         and re.search(r"fragrance[ -]free", normalized(message))

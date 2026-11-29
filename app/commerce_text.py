@@ -65,7 +65,9 @@ def number_text(text):
 def amounts(text):
     return {
         Decimal(value)
-        for value in re.findall(r"(?<!\w)[+-]?\d+(?:\.\d{1,2})?(?![\w.])", number_text(text))
+        for value in re.findall(
+            r"(?<![\w.])[+-]?\d+(?:\.\d{1,2})?(?!\w|\.\d|,\d)", number_text(text)
+        )
     }
 
 
@@ -112,7 +114,7 @@ def task_matches(task, message):
 
 def budget_overrides(message):
     text = number_text(message)
-    number = r"\$?\s*(\d+(?:\.\d{1,2})?)(?![\d.])"
+    number = r"\$?\s*(\d+(?:\.\d{1,2})?)(?!\d|\.\d|,\d)"
     result = {}
     for pattern, key, step in [
         (r"(?:under|below|less than)\s*" + number, "max_price", Decimal("-0.01")),
@@ -132,6 +134,33 @@ def budget_overrides(message):
     if match:
         result.update(min_price=match.group(1), max_price=match.group(2))
     return result
+
+
+def bundle_request(text):
+    """Recognize a named kit followed by a literal list of required products."""
+    match = re.fullmatch(
+        r"\s*(?:(?:please |i (?:want|need) |show me |find(?: me)? |recommend |suggest |looking for )+)?"
+        r"(?:(?:a|an|the) )?(?P<goal>[\w -]+?\b(?:kit|set|bundle))\s+"
+        r"(?:with|including|containing|that includes)\s+(?P<contents>.+?)"
+        r"(?:\s+(?:under|below|up to|at most|less than)\s*\$?\s*\d+(?:\.\d{1,2})?(?:\s+USD)?)?[.!?]?\s*",
+        text,
+        re.I,
+    )
+    if (
+        not match
+        or len(matching_families(match["goal"])) != 1
+        or re.search(r"\b(?:not|no|without|compare|does|is|are|which)\b", match["goal"], re.I)
+    ):
+        return None
+    contents = match["contents"]
+    items = re.split(r"\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+", contents, flags=re.I)
+    components = [re.sub(r"^(?:a|an|the)\s+", "", item, flags=re.I) for item in items]
+    if not 2 <= len(components) <= 5 or any(
+        not any(term.casefold() == item.casefold() for _, _, _, term in product_mentions(item))
+        for item in components
+    ):
+        return None
+    return match["goal"], contents, components
 
 
 def can_clear(field, quote):
@@ -163,7 +192,7 @@ def can_clear(field, quote):
 
 
 def reference_positions(message, count):
-    text = re.sub(r"\btask\s+[1-5]\b", "", normalized(message))
+    text = re.sub(r"\btask\s+\d+\b", "", normalized(message))
     values = []
     for word, end in (("two", 2), ("three", 3), ("four", 4), ("five", 5)):
         if "first " + word in text:

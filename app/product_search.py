@@ -5,6 +5,7 @@ import re
 import time
 
 from app.catalog import CatalogError, connect_database
+from app.commerce_text import bundle_request
 from app.embedding_text import contract
 from app.embeddings import EmbeddingSettings, create_embedder, query_vector
 from app.listing_explanations import concern_evidence
@@ -108,6 +109,37 @@ def listing_evidence(record, query):
     return evidence
 
 
+def bundle_evidence(record, components):
+    """Require a listing statement that names every requested included item."""
+    fields = [("/title", record["title"])]
+    for name in ("features", "description"):
+        fields.extend(
+            zip(record["content_source_fields"][name], record["content"][name], strict=True)
+        )
+    for field, text in fields:
+        for clause in re.split(r"[!;?\n]|\.(?=\s|$)", text):
+            contents = re.search(
+                r"\b(?:includes?|contains?|comes with|consists of)\s*:?\s*(.{1,280})$", clause, re.I
+            )
+            if (
+                contents
+                and not re.search(
+                    r"\b(?:not|no|never|without|except|sold separately|or|free of)\b", clause, re.I
+                )
+                and all(
+                    re.search(r"\b" + re.escape(component) + r"(?:s|es)?\b", contents[1], re.I)
+                    for component in components
+                )
+            ):
+                return {
+                    "field": field,
+                    "text": contents.group(),
+                    "matching_terms": components,
+                    "status": "listing_excerpt",
+                }
+    return None
+
+
 def search_catalog(
     db,
     request,
@@ -204,10 +236,14 @@ def search_catalog(
             (pinned["import_id"], [item[0] for item in fused]),
         ).fetchall()
     )
+    bundle = bundle_request(request.product_goal)
     for product_id, ranking in fused:
         record = records[product_id]
         if not category_allowed(record.get("category"), request.filters.storefront_id):
             raise CatalogError("Catalog category does not match the requested storefront")
+        contents = bundle_evidence(record, bundle[2]) if bundle else None
+        if bundle and not contents:
+            continue
         evidence = concern_evidence(record, request.concerns)
         if candidate_texts is not None:
             candidate_texts[product_id] = rerank_document(record)
@@ -223,7 +259,8 @@ def search_catalog(
                 "image_urls": record["image_urls"][:3],
                 "selected_observation": record["selected_observation"],
                 "ranking": ranking,
-                "listing_evidence": listing_evidence(record, request.query),
+                "listing_evidence": ([contents] if contents else [])
+                + listing_evidence(record, request.query),
                 "concern_evidence": evidence,
                 "listing_quality": listing_quality(record, request, evidence),
                 "variant_metadata": {

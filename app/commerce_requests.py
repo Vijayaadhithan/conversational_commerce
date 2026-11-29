@@ -4,10 +4,25 @@ import re
 
 from app.commerce_errors import IntentError, PreferenceConflict
 from app.commerce_models import Change, TaskRequest
-from app.commerce_text import FOREIGN_CURRENCY, amounts, evidence_ok, product_mentions
+from app.commerce_text import (
+    FOREIGN_CURRENCY,
+    amounts,
+    budget_overrides,
+    bundle_request,
+    evidence_ok,
+    product_mentions,
+)
+
+EACH_BUDGET = re.compile(
+    r"(?P<budget>\b(?:under|below|up to|at most|less than|(?:within (?:my|our|a) )?budget of)\s*\$?\s*\d+(?:\.\d{1,2})?(?:\s+USD)?)"
+    r"\s+(?:each|apiece|per (?:item|product))[.!?]?\s*\Z",
+    re.I,
+)
 
 
 def split_product_requests(message):
+    if bundle_request(message):
+        return []
     mentions = product_mentions(message)
     if len(mentions) < 2:
         return []
@@ -111,13 +126,29 @@ def multi_requests(plan, message):
         raise PreferenceConflict(
             "Please send each product's requirements in a separate message so I can keep all the details."
         )
-    # Shared constraints need a scope decision, not an arbitrary per-item allocation.
+    # Scope is explicit for a trailing per-item price. Match planner evidence
+    # against the original clauses before attaching the price to earlier items.
+    per_item = EACH_BUDGET.search(message)
+    shared_price = per_item["budget"] if per_item else ""
+    if per_item and (
+        re.search(FOREIGN_CURRENCY, message, re.I)
+        or budget_overrides(message[: per_item.start()])
+        or len(budget_overrides(shared_price)) != 1
+    ):
+        raise PreferenceConflict(
+            "Should I use the per-item limit for every product, or keep the separately stated prices?"
+        )
+    scope_text = message[: per_item.start()] if per_item else message
     if re.search(
-        r"\b(?:both|each|all|total|combined|together|between them|respectively)\b", message, re.I
+        r"\b(?:both|each|total|combined|together|between them|respectively|per item|per product|apiece)\b|\ball (?:of them|for|under)\b",
+        scope_text,
+        re.I,
     ):
         raise PreferenceConflict(
             "I can keep each product in a separate shopping task. Please specify the budget and requirements for each product; I won't assume how a shared requirement or total budget should be split."
         )
+    if shared_price:
+        clauses[-1] = clauses[-1][: clauses[-1].rfind(shared_price)].rstrip()
     clauses, shared_need = shared_need_context(plan, message, clauses)
     if any(len(clause) > 500 for clause in clauses):
         raise PreferenceConflict("Please send each product's requirements in a separate message.")
@@ -131,19 +162,45 @@ def multi_requests(plan, message):
             and evidence_ok(change.evidence, shared_need)
         )
 
+    def per_item_price_change(change):
+        return (
+            bool(shared_price)
+            and change.field == "max_price"
+            and evidence_ok(change.evidence, message)
+            and (
+                evidence_ok(change.evidence, shared_price)
+                or evidence_ok(shared_price, change.evidence)
+            )
+        )
+
     # Models can put the first product in top-level changes and later ones in
     # requests, or emit requests out of order. Scope by verified source evidence,
     # never array position, and keep every explicitly named product clause.
     requests = [TaskRequest(evidence=clause) for clause in clauses]
     assigned = set()
     for proposal in plan.requests:
-        targets = [i for i, clause in enumerate(clauses) if evidence_ok(proposal.evidence, clause)]
+        targets = [
+            i
+            for i, clause in enumerate(clauses)
+            if evidence_ok(proposal.evidence, clause)
+            or (
+                per_item is not None
+                and i == len(clauses) - 1
+                and evidence_ok(proposal.evidence, clause + " " + per_item.group().strip())
+            )
+        ]
         if len(targets) != 1 or targets[0] in assigned:
             raise IntentError("Product request omitted or overlapped part of a clause")
         index = targets[0]
         assigned.add(index)
-        requests[index].changes.extend(change.model_copy(deep=True) for change in proposal.changes)
+        requests[index].changes.extend(
+            change.model_copy(deep=True)
+            for change in proposal.changes
+            if not per_item_price_change(change)
+        )
     for change in plan.changes:
+        if per_item_price_change(change):
+            continue
         if shared_change(change):
             for request in requests:
                 request.changes.append(change.model_copy(deep=True))
@@ -172,33 +229,32 @@ def multi_requests(plan, message):
         # Preserve unextracted relevance text, without copying price constraints
         # into long-lived concerns (which would become stale on budget changes).
         if not any(change.field == "need" for change in request.changes):
-            remainder = request.evidence
-            remainder = re.sub(
+            mentions = product_mentions(request.evidence)
+            covered = [change.evidence for change in request.changes]
+            if mentions:
+                covered.append(mentions[0][3])
+            split_at = [
                 r"\b(?:under|below|less than|up to|at most|over|more than|at least|budget(?: is| of)?)\s*\$?\s*\d+(?:\.\d+)?(?:\s*(?:USD|dollars))?",
-                " ",
-                remainder,
-                flags=re.I,
-            )
-            for change in request.changes:
-                remainder = re.sub(re.escape(change.evidence), " ", remainder, flags=re.I)
-            for _, _, _, term in product_mentions(request.evidence):
-                remainder = re.sub(re.escape(term), " ", remainder, flags=re.I)
-            remainder = re.sub(
-                r"\b(?:i|a|an|the|need|want|please|show|recommend|suggest|find|get|me|also|for|and|now|instead)\b",
-                " ",
-                remainder,
-                flags=re.I,
-            ).strip(" ,.;")
-            if remainder.strip():
-                # A residual phrase is only used if it remains an actual quote.
-                if not evidence_ok(remainder, request.evidence):
-                    raise IntentError(
-                        "Some product requirements were not extracted; supply separate literal changes"
-                    )
-                request.changes.append(Change(field="need", value=remainder, evidence=remainder))
+                *(re.escape(term) for term in sorted(covered, key=len, reverse=True)),
+            ]
+            for part in re.split("|".join(split_at), request.evidence, flags=re.I):
+                literal = re.sub(
+                    r"^(?:(?:i|a|an|the|need|want|please|show|recommend|suggest|find|get|me|also|for|and|now|instead)\b\s*)+",
+                    "",
+                    part.strip(" ,.;?!"),
+                    flags=re.I,
+                ).strip(" ,.;?!")
+                if literal:
+                    request.changes.append(Change(field="need", value=literal, evidence=literal))
         request.changes = list(
             {(c.field, c.value, c.evidence): c for c in request.changes}.values()
         )
         if len(request.changes) > 20:
             raise IntentError("Too many preference changes for one task")
+        if shared_price:
+            request.evidence += " " + shared_price
+            if len(request.evidence) > 500:
+                raise PreferenceConflict(
+                    "Please send each product's requirements in a separate message."
+                )
     return requests

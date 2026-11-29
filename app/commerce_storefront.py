@@ -7,7 +7,7 @@ from app.commerce_errors import IntentError, PreferenceConflict, ScopeConflict
 from app.commerce_intent import filter_edit_plan
 from app.commerce_models import IntentPlan, ShoppingState
 from app.commerce_requests import multi_requests
-from app.commerce_text import evidence_ok, negated, product_mentions
+from app.commerce_text import bundle_request, evidence_ok, negated, product_mentions
 from app.search_models import ProductSearchRequest
 from app.search_normalization import normalize_search
 from app.storefronts import FAMILY_STOREFRONT, STOREFRONTS, category_allowed, filters_allowed
@@ -22,6 +22,9 @@ def clarification(state: ShoppingState, message: str) -> tuple[ShoppingState, di
 
 
 def request_sections(text: str) -> list[str]:
+    bundle = bundle_request(text)
+    if bundle:
+        text = bundle[0]
     return list(
         dict.fromkeys(
             FAMILY_STOREFRONT[family]
@@ -51,6 +54,7 @@ def route_request(
         "smalltalk",
         "answer",
         "feedback",
+        "switch_task",
     }:
         return None
     if plan.recommendation_requested is False and plan.requested_storefront is None:
@@ -101,7 +105,7 @@ def handle_storefront_turn(
     if any(
         not filters_allowed(task.filters, scope)
         or any(not category_allowed(row.get("category"), scope) for row in task.shown)
-        for task in state.tasks
+        for task in [*state.tasks, *state.archived_tasks]
     ):
         raise CatalogError("Saved shopping state does not match its storefront")
     routed = route_request(state, plan, message)

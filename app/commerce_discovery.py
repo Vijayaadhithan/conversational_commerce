@@ -99,6 +99,12 @@ def preference_question(task):
 
 def no_results_reply(task, more=False):
     """Offer an explicit next step using the actual constraints; never relax them."""
+    bundle = task.sources.get("bundle_contents")
+    if bundle:
+        return (
+            f"I couldn't verify {'another' if more else 'a'} {task.query} that lists "
+            f"{bundle['value']} and meets your requirements. Would you like me to look for the items separately?"
+        )
     prefix = f"I found no {'unseen ' if more else ''}{task.query} listings matching all your saved requirements. "
     if more:
         return (

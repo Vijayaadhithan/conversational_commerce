@@ -13,6 +13,8 @@ ALIASES = {
     "garment": "clothing",
     "garments": "clothing",
     "comfy": "comfortable",
+    "scruber": "scrub",
+    "scrubber": "scrub",
 }
 
 

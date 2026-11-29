@@ -16,6 +16,7 @@ from app.commerce_preferences import (
 )
 from app.commerce_text import (
     FOREIGN_CURRENCY,
+    bundle_request,
     evidence_ok,
     matching_families,
     negated,
@@ -62,6 +63,16 @@ def update_task(state, plan, message, old_pending):
     except PreferenceConflict as exc:
         return state, question(state, str(exc), "budget_conflict")
     reconcile_concerns(proposed, plan, message)
+    bundle = bundle_request(message)
+    if bundle and normalized(bundle[0]) == normalized(proposed.query):
+        proposed.sources["bundle_contents"] = {
+            "goal": bundle[0],
+            "value": bundle[1],
+            "items": bundle[2],
+            "evidence": message,
+        }
+    elif proposed.query != task.query:
+        proposed.sources.pop("bundle_contents", None)
     if (
         old_pending == "preference_detail"
         and re.search(r"\b(?:i mean|by that i mean)\b", message, re.I)

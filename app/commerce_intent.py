@@ -2,15 +2,68 @@
 
 import re
 
-from app.commerce_models import FAMILIES, Change, IntentPlan
+from app.commerce_models import FAMILIES, TASK_LIMIT, Change, IntentPlan
 from app.commerce_recipients import recipient_evidence
 from app.commerce_text import (
+    bundle_request,
     evidence_ok,
     matching_families,
     normalized,
     number_text,
     product_mentions,
 )
+
+
+def short_product_goal(message):
+    """A short product phrase can carry its modifier and explicit budget into search."""
+    match = re.fullmatch(
+        r"\s*(?:(?:now |also |please |show me |find(?: me)? |i (?:also )?(?:want|need) |recommend )+)?"
+        r"(?:an? |the )?(?P<goal>[\w-]+(?:\s+[\w-]+){0,5}?)"
+        r"(?:\s+(?:under|below|up to|at most|less than)\s*\$\s*\d+(?:\.\d{1,2})?)?[.!?]?\s*",
+        message,
+        re.I,
+    )
+    if not match:
+        return None
+    goal = match["goal"]
+    mentions = product_mentions(goal)
+    if (
+        len(mentions) == 1
+        and mentions[0][1] == len(goal)
+        and not re.search(
+            r"\b(?:no|not|without|avoid|remove|delete|ignore|compare|why|is|are|does|would|which|how|what|back|return|than|instead|same|different|and|for|need|want)\b",
+            goal,
+            re.I,
+        )
+    ):
+        return goal
+    return None
+
+
+def catalog_request_plan(message):
+    if len(message) > 500:
+        return None
+    bundle = bundle_request(message)
+    if bundle:
+        goal = bundle[0]
+    else:
+        lookup = re.fullmatch(
+            r"\s*(?:are (.+?) (?:products? )?available|do you (?:have|carry|list) (.+?))[?!.]?\s*",
+            message,
+            re.I,
+        )
+        if not lookup:
+            return None
+        goal = short_product_goal(lookup[1] or lookup[2])
+        if not goal:
+            return None
+    return IntentPlan(
+        intent="search",
+        scope="shopping",
+        evidence=message,
+        recommendation_requested=True,
+        changes=[Change(field="query", value=goal, evidence=goal)],
+    )
 
 
 def fill_explicit_goal(plan, message):
@@ -35,8 +88,9 @@ def fill_explicit_goal(plan, message):
         r"\b(?:" + "|".join(re.escape(term) for term in terms) + r")\w*", message, re.I
     )
     if match:
+        goal = short_product_goal(message) or match.group()
         plan.changes = [change for change in plan.changes if change.field != "query"]
-        plan.changes.append(Change(field="query", value=match.group(), evidence=match.group()))
+        plan.changes.append(Change(field="query", value=goal, evidence=goal))
 
 
 def budget_refinement_plan(state, message):
@@ -113,7 +167,7 @@ def filter_edit_plan(message):
     # Explicit, task-scoped preference edits from the composer use the same
     # validation and search as a spoken refinement. Preserve case in sizes.
     edit = re.fullmatch(
-        r"For task ([1-5]), (remove|set) (maximum price|minimum price|color|size|material|style|scent)"
+        r"For task ([1-9]\d{0,2}), (remove|set) (maximum price|minimum price|color|size|material|style|scent)"
         r"(?: to (.{1,120}))?",
         message,
         re.I,
@@ -121,7 +175,7 @@ def filter_edit_plan(message):
     if edit:
         task_id, verb, label, value = edit.groups()
         label = label.casefold()
-        if (verb.casefold() == "remove") == (value is None):
+        if int(task_id) <= TASK_LIMIT and (verb.casefold() == "remove") == (value is None):
             field = {"maximum price": "max_price", "minimum price": "min_price"}.get(
                 label, "attribute." + label
             )
@@ -140,17 +194,40 @@ def filter_edit_plan(message):
     return None
 
 
+def archive_task_number(message):
+    match = re.fullmatch(
+        r"(?:please )?(?:archive|close|finish) task ([1-9]\d{0,2})",
+        normalized(message).rstrip(".!"),
+    )
+    return int(match[1]) if match else None
+
+
+def return_task_name(message):
+    match = re.fullmatch(
+        r"(?:please )?(?:back|return|resume)(?: to)? (?:the )?([\w -]+)",
+        normalized(message).rstrip(".!?"),
+    )
+    if match and (product_mentions(match[1]) or re.fullmatch(r"task [1-9]\d{0,2}", match[1])):
+        return match[1]
+    return None
+
+
 def direct_plan(message):
     text = normalized(message).rstrip(".!?")
     edit = filter_edit_plan(message)
     if edit:
         return edit
+    catalog = catalog_request_plan(message)
+    if catalog:
+        return catalog
+    if archive_task_number(message):
+        return IntentPlan(intent="preferences", evidence=message)
     if simple_budget_requests(message):
         return IntentPlan(intent="search", evidence=message, recommendation_requested=True)
     # UI actions carry an explicit task suffix. Route only otherwise complete
     # inspection/navigation commands; free-form requirements still use the planner.
-    scoped = re.fullmatch(r"(.+) (?:for|in) task ([1-5])", text)
-    if scoped:
+    scoped = re.fullmatch(r"(.+) (?:for|in) task ([1-9]\d{0,2})", text)
+    if scoped and int(scoped.group(2)) <= TASK_LIMIT:
         proposal = direct_plan(scoped.group(1))
         if (
             proposal
@@ -170,9 +247,7 @@ def direct_plan(message):
     action = None
     if re.fullmatch(r"(?:please )?(?:start over|reset|forget my preferences|new search)", text):
         action = "reset"
-    elif re.fullmatch(
-        r"(?:please )?(?:back|return) to (?:the )?[\w -]+", text
-    ) and product_mentions(text):
+    elif return_task_name(message):
         action = "switch_task"
     elif text in {"show options", "show me options"}:
         action = "search"

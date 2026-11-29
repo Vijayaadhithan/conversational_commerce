@@ -2,6 +2,7 @@
 
 import re
 
+from app.commerce_text import bundle_request
 from app.storefronts import STOREFRONTS
 
 
@@ -41,6 +42,15 @@ def filter_sql(filters):
                 "regexp_replace(lower(p.attributes #>> ARRAY[%s,'value']), '[^a-z]', '', 'g') = ANY(%s)"
             )
             values.extend((key, [canonical, canonical + "s"]))
+        elif key == "material_type_free" and (
+            ingredient := re.fullmatch(r"(paraben|sul(?:ph|f)ate)s?[ -]free", value, re.I)
+        ):
+            # Catalog tags can use spaces, hyphens or comma-separated claims.
+            token = "sul(ph|f)ate" if ingredient[1].lower() != "paraben" else "paraben"
+            clauses.append("p.attributes #>> ARRAY[%s,'value'] ~* %s")
+            values.extend(
+                (key, r"(^|[,;|][[:space:]]*)" + token + r"s?[- ]+free([[:space:]]*[,;|]|$)")
+            )
         else:
             clauses.append("lower(p.attributes #>> ARRAY[%s,'value'])=lower(%s)")
             values.extend((key, value))
@@ -59,6 +69,18 @@ def product_goal_sql(goal):
     Title/type wording is required, with description/features allowed for facial
     moisturizer aliases. This is textual listing support, not suitability inference.
     """
+    bundle = bundle_request(goal)
+    if bundle:
+        full_text = "concat_ws(' ', p.title, p.document #>> '{content,features}', p.document #>> '{content,description}')"
+        conditions = ["p.title ~* %s", *[full_text + " ~* %s" for _ in bundle[2]]]
+        values = [
+            r"\m(sets?|kits?|bundles?)\M",
+            *(r"\m" + component + r"(s|es)?\M" for component in bundle[2]),
+        ]
+        if re.search(r"\btravel[- ]size\b", bundle[0], re.I):
+            conditions.append(full_text + " ~* %s")
+            values.append(r"\mtravel[- ]siz(e|ed)\M")
+        return " AND " + " AND ".join(conditions), values
     rules = [
         (r"\brazor blades?\b", r"\m(blades?|cartridges?|refills?)\M"),
         (r"\blipsticks?\b", r"\mlipsticks?\M"),
@@ -73,6 +95,8 @@ def product_goal_sql(goal):
         (r"\bnecklaces?\b", r"\mnecklaces?\M"),
         (r"\bserum\b", r"\mserums?\M"),
         (r"\bsunscreen\b", r"\msunscreens?\M"),
+        (r"\b(?:face|facial) masks?\b", r"\m(face|facial|skin|sheet|clay) (masks?|masques?)\M"),
+        (r"\b(?:face|facial) scrubs?\b", r"\m(face|facial) scrubs?\M"),
         (r"\b(?:perfume|cologne)\b", r"\m(perfumes?|cologne|eau de parfum|eau de toilette)\M"),
     ]
     identity = "concat_ws(' ', p.title, p.attributes #>> '{product_type,value}')"
@@ -83,6 +107,12 @@ def product_goal_sql(goal):
             values.append(pattern)
             break
     full_text = "concat_ws(' ', p.title, p.document #>> '{content,features}', p.document #>> '{content,description}')"
+    if re.search(r"\bmaternity\b", goal, re.I):
+        clauses.append("p.title ~* %s")
+        values.append(r"\m(maternity|pregnancy|pregnant)\M")
+    if re.search(r"\bcharcoal\b.*\b(?:face|facial) masks?\b", goal, re.I):
+        clauses.append(full_text + " ~* %s")
+        values.append(r"\mcharcoal\M")
     # Product names can describe a container/accessory or a different use entirely.
     if re.search(r"\blipsticks?\b", goal, re.I):
         clauses.append("(p.title) !~* %s")

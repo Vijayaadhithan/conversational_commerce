@@ -14,6 +14,7 @@ from app.commerce_errors import IntentError
 from app.commerce_feedback import rejected_ids, resolved_positions
 from app.commerce_replies import (
     card_reply,
+    compare_prices,
     explain_products,
     fragrance_reply,
     recommendation_reply,
@@ -64,13 +65,16 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
                 else ""
             )
             direct_answer = fragrance_reply(selected, message) if plan.intent == "answer" else None
+            display = (
+                compare_prices(selected, positions)
+                if state.storefront_id and plan.intent == "compare"
+                else card_reply(
+                    selected, compare=plan.intent == "compare", compact=plan.intent == "compare"
+                )
+            )
             return state, {
                 "action": plan.intent,
-                "reply": note
-                + (direct_answer + "\n\n" if direct_answer else "")
-                + card_reply(
-                    selected, compare=plan.intent == "compare", compact=plan.intent == "compare"
-                ),
+                "reply": note + (direct_answer + "\n\n" if direct_answer else "") + display,
                 "products": selected,
                 "search": task.last_search,
                 "snapshot_changed": changed,
@@ -196,6 +200,10 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
             "query_size",
         )
     product_goal = task.query
+    bundle = task.sources.get("bundle_contents")
+    if bundle:
+        product_goal = f"{bundle['goal']} with {bundle['value']}"
+        query = f"{product_goal} {task.need}".strip()
     if re.search(r"\bpockets?\b", task.need, re.I) and not negated("pockets", task.need):
         product_goal += " with pockets"
     request = ProductSearchRequest(
@@ -235,7 +243,9 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
     if not products:
         reply = no_results_reply(task, more=plan.intent == "more")
     else:
-        reply = recommendation_reply(task, products, plan)
+        reply = recommendation_reply(
+            task, products, plan, cards_in_ui=bool(state.storefront_id), message=message
+        )
     return state, {
         "action": "recommend",
         "reply": reply,

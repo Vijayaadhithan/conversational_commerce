@@ -4,6 +4,7 @@ import re
 from copy import deepcopy
 from decimal import Decimal
 
+from app.commerce_text import budget_overrides
 from app.listing_explanations import concern_evidence, concern_reasons
 
 
@@ -60,7 +61,7 @@ def concise_reasons(row):
     return list(dict.fromkeys(reasons))
 
 
-def recommendation_reply(task, products, plan):
+def recommendation_reply(task, products, plan, *, cards_in_ui=False, message=""):
     """Useful grounded wording remains available even when model writing fails."""
     count = len(products)
     opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} for {task.query}"
@@ -69,7 +70,20 @@ def recommendation_reply(task, products, plan):
         opening = "I've left out the options you rejected. " + opening
     elif plan.feedback == "like":
         opening = "I've saved the options you liked. " + opening
-    if task.filters.max_price is not None:
+    elif plan.intent == "more":
+        opening = f"I found {count} more {'option' if count == 1 else 'options'} for {task.query}."
+    new_price = any(
+        change.field == "max_price" for change in plan.changes
+    ) or "max_price" in budget_overrides(message)
+    if plan.intent in {"refine", "cheaper"} and task.filters.max_price is not None and new_price:
+        size = (
+            task.filters.attributes.get("size")
+            if not any(change.field == "attribute.size" for change in plan.changes)
+            else None
+        )
+        change = f"I updated the maximum to ${task.filters.max_price:.2f}"
+        opening = change + (f" and kept size {size}. " if size else ". ") + opening
+    elif task.filters.max_price is not None:
         opening += f" Budget: up to ${task.filters.max_price:.2f}."
     department = task.filters.attributes.get("department")
     recipient = {
@@ -97,12 +111,25 @@ def recommendation_reply(task, products, plan):
             opening += (
                 " These are partial matches; not every listing confirms all your preferences."
             )
+    if cards_in_ui:
+        return opening + "\nPrices are historical USD. Stock is unverified."
     return (
         opening
         + "\n"
         + card_reply(products, compact=True)
-        + "\nPrices are historical USD; suitability and stock are unverified. "
-        "You can explore an option or ask for a different style."
+        + "\nPrices are historical USD; suitability and stock are unverified."
+    )
+
+
+def compare_prices(products, positions):
+    index, cheapest = min(enumerate(products), key=lambda pair: Decimal(pair[1]["price"]["amount"]))
+    highest = max(Decimal(row["price"]["amount"]) for row in products)
+    difference = highest - Decimal(cheapest["price"]["amount"])
+    return (
+        f"Option {positions[index]} has the lowest historical price at ${cheapest['price']['amount']} USD, "
+        f"${difference:.2f} USD below the highest."
+        if difference
+        else f"These options have the same historical price of ${highest:.2f} USD."
     )
 
 

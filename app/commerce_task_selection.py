@@ -7,16 +7,17 @@ from app.commerce_discovery import question, wants_recommendations
 from app.commerce_errors import IntentError
 from app.commerce_feedback import recover_reaction
 from app.commerce_goals import semantic_product_family
-from app.commerce_intent import direct_plan, fill_explicit_goal
+from app.commerce_intent import direct_plan, fill_explicit_goal, short_product_goal
 from app.commerce_models import (
+    ACTIVE_TASK_LIMIT,
     ShoppingState,
-    ShoppingTask,
 )
 from app.commerce_preferences import (
     SKIN_CONCERN,
     preserve_literal_preferences,
     preserve_unextracted_concerns,
 )
+from app.commerce_task_history import task_limit_reply
 from app.commerce_text import (
     evidence_ok,
     matching_families,
@@ -36,6 +37,15 @@ def normalize_plan(state, plan, message):
         return None
     recover_reaction(state, plan, message)
     continue_browsing(state, plan, message)
+    if (
+        plan.intent in {"clarify", "new_task"}
+        and plan.scope == "shopping"
+        and not plan.feedback
+        and short_product_goal(message)
+    ):
+        plan.recommendation_requested = True
+        if plan.intent == "clarify":
+            plan.intent = "search"
     active = state.active()
     if (
         plan.intent == "similar"
@@ -224,11 +234,6 @@ def select_task(state, plan, message):
         ):
             plan.intent = "refine"
     if not state.active() or plan.intent == "new_task":
-        if len(state.tasks) >= 5:
-            return state, question(
-                state,
-                "There are five saved shopping tasks. Return to one of them, or explicitly start over.",
-            )
         if (
             plan.intent == "new_task"
             and state.tasks
@@ -237,6 +242,7 @@ def select_task(state, plan, message):
             return state, question(
                 state, "Which new product type would you like to look for?", "product_type"
             )
-        task = ShoppingTask(id=len(state.tasks) + 1)
-        state.tasks.append(task)
+        if len(state.tasks) >= ACTIVE_TASK_LIMIT:
+            return task_limit_reply(state, message, plan)
+        task = state.add_task()
         state.active_task_id = task.id

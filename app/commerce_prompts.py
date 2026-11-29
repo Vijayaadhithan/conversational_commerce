@@ -40,7 +40,8 @@ Browse the selected section for a meaningful shopping goal without inventing a p
 Use search for a first request, refine for preference changes, new_task for another product, switch_task with known task_id to return.
 Keep the saved goal for 'under $20 instead'. New tasks start fresh; restored tasks retain their exact constraints.
 Use more for unseen options, cheaper for cheaper than shown, different_brand for another brand.
-Product questions ('why these?', 'does it contain fragrance?') use answer, changes=[], recommendation_requested=false; never search to answer.
+Questions about displayed items ('why these?', 'does it contain fragrance?') use answer, changes=[], recommendation_requested=false.
+Catalog category questions ('do you carry maternity clothing?') use search with that literal goal; do not claim current stock.
 Details/compare/answer/similar use displayed 1-based positions; focused_positions is the last inspection. Clarify ambiguous singular references.
 For 'same style but cheaper' use similar and cheaper_than_reference=true; code validates the reference and price.
 Use feedback=like/dislike for reactions. Negative feedback defaults to refine and recommendation_requested=true unless browsing is paused.
@@ -69,7 +70,8 @@ requested_storefront and a supported context family with the product quote as ev
 Use requests only for multiple explicitly named products. Each entry has the complete nonoverlapping verbatim clause and its own changes;
 include every clause in order, even same-family products. Top-level changes=[] with requests. Single products use changes and requests=[].
 'Hair fall need a shampoo and dandruf under 30$' is ONE shampoo: need='hair fall', need='dandruf', max_price='30', requests=[].
-Shared budget/recipient/attribute ambiguity uses clarify/question_kind=multiple. Never transfer another product's requirements.
+A trailing 'under $20 each' states a per-item budget. A kit with listed contents is one named goal. Ask about an ambiguous total budget
+or other unclear shared requirement. Never transfer another product's requirements.
 
 min_price/max_price are decimal strings backed by a quoted amount; only historical USD, never currency conversion.
 Attributes use attribute.NAME with explicit quoted values; department can map men->mens, women->womens, boys->boys, girls->girls.

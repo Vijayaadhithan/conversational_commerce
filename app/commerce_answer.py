@@ -25,6 +25,7 @@ PROTECTED_QUESTIONS = {
     "intent_repair",
     "evidence_limit",
     "task_selection",
+    "task_limit",
     "multiple",
     "feedback_limit",
     "query_size",
