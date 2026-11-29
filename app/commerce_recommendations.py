@@ -241,7 +241,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         task.focused_positions = []
         task.last_search = search_metadata
     if not products:
-        reply = no_results_reply(task, more=plan.intent == "more")
+        reply = no_results_reply(task, more=plan.intent == "more", message=message)
     else:
         reply = recommendation_reply(
             task, products, plan, cards_in_ui=bool(state.storefront_id), message=message

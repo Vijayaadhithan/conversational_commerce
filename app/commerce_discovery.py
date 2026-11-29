@@ -97,7 +97,7 @@ def preference_question(task):
     return "Would you like to see matching products, or change a preference first?"
 
 
-def no_results_reply(task, more=False):
+def no_results_reply(task, more=False, *, message=""):
     """Offer an explicit next step using the actual constraints; never relax them."""
     bundle = task.sources.get("bundle_contents")
     if bundle:
@@ -109,6 +109,12 @@ def no_results_reply(task, more=False):
     if more:
         return (
             prefix + "Your requirements are unchanged. Would you like to revisit a previous option?"
+        )
+    size = task.filters.attributes.get("size")
+    if size and task.filters.max_price is not None and re.search(r"\bsame size\b", message, re.I):
+        return (
+            f"I found no {task.query} in size {size} up to ${task.filters.max_price:.2f}. "
+            f"Would you like to try a higher budget and keep size {size}?"
         )
     choices = []
     if task.filters.max_price is not None or task.filters.min_price is not None:

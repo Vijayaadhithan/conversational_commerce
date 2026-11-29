@@ -56,7 +56,7 @@ def test_per_item_scopes_price_and_ingredient_rules_without_crossing_products():
             "search",
             message,
             requests=[
-                {"evidence": "Show me a paraben-free shampoo", "changes": []},
+                {"evidence": "Show me a paraben-free shampoo under $20 each.", "changes": []},
                 {
                     "evidence": "a sulfate-free conditioner under $20 each.",
                     "changes": [change("max_price", "20", "$20")],
@@ -66,8 +66,10 @@ def test_per_item_scopes_price_and_ingredient_rules_without_crossing_products():
     )
     search = Search()
     search.empty = True
-    _, result = run(ShoppingState(storefront_id="beauty"), message, search.search, proposal)
+    state, result = run(ShoppingState(storefront_id="beauty"), message, search.search, proposal)
     assert result["action"] == "multi"
+    assert direct_plan(message).intent == "search"
+    assert all(task.sources["max_price"]["evidence"] == "under $20 each." for task in state.tasks)
     assert [(call.product_goal, call.filters.max_price) for call in search.calls] == [
         ("paraben-free shampoo", Decimal("19.99")),
         ("sulfate-free conditioner", Decimal("19.99")),
@@ -113,6 +115,22 @@ def test_named_set_keeps_one_budget_and_its_required_contents_on_refinement():
     state, _ = run(state, cheaper, search.search)
     assert search.calls[-1].product_goal == goal
     assert state.active().filters.max_price == Decimal("25")
+
+
+def test_empty_refinement_respects_same_size_in_the_next_question():
+    search = Search()
+    search.empty = True
+    task = ShoppingTask(id=1, query="running shoes")
+    task.filters.attributes["size"] = "US 9"
+    state = ShoppingState(tasks=[task], active_task_id=1)
+    message = "Under $50 instead, same size"
+    _, result = run(
+        state,
+        message,
+        search.search,
+        IntentPlan(intent="refine", evidence=message, recommendation_requested=True),
+    )
+    assert result["reply"].endswith("Would you like to try a higher budget and keep size US 9?")
 
 
 @pytest.mark.parametrize(

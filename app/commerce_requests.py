@@ -185,8 +185,10 @@ def multi_requests(plan, message):
             if evidence_ok(proposal.evidence, clause)
             or (
                 per_item is not None
-                and i == len(clauses) - 1
-                and evidence_ok(proposal.evidence, clause + " " + per_item.group().strip())
+                and any(
+                    evidence_ok(proposal.evidence.rstrip(".!?"), f"{clause} {price}")
+                    for price in (shared_price, per_item.group().strip())
+                )
             )
         ]
         if len(targets) != 1 or targets[0] in assigned:

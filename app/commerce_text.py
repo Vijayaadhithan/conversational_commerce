@@ -72,6 +72,7 @@ def amounts(text):
 
 
 FOREIGN_CURRENCY = r"(?:₹|€|£|\b(?:INR|EUR|GBP|CAD|AUD|JPY|CNY|SGD|rupees)\b|\bRs\.?\s*\d)"
+MATERIAL_FREE_TERM = r"(?:parabens?|sulphates?|sulfates?)[ -]free"
 
 
 def product_mentions(text):

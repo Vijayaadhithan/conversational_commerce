@@ -21,7 +21,12 @@
     ],
     "expectations": [
       {"action": "recommend", "search": true, "task_count": 1, "active_filters": {"max_price": "19.99"}},
-      {"action": "multi", "search": true, "task_count": 3, "no_validation_recovery": true},
+      {"action": "multi", "search": true, "task_count": 3, "no_validation_recovery": true,
+        "task_filters": [
+          {"query": "paraben-free shampoo", "filters": {"max_price": "19.99", "attributes": {"material_type_free": "paraben-free"}}},
+          {"query": "sulfate-free conditioner", "filters": {"max_price": "19.99", "attributes": {"material_type_free": "sulfate-free"}}}
+        ]
+      },
       {"action": "recommend", "search": true, "task_count": 4, "active_filters": {"max_price": "34.99"}}
     ]
   },

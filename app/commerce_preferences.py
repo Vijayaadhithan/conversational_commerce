@@ -14,6 +14,7 @@ from app.commerce_recipients import recipient_evidence
 from app.commerce_taxonomy import FAMILIES
 from app.commerce_text import (
     FOREIGN_CURRENCY,
+    MATERIAL_FREE_TERM,
     amounts,
     budget_overrides,
     can_clear,
@@ -353,7 +354,7 @@ def apply_changes(task, plan, message, *, storefront_id=None):
             "evidence": message,
             "source": "user_numeric_comparator",
         }
-    free_from = re.findall(r"\b(?:parabens?|sulphates?|sulfates?)[ -]free\b", message, re.I)
+    free_from = re.findall(rf"\b{MATERIAL_FREE_TERM}\b", message, re.I)
     if (
         len(free_from) == 1
         and plan.recommendation_requested is not False

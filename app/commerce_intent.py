@@ -4,7 +4,10 @@ import re
 
 from app.commerce_models import FAMILIES, TASK_LIMIT, Change, IntentPlan
 from app.commerce_recipients import recipient_evidence
+from app.commerce_requests import EACH_BUDGET, split_product_requests
 from app.commerce_text import (
+    FOREIGN_CURRENCY,
+    MATERIAL_FREE_TERM,
     bundle_request,
     evidence_ok,
     matching_families,
@@ -146,7 +149,14 @@ def simple_budget_requests(message):
     """Recognize only complete, separately budgeted product clauses without extra needs."""
     if len(message) > 500:
         return False
-    clauses = re.split(r"\s+(?:and|plus)\s+|;\s*", normalized(message).rstrip(".!?"))
+    message = normalized(message).rstrip(".!?")
+    per_item = EACH_BUDGET.search(message)
+    if per_item:
+        if re.search(FOREIGN_CURRENCY, message, re.I):
+            return False
+        clauses = split_product_requests(message[: per_item.start()])
+    else:
+        clauses = re.split(r"\s+(?:and|plus)\s+|;\s*", message)
     if not 2 <= len(clauses) <= 5:
         return False
     for clause in clauses:
@@ -154,11 +164,17 @@ def simple_budget_requests(message):
         if len(mentions) != 1:
             return False
         start, end, _, _ = mentions[0]
-        if not re.fullmatch(
+        prefix = (
             r"(?:(?:please )?(?:show(?: me)?|find(?: me)?|recommend(?: me)?|i need|i want) )?"
-            r"(?:a |an |some )?",
+            r"(?:a |an |some )?"
+        )
+        if per_item:
+            prefix += rf"(?:{MATERIAL_FREE_TERM} )?"
+        suffix = "" if per_item else r" under \$\d{1,7}(?:\.\d{1,2})?"
+        if not re.fullmatch(
+            prefix,
             clause[:start],
-        ) or not re.fullmatch(r" under \$\d{1,7}(?:\.\d{1,2})?", clause[end:]):
+        ) or not re.fullmatch(suffix, clause[end:]):
             return False
     return True
 
