@@ -140,6 +140,7 @@ def test_empty_refinement_respects_same_size_in_the_next_question():
         ("Works well with cleanser, moisturizer and sunscreen.", False),
         ("Includes cleanser and moisturizer. Sunscreen is sold separately.", False),
         ("Does not include cleanser, moisturizer or sunscreen.", False),
+        ("May include cleanser, moisturizer and sunscreen.", False),
     ],
 )
 def test_set_listing_requires_explicit_component_evidence(text, expected):

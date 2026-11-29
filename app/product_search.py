@@ -124,7 +124,9 @@ def bundle_evidence(record, components):
             if (
                 contents
                 and not re.search(
-                    r"\b(?:not|no|never|without|except|sold separately|or|free of)\b", clause, re.I
+                    r"\b(?:not|no|never|without|except|sold separately|or|free of|may|might|could|does|whether|compatible with|pairs with)\b",
+                    clause,
+                    re.I,
                 )
                 and all(
                     re.search(r"\b" + re.escape(component) + r"(?:s|es)?\b", contents[1], re.I)

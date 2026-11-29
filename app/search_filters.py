@@ -110,6 +110,14 @@ def product_goal_sql(goal):
     if re.search(r"\bmaternity\b", goal, re.I):
         clauses.append("p.title ~* %s")
         values.append(r"\m(maternity|pregnancy|pregnant)\M")
+        if re.search(r"\bmaternity (?:clothing|clothes|garments?|outfits?|apparel)\b", goal, re.I):
+            clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+            values.extend(
+                [
+                    r"\m(dress(es)?|gowns?|tops?|shirts?|blouses?|bras?|pants?|jeans|trousers?|shorts?|skirts?|leggings|jumpsuits?|dungarees|coats?|jackets?|sweaters?|cardigans?|nightgowns?)\M",
+                    r"\m(extenders?|inserts?|adapters?|accessories)\M",
+                ]
+            )
     if re.search(r"\bcharcoal\b.*\b(?:face|facial) masks?\b", goal, re.I):
         clauses.append(full_text + " ~* %s")
         values.append(r"\mcharcoal\M")
