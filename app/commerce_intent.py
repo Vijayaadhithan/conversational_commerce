@@ -8,6 +8,7 @@ from app.commerce_requests import EACH_BUDGET, split_product_requests
 from app.commerce_text import (
     FOREIGN_CURRENCY,
     MATERIAL_FREE_TERM,
+    PRODUCT_REFERENCE,
     bundle_request,
     evidence_ok,
     matching_families,
@@ -229,6 +230,8 @@ def return_task_name(message):
 
 
 def direct_plan(message):
+    if len(message) > 500:
+        return None
     text = normalized(message).rstrip(".!?")
     edit = filter_edit_plan(message)
     if edit:
@@ -242,12 +245,17 @@ def direct_plan(message):
         return IntentPlan(intent="search", evidence=message, recommendation_requested=True)
     # UI actions carry an explicit task suffix. Route only otherwise complete
     # inspection/navigation commands; free-form requirements still use the planner.
-    scoped = re.fullmatch(r"(.+) (?:for|in) task ([1-9]\d{0,2})", text)
-    if scoped and int(scoped.group(2)) <= TASK_LIMIT:
+    pinned = re.fullmatch(
+        r"(.+?) \(referring to amazon:[a-z0-9]{10}(?: and amazon:[a-z0-9]{10})* in task ([1-9]\d{0,2})\)",
+        text,
+    )
+    scoped = pinned or re.fullmatch(r"(.+?) (?:for|in) task ([1-9]\d{0,2})", text)
+    if scoped and int(scoped[2]) <= TASK_LIMIT:
+        task_id = int(scoped[2])
         proposal = direct_plan(scoped.group(1))
         if (
             proposal
-            and proposal.task_id is None
+            and (proposal.task_id is None or pinned and proposal.task_id == task_id)
             and proposal.intent
             in {
                 "more",
@@ -255,10 +263,11 @@ def direct_plan(message):
                 "different_brand",
                 "compare",
                 "details",
+                "similar",
             }
         ):
             proposal.evidence = message
-            proposal.task_id = int(scoped.group(2))
+            proposal.task_id = task_id
             return proposal
     action = None
     if re.fullmatch(r"(?:please )?(?:start over|reset|forget my preferences|new search)", text):
@@ -268,16 +277,27 @@ def direct_plan(message):
     elif text in {"show options", "show me options"}:
         action = "search"
     elif re.fullmatch(
-        r"(?:please )?(?:(?:show|give)(?: me)? |any )?(?:more(?: (?:options|choices|products))?|other (?:options|choices)|(?:show )?alternatives)(?: please)?",
-        text,
+        r"(?:(?:(?:please )?(?:show|give)(?: me)? (?:just |only )?|just |only )\d{1,4}"
+        r"(?: (?:options|choices|products|results))?|\d{1,4} (?:options|choices|products|results))(?: please)?",
+        number_text(text),
+    ):
+        action = "search"
+    elif re.fullmatch(
+        r"(?:please )?(?:(?:show|give|find)(?: me)? |(?:do you have )?any )?"
+        r"(?:(?:\d{1,4} )?more(?: (?:options|choices|products|results))?|other (?:options|choices)|"
+        r"alternatives|(?:the )?next (?:page|\d{1,4}(?: (?:options|choices|products))?)|"
+        r"another \d{1,4}(?: (?:options|choices|products))?)(?: please)?",
+        number_text(text),
     ):
         action = "more"
     elif re.fullmatch(
-        r"(?:please )?(?:show (?:me )?)?(?:cheaper|cheaper options|less expensive options)", text
+        rf"(?:please )?(?:show (?:me )?)?(?:\d{{1,4}} )?"
+        rf"(?:cheaper(?: (?:options|ones|products))?|less expensive options)(?: than (?:the )?(?:{PRODUCT_REFERENCE}))?",
+        number_text(text),
     ):
         action = "cheaper"
     elif re.fullmatch(
-        r"(?:please )?(?:show (?:me )?)?(?:another brand|a different brand|different brands)", text
+        r"(?:please )?(?:(?:show|try)(?: me)? )?(?:another brand|(?:a )?different brands?)", text
     ):
         action = "different_brand"
     elif re.fullmatch(
@@ -296,23 +316,28 @@ def direct_plan(message):
     elif text in {"what are my preferences", "what are my requirements", "show my preferences"}:
         action = "preferences"
     elif re.fullmatch(
-        r"compare (?:the )?(?:first two|first and second|1 and 2)(?: products| options| ones)?",
+        rf"compare (?:the )?(?:first (?:two|three|four|five|\d{{1,2}})(?: (?:options|products|ones))?|"
+        rf"(?:{PRODUCT_REFERENCE})(?: (?:and|vs\.?|with) (?:the )?(?:{PRODUCT_REFERENCE}))+)",
         text,
     ):
         action = "compare"
     elif re.fullmatch(
-        r"(?:show |tell me |give me )?(?:more )?(?:details|information)(?: about| on| for)? (?:the )?(?:first|second|third|fourth|fifth|[1-5])(?: one| product| option)?",
+        rf"(?:show |tell me |give me )?(?:more )?(?:details|information)(?: about| on| for)? (?:the )?(?:{PRODUCT_REFERENCE})",
         text,
     ):
         action = "details"
-    elif re.fullmatch(r"details about amazon:[a-z0-9]{10}", text):
-        action = "details"
+    elif re.fullmatch(
+        rf"(?:(?:show|give)(?: me)? )?(?:(?:\d{{1,4}} )?similar (?:options|products) (?:to|like)|more like) "
+        rf"(?:the )?(?:{PRODUCT_REFERENCE})",
+        text,
+    ):
+        action = "similar"
     return (
         IntentPlan(
             intent=action,
             evidence=message,
             recommendation_requested=True
-            if action in {"search", "more", "cheaper", "different_brand", "switch_task"}
+            if action in {"search", "more", "cheaper", "different_brand", "switch_task", "similar"}
             else None,
         )
         if action

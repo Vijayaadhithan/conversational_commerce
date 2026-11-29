@@ -11,7 +11,13 @@ from app.commerce_discovery import (
     skin_discovery,
 )
 from app.commerce_errors import IntentError
-from app.commerce_feedback import rejected_ids, resolved_positions
+from app.commerce_feedback import (
+    focus_products,
+    has_product_reference,
+    rejected_ids,
+    resolved_products,
+)
+from app.commerce_models import RECENT_PRODUCT_LIMIT
 from app.commerce_replies import (
     card_reply,
     compare_prices,
@@ -24,41 +30,36 @@ from app.commerce_retrieval import search_with_recovery
 from app.commerce_text import (
     negated,
     normalized,
+    requested_product_count,
 )
-from app.search_models import ProductFilters, ProductSearchRequest
+from app.search_models import (
+    MAX_EXCLUDED_BRANDS,
+    MAX_SEARCH_RESULTS,
+    ProductFilters,
+    ProductSearchRequest,
+)
 
 
 def recommend_or_inspect(state, plan, message, old_pending, search):
     task = state.active()
     if plan.intent in {"details", "compare", "similar", "answer"}:
-        positions = resolved_positions(task, message)
-        if (
-            plan.intent == "answer"
-            and not positions
-            and not re.search(
-                r"\b(?:it|this|that|one|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|option\s+\d+|product\s+\d+)\b|amazon:",
-                message,
-                re.I,
-            )
-        ):
-            positions = list(range(1, len(task.shown) + 1))
-        if (
-            not positions
-            or any(not 1 <= position <= len(task.shown) for position in positions)
-            or (plan.intent == "compare" and len(positions) < 2)
-        ):
+        selected = resolved_products(task, message)
+        if plan.intent == "answer" and not selected and not has_product_reference(message):
+            selected = task.shown
+        if not selected or (plan.intent == "compare" and len(selected) < 2):
             return state, question(
                 state,
                 "Which product number(s) from the latest displayed list do you mean?",
                 "reference",
             )
-        selected = [task.shown[position - 1] for position in positions]
-        task.focused_positions = positions
+        focus_products(task, selected)
         if plan.intent != "similar":
             previous = ProductFilters.model_validate(task.last_search.get("filters_applied", {}))
             changed = previous.model_dump(
                 exclude={"exclude_product_ids"}
-            ) != task.filters.model_dump(exclude={"exclude_product_ids"})
+            ) != task.filters.model_dump(exclude={"exclude_product_ids"}) or any(
+                row not in task.shown for row in selected
+            )
             note = (
                 "These are earlier displayed options, not confirmed to match your current requirements.\n"
                 if changed
@@ -66,7 +67,9 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
             )
             direct_answer = fragrance_reply(selected, message) if plan.intent == "answer" else None
             display = (
-                compare_prices(selected, positions)
+                compare_prices(
+                    selected, [row.get("display_position", i) for i, row in enumerate(selected, 1)]
+                )
                 if state.storefront_id and plan.intent == "compare"
                 else card_reply(
                     selected, compare=plan.intent == "compare", compact=plan.intent == "compare"
@@ -138,6 +141,14 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         if not re.search(r"cheap|less expensive|lower (?:price|cost)", normalized(message)):
             raise IntentError("Relative budget change lacks evidence")
         reference_rows = selected if plan.cheaper_than_reference else task.shown
+        if plan.intent == "cheaper" and re.search(r"\bthan\b", message, re.I):
+            reference_rows = resolved_products(task, message)
+            if len(reference_rows) != 1:
+                return state, question(
+                    state,
+                    "Which displayed option should I use as the price reference?",
+                    "reference",
+                )
         reference = min(reference_rows, key=lambda row: Decimal(row["price"]["amount"]))
         maximum = Decimal(reference["price"]["amount"]) - Decimal("0.01")
         if filters.max_price is not None:
@@ -166,14 +177,18 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
                 "reference",
             )
         filters.brand = None
-        task.filters.brand = None
-        exclusions = sorted(set(filters.exclude_brands) | brands)
-        if len(exclusions) > 10:
+        exclusions = sorted(
+            {
+                brand.casefold(): brand for brand in [*filters.exclude_brands, *sorted(brands)]
+            }.values()
+        )
+        if len(exclusions) > MAX_EXCLUDED_BRANDS:
             return state, question(
                 state,
                 "There are already too many excluded brands. Explicitly clear brand preferences before excluding more.",
             )
         filters.exclude_brands = exclusions
+        task.filters.brand = None
         task.filters.exclude_brands = filters.exclude_brands
         task.sources["exclude_brands"] = {
             "value": filters.exclude_brands,
@@ -206,13 +221,16 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         query = f"{product_goal} {task.need}".strip()
     if re.search(r"\bpockets?\b", task.need, re.I) and not negated("pockets", task.need):
         product_goal += " with pockets"
+    requested = requested_product_count(message)
+    previous_limit = task.last_search.get("page_size", 5) if plan.intent == "more" else 5
+    page_size = min(requested or previous_limit, MAX_SEARCH_RESULTS)
     request = ProductSearchRequest(
         query=query,
         product_goal=product_goal,
         concerns=task_concerns(task),
         avoid_terms=retrieval_avoid_terms(task),
         filters=ProductFilters.model_validate(filters.model_dump()),
-        limit=min(5, 100 - len(task.seen_ids)) if plan.intent == "more" else 5,
+        limit=min(page_size, 100 - len(task.seen_ids)) if plan.intent == "more" else page_size,
     )
     literal_query = " ".join(part for part in (task.query, task.need) if part)
     response = (
@@ -229,6 +247,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         )
     task.seen_ids.extend(new_ids)
     search_metadata = {key: value for key, value in response.items() if key != "results"}
+    search_metadata["page_size"] = page_size
     if plan.intent == "similar":
         search_metadata["similarity_reference"] = {
             "product_id": selected[0]["product_id"],
@@ -237,8 +256,18 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
     elif keep_similarity:
         search_metadata["similarity_reference"] = similarity
     if products:
+        current_ids = {row["product_id"] for row in products}
+        history = {
+            row["product_id"]: row
+            for row in [*task.recently_shown, *task.shown]
+            if row.get("product_id")
+        }
+        task.recently_shown = [
+            row for product_id, row in history.items() if product_id not in current_ids
+        ][-RECENT_PRODUCT_LIMIT:]
         task.shown = products
         task.focused_positions = []
+        task.focused_product_ids = []
         task.last_search = search_metadata
     if not products:
         reply = no_results_reply(task, more=plan.intent == "more", message=message)
@@ -246,6 +275,10 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         reply = recommendation_reply(
             task, products, plan, cards_in_ui=bool(state.storefront_id), message=message
         )
+        if requested and requested > request.limit:
+            reply += f"\nI can show up to {request.limit} in this batch. Ask for more to continue."
+        elif requested and len(products) < requested:
+            reply += f"\nThis search returned {len(products)} of the {requested} you requested."
     return state, {
         "action": "recommend",
         "reply": reply,

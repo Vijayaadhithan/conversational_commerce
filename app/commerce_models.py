@@ -10,12 +10,13 @@ from app.commerce_prompts import STOREFRONT_PROMPT as STOREFRONT_PROMPT
 from app.commerce_prompts import planner_context as planner_context
 from app.commerce_prompts import planner_examples as planner_examples
 from app.commerce_taxonomy import FAMILIES as FAMILIES
-from app.search_models import ProductFilters
+from app.search_models import MAX_SEARCH_RESULTS, ProductFilters
 from app.storefronts import StorefrontID
 
 ACTIVE_TASK_LIMIT = 5
 ARCHIVED_TASK_LIMIT = 20
 TASK_LIMIT = ACTIVE_TASK_LIMIT + ARCHIVED_TASK_LIMIT
+RECENT_PRODUCT_LIMIT = 2 * MAX_SEARCH_RESULTS
 
 FieldName = Literal[
     "query",
@@ -101,7 +102,7 @@ class IntentPlan(BaseModel):
     )
     changes: list[Change] = Field(default_factory=list, max_length=20)
     requests: list[TaskRequest] = Field(default_factory=list, max_length=5)
-    positions: list[int] = Field(default_factory=list, max_length=5)
+    positions: list[int] = Field(default_factory=list, max_length=MAX_SEARCH_RESULTS)
     task_id: int | None = Field(default=None, ge=1, le=TASK_LIMIT)
     feedback: Literal["like", "dislike"] | None = None
     cheaper_than_reference: StrictBool = False
@@ -121,7 +122,7 @@ class ProductFeedback(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sentiment: Literal["like", "dislike"]
     evidence: str = Field(min_length=1, max_length=4000)
-    product_ids: list[str] = Field(min_length=1, max_length=5)
+    product_ids: list[str] = Field(min_length=1, max_length=MAX_SEARCH_RESULTS)
 
 
 class ShoppingTask(BaseModel):
@@ -134,12 +135,18 @@ class ShoppingTask(BaseModel):
     filters: ProductFilters = Field(default_factory=ProductFilters)
     unsupported: list[str] = Field(default_factory=list, max_length=10)
     sources: dict[str, dict] = Field(default_factory=dict)
-    shown: list[dict] = Field(default_factory=list, max_length=5)
+    shown: list[dict] = Field(default_factory=list, max_length=MAX_SEARCH_RESULTS)
+    recently_shown: list[dict] = Field(
+        default_factory=list, max_length=RECENT_PRODUCT_LIMIT, exclude_if=lambda rows: not rows
+    )
     seen_ids: list[str] = Field(default_factory=list, max_length=100)
     last_search: dict = Field(default_factory=dict)
     pending_question: str = ""
     pending_kind: str = ""
-    focused_positions: list[int] = Field(default_factory=list, max_length=5)
+    focused_positions: list[int] = Field(default_factory=list, max_length=MAX_SEARCH_RESULTS)
+    focused_product_ids: list[str] = Field(
+        default_factory=list, max_length=MAX_SEARCH_RESULTS, exclude_if=lambda ids: not ids
+    )
     feedback: list[ProductFeedback] = Field(default_factory=list, max_length=20)
 
     def requirements(self):
@@ -192,7 +199,16 @@ def preference_view(state):
         ]
     value["tasks"] = [
         dict(
-            task.model_dump(mode="json", exclude={"shown", "last_search", "seen_ids"}),
+            task.model_dump(
+                mode="json",
+                exclude={
+                    "shown",
+                    "recently_shown",
+                    "focused_product_ids",
+                    "last_search",
+                    "seen_ids",
+                },
+            ),
             seen_count=len(task.seen_ids),
         )
         for task in state.tasks

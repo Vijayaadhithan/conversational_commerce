@@ -91,7 +91,7 @@ def answer_facts(state, commerce):
         },
     }
     for group in commerce.get("groups") or [commerce]:
-        for row in group.get("products", []):
+        for row in group.get("products", [])[:5]:
             key = f"p{len(facts) - 1}"
             facts[key] = {
                 "product_id": row["product_id"],

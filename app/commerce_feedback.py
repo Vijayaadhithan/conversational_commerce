@@ -5,7 +5,13 @@ import re
 from app.commerce_discovery import question
 from app.commerce_errors import IntentError
 from app.commerce_models import ProductFeedback
-from app.commerce_text import evidence_ok, reference_positions
+from app.commerce_text import (
+    ORDINAL_POSITION,
+    REFERENCE_LABEL,
+    evidence_ok,
+    reference_positions,
+    referenced_product_ids,
+)
 
 
 def recover_reaction(state, plan, message):
@@ -41,34 +47,63 @@ def recover_reaction(state, plan, message):
             ]
 
 
-def resolved_positions(task, message):
-    # Money is never a display position, including single-digit prices.
-    references = re.sub(
-        r"\$\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s*(?:USD|dollars)\b", "", message, flags=re.I
+def products_by_id(task, ids):
+    cards = {
+        row["product_id"]: row
+        for row in [*task.recently_shown, *task.shown]
+        if row.get("product_id")
+    }
+    return (
+        [cards[product_id] for product_id in ids]
+        if all(product_id in cards for product_id in ids)
+        else []
     )
-    positions = reference_positions(references, len(task.shown))
-    literal_ids = re.findall(r"amazon:[A-Z0-9]{10}", message)
+
+
+def has_product_reference(message):
+    return bool(
+        re.search(
+            rf"\b(?:it|its|this|that|one|last|{'|'.join(ORDINAL_POSITION)})\b"
+            rf"|\b{REFERENCE_LABEL}\s*#?\s*\d+\b|#\d+|\bamazon:|\b\d+(?:st|nd|rd|th)\b",
+            message,
+            re.I,
+        )
+    )
+
+
+def focus_products(task, products):
+    task.focused_product_ids = [row["product_id"] for row in products]
+    task.focused_positions = [
+        i for i, row in enumerate(task.shown, 1) if row["product_id"] in task.focused_product_ids
+    ]
+
+
+def resolved_products(task, message):
+    literal_ids = referenced_product_ids(message)
     if literal_ids:
-        return [i + 1 for i, row in enumerate(task.shown) if row["product_id"] in literal_ids]
+        return products_by_id(task, literal_ids)
+    positions = reference_positions(message, len(task.shown))
     if positions:
-        return positions
-    # An explicit but invalid number must not silently become the focused product.
-    if re.search(
-        r"\b(?:option|product|number)\s*\d+\b|\b(?:sixth|seventh|eighth|ninth|tenth)\b",
-        message,
-        re.I,
-    ):
+        return (
+            [task.shown[i - 1] for i in positions]
+            if all(1 <= i <= len(task.shown) for i in positions)
+            else []
+        )
+    if re.search(rf"\b{REFERENCE_LABEL}\s*#?\s*\d+\b|\bamazon:", message, re.I):
         return []
     if re.search(
         r"\b(?:these|those|all (?:of )?them|the (?:list|results|options|selection))\b",
         message,
         re.I,
     ):
-        return list(range(1, len(task.shown) + 1))
-    focused = [i for i in task.focused_positions if 1 <= i <= len(task.shown)]
-    if len(focused) == 1 and re.search(r"\b(?:it|this|that|same|one)\b", message, re.I):
-        return focused
-    return [1] if len(task.shown) == 1 else []
+        return task.shown
+    if re.search(r"\b(?:it|its|this|that|same|one)\b", message, re.I):
+        focused = products_by_id(task, task.focused_product_ids) or [
+            task.shown[i - 1] for i in task.focused_positions if 1 <= i <= len(task.shown)
+        ]
+        if len(focused) == 1:
+            return focused
+    return task.shown if len(task.shown) == 1 and "amazon:" not in message.casefold() else []
 
 
 def rejected_ids(task):
@@ -108,42 +143,35 @@ def record_feedback(state, plan, message, old_pending=""):
         or (plan.feedback == "dislike" and positive and not negative)
     ) or (plan.feedback == "like" and negative):
         raise IntentError("Feedback sentiment is ambiguous; clarify without changing preferences")
-    positions = resolved_positions(task, message)
+    products = resolved_products(task, message)
     if (
-        not positions
+        not products
         and old_pending == "feedback"
         and task.feedback
-        and not re.search(
-            r"\b(?:option|product|first|second|third|fourth|fifth|sixth|it|this|that|one)\b|\d|amazon:",
-            message,
-            re.I,
-        )
+        and not has_product_reference(message)
+        and not re.search(r"\d", message)
     ):
         # A literal reason answering our feedback question belongs to that
         # reaction's products, not whichever product the model guesses.
         previous = task.feedback[-1].product_ids
-        positions = [i + 1 for i, row in enumerate(task.shown) if row["product_id"] in previous]
-    if not positions and not re.search(
-        r"\b(?:option|product|number|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|it|this|that|one)\b|\d|amazon:",
-        message,
-        re.I,
-    ):
+        products = products_by_id(task, previous)
+    if not products and not has_product_reference(message) and not re.search(r"\d", message):
         # A bare reaction ('meh', 'too flashy') concerns the current selection.
         # Explicit singular/invalid references still require resolution above.
-        positions = list(range(1, len(task.shown) + 1))
-    if not positions or any(not 1 <= i <= len(task.shown) for i in positions):
+        products = task.shown
+    if not products:
         return question(state, "Which displayed option do you mean?", "reference")
     reaction_scope = (
         message[: negative.start()] + message[negative.end() :] if negative else message
     )
-    if len(positions) > 1 and re.search(
+    if len(products) > 1 and re.search(
         r"\b(?:but|except|over|rather than)\b", reaction_scope, re.I
     ):
         return question(state, "Which single option should I save that reaction for?", "reference")
     item = ProductFeedback(
         sentiment=plan.feedback,
         evidence=message,
-        product_ids=[task.shown[i - 1]["product_id"] for i in positions],
+        product_ids=[row["product_id"] for row in products],
     )
     if not task.feedback or task.feedback[-1] != item:
         if len(task.feedback) >= 20:
@@ -158,8 +186,7 @@ def record_feedback(state, plan, message, old_pending=""):
     examples = {
         row["product_id"]: row for row in task.sources.get("feedback_examples", {}).get("items", [])
     }
-    for position in positions:
-        row = task.shown[position - 1]
+    for row in products:
         examples.pop(row["product_id"], None)
         examples[row["product_id"]] = {
             "product_id": row["product_id"],
@@ -171,7 +198,7 @@ def record_feedback(state, plan, message, old_pending=""):
         "source": "displayed_product_reactions",
         "items": list(examples.values())[-5:],
     }
-    task.focused_positions = positions
+    focus_products(task, products)
     if plan.recommendation_requested is not True:
         return question(
             state,

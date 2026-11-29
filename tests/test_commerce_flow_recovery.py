@@ -1,5 +1,6 @@
 """Regressions from multi-turn storefront shopping reviews."""
 
+import json
 from decimal import Decimal
 
 import pytest
@@ -9,7 +10,9 @@ from test_commerce import Search, change, commerce, harness, new, plan
 from app.commerce_flow import handle_turn
 from app.commerce_intent import direct_plan
 from app.commerce_models import IntentPlan, ShoppingState, ShoppingTask
+from app.commerce_prompts import planner_context
 from app.commerce_storefront import handle_storefront_turn
+from app.commerce_text import requested_product_count
 from app.main import create_app
 from app.product_search import bundle_evidence
 from app.search_models import ProductSearchRequest
@@ -18,6 +21,117 @@ from app.search_models import ProductSearchRequest
 def run(state, message, search, proposal=None):
     proposal = proposal or direct_plan(message)
     return handle_storefront_turn(state.model_dump(), proposal, message, search, handle_turn)
+
+
+@pytest.mark.parametrize(
+    "message,count",
+    [
+        ("Find eight running shoes in US size 9 under $30", 8),
+        ("12 jackets under $100", 12),
+        ("Show me 20 similar options to option 7", 20),
+        ("Show me 10 more", 10),
+        ("Next ten", 10),
+        ("Just one.", 1),
+        ("Find running shoes in size US 9", None),
+        ("Show me under $ 20 products", None),
+        ("Find 100% cotton shirts", None),
+        ("100 percent cotton shirts", None),
+        ("Find a 12-pack of shampoo", None),
+        ("Find 100 ml sunscreen", None),
+    ],
+)
+def test_product_count_is_separate_from_constraints_and_references(message, count):
+    assert requested_product_count(message) == count
+
+
+def test_requested_pages_and_followups_beyond_five_survive_state_roundtrip():
+    message = "Show me 12 moisturizers under $30"
+    search = Search()
+    state, first = run(
+        ShoppingState(),
+        message,
+        search.search,
+        IntentPlan(intent="search", evidence=message, recommendation_requested=True),
+    )
+    assert len(first["products"]) == 12
+    card_ids = [row["product_id"] for row in first["products"]]
+    context = json.loads(planner_context(state, "Compare option 7 and option 10"))["tasks"][0]
+    assert {7, 10} <= {p["position"] for p in context["last_products"]}
+    assert len(context["last_products"]) == 5
+    state, more = run(state, "Show me 8 more options", search.search)
+    assert len(more["products"]) == 8
+    assert all(row["product_id"] not in card_ids for row in more["products"])
+    assert search.calls[-1].filters.max_price == Decimal("29.99")
+    state, again = run(state, "Next page", search.search)
+    assert search.calls[-1].limit == 8 and len(again["products"]) == 5
+    state, result = run(state, "Details about option 7", search.search)
+    assert result["action"] == "clarify"
+    before = len(search.calls)
+    pinned = (
+        f"Compare option 7 and option 10 (referring to {card_ids[6]} and {card_ids[9]} in task 1)"
+    )
+    state, result = run(state, pinned, search.search)
+    assert result["action"] == "compare"
+    assert [row["product_id"] for row in result["products"]] == [card_ids[6], card_ids[9]]
+    assert len(search.calls) == before
+    state, result = run(state, f"Details about {card_ids[9]} in task 1", search.search)
+    assert result["products"][0]["product_id"] == card_ids[9]
+    message = "What is its fragrance?"
+    _, result = run(state, message, search.search, IntentPlan(intent="answer", evidence=message))
+    assert result["products"][0]["product_id"] == card_ids[9]
+
+
+def test_requested_large_list_is_bounded_and_can_be_rejected_in_one_turn():
+    search = Search()
+    state, _ = run(
+        ShoppingState(),
+        "Moisturizers",
+        search.search,
+        IntentPlan(intent="search", evidence="Moisturizers", recommendation_requested=True),
+    )
+    state, result = run(state, "Show me 30 options", search.search)
+    assert len(result["products"]) == 20
+    assert "up to 20 in this batch" in result["reply"]
+    message = "I dislike the selection; don't search yet"
+    state, _ = run(
+        state,
+        message,
+        search.search,
+        IntentPlan(
+            intent="feedback", evidence=message, feedback="dislike", recommendation_requested=False
+        ),
+    )
+    assert len(state.active().feedback[-1].product_ids) == 20
+    _, result = run(state, "Just one.", search.search)
+    assert len(result["products"]) == 1
+
+
+def test_alternative_brand_and_price_followups_target_the_named_task():
+    search = Search()
+    message = "Show me 12 moisturizers"
+    state, results = run(
+        ShoppingState(),
+        message,
+        search.search,
+        IntentPlan(intent="search", evidence=message, recommendation_requested=True),
+    )
+    task = state.active()
+    task.id = 7
+    for i, row in enumerate(task.shown, 1):
+        row["brand"]["value"] = f"Brand {i}"
+    state.tasks.append(ShoppingTask(id=1, query="shampoo"))
+    state.active_task_id = 1
+    state.displayed_task_ids = [1, 7]
+    _, ambiguous = run(state, "Another 8", search.search)
+    assert ambiguous["action"] == "clarify"
+    state, _ = run(state, "Another brand for task 7", search.search)
+    assert state.active_task_id == 7 and len(search.calls[-1].filters.exclude_brands) == 12
+    assert state.tasks[1].query == "shampoo" and not state.tasks[1].filters.exclude_brands
+    _, cheaper = run(state, "Cheaper than option 2 in task 7", search.search)
+    assert cheaper["action"] == "recommend"
+    assert search.calls[-1].filters.max_price == Decimal(
+        results["products"][1]["price"]["amount"]
+    ) - Decimal("0.01")
 
 
 @pytest.mark.parametrize(

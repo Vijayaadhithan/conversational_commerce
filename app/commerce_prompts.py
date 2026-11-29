@@ -4,6 +4,7 @@ import json
 from typing import TYPE_CHECKING
 
 from app.commerce_taxonomy import FAMILIES
+from app.commerce_text import reference_positions, referenced_product_ids
 from app.search_normalization import normalize_search
 from app.storefronts import STOREFRONTS
 
@@ -40,6 +41,7 @@ Browse the selected section for a meaningful shopping goal without inventing a p
 Use search for a first request, refine for preference changes, new_task for another product, switch_task with known task_id to return.
 Keep the saved goal for 'under $20 instead'. New tasks start fresh; restored tasks retain their exact constraints.
 Use more for unseen options, cheaper for cheaper than shown, different_brand for another brand.
+Treat '8 more options' as pagination. Counts are display choices, never part of the product query or a preference filter.
 Questions about displayed items ('why these?', 'does it contain fragrance?') use answer, changes=[], recommendation_requested=false.
 Catalog category questions ('do you carry maternity clothing?') use search with that literal goal; do not claim current stock.
 Details/compare/answer/similar use displayed 1-based positions; focused_positions is the last inspection. Clarify ambiguous singular references.
@@ -91,12 +93,27 @@ def planner_context(state: "ShoppingState", message: str, dialogue=()) -> str:
     for task in state.tasks:
         item = {"id": task.id, "query": task.query, "need": task.need, "recipient": task.recipient}
         if task.id == state.active_task_id:
+            filters = task.filters.model_dump(mode="json", exclude_none=True)
+            if len(task.filters.exclude_brands) > 10:
+                filters["exclude_brands"] = task.filters.exclude_brands[-10:]
+                item["excluded_brand_count"] = len(task.filters.exclude_brands)
+            numbered = list(enumerate(task.shown, 1))
+            if len(numbered) > 5:
+                mentioned = set(reference_positions(message, len(numbered)))
+                ids = set(referenced_product_ids(message))
+                priority = [
+                    i for i, row in numbered if i in mentioned or row.get("product_id") in ids
+                ]
+                # Preserve the referenced positions inside the same prompt budget as five cards.
+                keep = list(dict.fromkeys([*priority, *task.focused_positions, 1, 2, 3, 4, 5]))[:5]
+                numbered = [(i, row) for i, row in numbered if i in keep]
+                item["displayed_product_count"] = len(task.shown)
             item.update(
-                filters=task.filters.model_dump(mode="json", exclude_none=True),
+                filters=filters,
                 unsupported=task.unsupported,
                 last_products=[
-                    {"position": i + 1, "title": row["title"][:160], "brand": row.get("brand")}
-                    for i, row in enumerate(task.shown)
+                    {"position": i, "title": row["title"][:160], "brand": row.get("brand")}
+                    for i, row in numbered
                 ],
                 **({"focused_positions": task.focused_positions} if task.focused_positions else {}),
                 **(

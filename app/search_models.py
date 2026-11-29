@@ -15,6 +15,9 @@ from pydantic import (
 
 from app.storefronts import StorefrontID
 
+MAX_SEARCH_RESULTS = 20
+MAX_EXCLUDED_BRANDS = 100
+
 AttributeName = Literal[
     "color",
     "size",
@@ -58,7 +61,7 @@ class ProductFilters(BaseModel):
     exclude_product_ids: list[ProductID] = Field(default_factory=list, max_length=100)
     exclude_brands: list[
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
-    ] = Field(default_factory=list, max_length=10)
+    ] = Field(default_factory=list, max_length=MAX_EXCLUDED_BRANDS)
 
     @field_validator("brand", "family")
     @classmethod
@@ -103,7 +106,7 @@ class ProductSearchRequest(BaseModel):
         default_factory=ProductFilters,
         description="Mandatory constraints applied to both retrieval paths; never relaxed.",
     )
-    limit: int = Field(default=5, ge=1, le=20)
+    limit: int = Field(default=5, ge=1, le=MAX_SEARCH_RESULTS)
     rerank: StrictBool = Field(
         default=True,
         description="Rerank eligible candidates with the installed local model. False explicitly returns the RRF baseline.",

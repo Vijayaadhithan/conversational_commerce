@@ -104,7 +104,10 @@ def handle_storefront_turn(
         return handler(saved, plan, message, search)
     if any(
         not filters_allowed(task.filters, scope)
-        or any(not category_allowed(row.get("category"), scope) for row in task.shown)
+        or any(
+            not category_allowed(row.get("category"), scope)
+            for row in [*task.shown, *task.recently_shown]
+        )
         for task in [*state.tasks, *state.archived_tasks]
     ):
         raise CatalogError("Saved shopping state does not match its storefront")

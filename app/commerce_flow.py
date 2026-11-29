@@ -167,7 +167,11 @@ def handle_turn(saved, plan, message, search):
     explicit_task = re.search(r"\btask\s+([1-9]\d{0,2})\b", message, re.I)
     if explicit_task:
         targets = [task for task in state.tasks if task.id == int(explicit_task.group(1))]
-    fresh = bool(re.search(r"\b(?:new|another|also|separate)\b", message, re.I))
+    fresh = (
+        not explicit_task
+        and plan.intent in {"search", "refine", "new_task", "clarify"}
+        and bool(re.search(r"\b(?:new|another|also|separate)\b", message, re.I))
+    )
     if len(targets) > 1 and not fresh:
         state.turns += 1
         return state, question(
@@ -186,11 +190,8 @@ def handle_turn(saved, plan, message, search):
         if plan.intent in {"new_task", "switch_task", "search"}:
             plan.intent = "refine"
     elif (
-        (len(state.displayed_task_ids) > 1 or explicit_task)
-        and not fresh
-        and not mentions
-        and plan.intent not in {"reset", "smalltalk", "preferences"}
-    ):
+        explicit_task or len(state.displayed_task_ids) > 1 and not fresh and not mentions
+    ) and plan.intent not in {"reset", "smalltalk", "preferences"}:
         state.turns += 1
         return state, question(
             state,

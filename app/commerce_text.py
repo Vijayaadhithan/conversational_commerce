@@ -192,16 +192,107 @@ def can_clear(field, quote):
     )
 
 
+ORDINAL_POSITION = {
+    word: position
+    for position, word in enumerate(
+        (
+            "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth "
+            "thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth"
+        ).split(),
+        start=1,
+    )
+}
+REFERENCE_LABEL = r"(?:options?|products?|items?|choices?|numbers?)"
+REFERENCE_NUMBER = r"[0-9]{1,4}(?:st|nd|rd|th)?"
+PRODUCT_REFERENCE = (
+    rf"(?:{REFERENCE_LABEL}\s*#?\s*)?(?:{REFERENCE_NUMBER}|{'|'.join(ORDINAL_POSITION)})"
+    rf"(?:\s+(?:one|option|product|item))?|last (?:one|option|product|item)|amazon:[a-z0-9]{{10}}"
+)
+
+
+def referenced_product_ids(message):
+    return list(
+        dict.fromkeys(
+            "amazon:" + match.upper()
+            for match in re.findall(r"\bamazon:([a-z0-9]{10})\b", message, re.I)
+        )
+    )
+
+
 def reference_positions(message, count):
-    text = re.sub(r"\btask\s+\d+\b", "", normalized(message))
+    text = re.sub(
+        r"\b(?:task\s+\d+|(?:us|uk|eu)(?:\s+size)?\s+\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:usd|dollars?))\b|\$\s*\d+(?:\.\d+)?",
+        "",
+        normalized(message),
+    )
     values = []
-    for word, end in (("two", 2), ("three", 3), ("four", 4), ("five", 5)):
-        if "first " + word in text:
-            values.extend(range(1, end + 1))
-    for word, position in [("first", 1), ("second", 2), ("third", 3), ("fourth", 4), ("fifth", 5)]:
-        if re.search(r"\b" + word + r"\b", text):
-            values.append(position)
-    values.extend(int(value) for value in re.findall(r"\b([1-5])\b", text))
-    if "last one" in text and count:
-        values.append(count)
+    connectors = r"and|vs\.?|with" if re.match(r"\s*compare\b", text) else r"and|vs\.?"
+    for match in re.finditer(
+        rf"\bfirst\s+(?P<first>\d{{1,4}}|{'|'.join(ONES)})\b"
+        rf"|\b(?P<ordinal>{'|'.join(ORDINAL_POSITION)})\b"
+        r"|\b(?P<last>last (?:one|option|product|item))\b"
+        rf"|\b{REFERENCE_LABEL}\s*#?\s*(?P<labelled>\d{{1,4}})(?:st|nd|rd|th)?\b"
+        r"|\b(?P<numeric_ordinal>\d{1,4})(?:st|nd|rd|th)\b"
+        r"|(?<=\s)#(?P<marked>\d{1,4})\b"
+        rf"|\b(?:compare|about|between|like|prefer|dislike|{connectors})\s+(?:the\s+)?(?P<bare>\d{{1,4}})(?!\d|\.\d|%|-)\b",
+        text,
+    ):
+        if word := match["first"]:
+            end = ONES[word] if word in ONES else int(word)
+            values.extend(range(1, end + 1) if 1 <= end <= count else [end])
+        elif word := match["ordinal"]:
+            values.append(ORDINAL_POSITION[word])
+        elif match["last"]:
+            values.append(count)
+        else:
+            values.append(
+                int(
+                    next(
+                        value
+                        for value in (
+                            match["labelled"],
+                            match["numeric_ordinal"],
+                            match["marked"],
+                            match["bare"],
+                        )
+                        if value is not None
+                    )
+                )
+            )
     return list(dict.fromkeys(values))
+
+
+def requested_product_count(message):
+    """Read a result count independently of prices, sizes, pack sizes and card references."""
+    text = number_text(message)
+    for match in re.finditer(
+        r"(?<![\w$€£₹.])([1-9]\d{0,3})(?!\d|\.\d|\s*%)",
+        text,
+    ):
+        before, after = text[: match.start()], text[match.end() :]
+        if re.search(
+            r"(?:[$€£₹]|\b(?:us|uk|eu|size|task|option|product|item|number)\s+)\s*$", before
+        ) or re.match(
+            r"\s+(?:ml|oz|mg|cm|mm|kg|usd|dollars?|pack|liters?|percent|inches?|years?|months?)\b",
+            after,
+        ):
+            continue
+        quantity_suffix = re.match(
+            r"\s+(?:(?:more|matching|cheaper|similar|different|other|new)\s+)*(?:options?|choices?|results?|recommendations?|products?)\b|\s+more(?:[.!?]|$)",
+            after,
+        )
+        explicit_request = re.search(
+            r"(?:^|\b)(?:(?:show|find|give|send|recommend|suggest)(?: me)?|list|want|need|top|next|another|just|only)\s+(?:(?:just|only|the|top|best|at least|up to)\s+)*$",
+            before,
+        )
+        if quantity_suffix or (
+            (explicit_request or not before and after.strip(" .!?"))
+            and (
+                not after.strip(" .!?")
+                or re.match(r"\s+", after)
+                and product_mentions(after)
+                or re.match(r"\s+(?:more|only|please)\b", after)
+            )
+        ):
+            return int(match[1])
+    return None
