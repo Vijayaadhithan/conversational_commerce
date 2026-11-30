@@ -70,6 +70,31 @@ def catalog_request_plan(message):
     )
 
 
+def displayed_choice_plan(state, message):
+    """Answer a question about the current batch using its listing evidence."""
+    active = state.active()
+    if (
+        not state.storefront_id
+        or not active
+        or not active.shown
+        or len(message) > 500
+        or not re.fullmatch(
+            r"(?:i (?:am |run |have |get )[^$?!]+\.\s+)?"
+            r"which (?:one )?of (?:these|those)(?:\s+[^?!]+)\?\s*",
+            message.strip(),
+            re.I,
+        )
+        or re.search(r"\b(?:show|find|search|change|switch)\b", message, re.I)
+    ):
+        return None
+    return IntentPlan(
+        intent="answer",
+        scope="shopping",
+        evidence=message,
+        recommendation_requested=False,
+    )
+
+
 def fill_explicit_goal(plan, message):
     """Recover a literal product type if the model omitted its query change."""
     # Starting a named task and requesting recommendations are separate decisions.

@@ -11,6 +11,7 @@ from app.commerce_errors import InvalidShoppingIntent
 from app.commerce_intent import (
     budget_refinement_plan,
     direct_plan,
+    displayed_choice_plan,
     preserve_literal_metal_goal,
     recipient_plan,
 )
@@ -118,7 +119,7 @@ class ChatService:
             or recipient_plan(state, user)
             or handoff_plan(state, user)
             or (
-                literal_search_plan(state, user)
+                literal_search_plan(state, user) or displayed_choice_plan(state, user)
                 if self.settings.commerce_fast_path and not repair_reason
                 else None
             )

@@ -273,3 +273,26 @@ def test_intent_budget_preserves_saved_search_and_skips_generation(tmp_path, mon
             == (saved.active().filters.model_dump(mode="json")["max_price"])
         )
         assert entered == ["planner"] and not calls
+
+
+def test_question_about_displayed_options_uses_existing_batch(tmp_path):
+    _, app, calls = harness(tmp_path, {})
+    state, _ = seeded()
+    state.storefront_id = "beauty"
+    with TestClient(app) as client:
+        created = client.post(
+            "/conversations", json={"mode": "commerce", "storefront_id": "beauty"}
+        )
+        cid = created.json()["id"]
+        app.state.store.commit_commerce_turn(
+            cid, "moisturizer", state, {"reply": "Saved options"}, 0
+        )
+        result = client.post(
+            f"/conversations/{cid}/messages",
+            json={"message": "I have dry skin. Which of these looks best for daily use?"},
+        )
+        assert result.status_code == 200, result.text
+        commerce = result.json()["commerce"]
+        assert commerce["action"] == "answer"
+        assert commerce["timings"]["search_calls"] == 0
+        assert commerce["products"] and not calls

@@ -85,8 +85,9 @@ def product_goal_sql(goal):
         (r"\brazor blades?\b", r"\m(blades?|cartridges?|refills?)\M"),
         (r"\blipsticks?\b", r"\mlipsticks?\M"),
         (r"\b(?:handbag|bag|crossbody|purse)s?\b", r"\m(handbags?|bags?|crossbody|purses?)\M"),
-        (r"\bshampoo\b", r"\mshampoos?\M"),
-        (r"\bconditioner\b", r"\mconditioners?\M"),
+        (r"\bshampoos?\b", r"\mshampoos?\M"),
+        (r"\bconditioners?\b", r"\mconditioners?\M"),
+        (r"\bsunglasses?\b", r"\m(sunglasses?|sun glasses|shades)\M"),
         (r"\bmoisturi\w*|\bface cream\b", r"\m(moisturi[sz][a-z]*|emulsions?|creams?)\M"),
         (r"\bcleanser\b", r"\mcleansers?\M"),
         (r"\bshirts?\b", r"\mshirts?\M"),
@@ -125,6 +126,11 @@ def product_goal_sql(goal):
     if re.search(r"\blipsticks?\b", goal, re.I):
         clauses.append("(p.title) !~* %s")
         values.append(r"\m(empty|containers?|holders?|organizers?|brooch|lapel|keychain|keyring)\M")
+    if re.search(r"\bsunglasses?\b", goal, re.I) and not re.search(
+        r"\b(?:cases?|holders?|straps?|chains?)\b", goal, re.I
+    ):
+        clauses.append("p.title !~* %s")
+        values.append(r"\m(sunglasses?|eyeglass(es)?) (cases?|holders?|straps?|chains?)\M")
     if re.search(r"\brazor blades?\b", goal, re.I):
         clauses.append(full_text + " !~* %s")
         values.append(r"\m(scrapers?|scraping|paint|decals?|utility knife|box cutter)\M")
