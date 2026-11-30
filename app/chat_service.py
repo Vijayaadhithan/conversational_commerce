@@ -14,9 +14,11 @@ from app.commerce_intent import (
     preserve_literal_metal_goal,
     recipient_plan,
 )
+from app.commerce_literal_search import literal_search_plan
 from app.commerce_models import IntentPlan
 from app.commerce_policy import handoff_plan
 from app.commerce_prompts import (
+    COMPACT_PLANNER_PROMPT,
     DIALOGUE_PROMPT,
     PLANNER_PROMPT,
     SCOPE_PROMPT,
@@ -115,19 +117,25 @@ class ChatService:
             or budget_refinement_plan(state, user)
             or recipient_plan(state, user)
             or handoff_plan(state, user)
+            or (
+                literal_search_plan(state, user)
+                if self.settings.commerce_fast_path and not repair_reason
+                else None
+            )
         )
         if deterministic:
             return deterministic.model_copy(
                 update={"scope": "smalltalk" if deterministic.intent == "smalltalk" else "shopping"}
             ), {}
+        compact = self.settings.commerce_compact_planner
         messages = [
             {
                 "role": "system",
-                "content": PLANNER_PROMPT
+                "content": (COMPACT_PLANNER_PROMPT if compact else PLANNER_PROMPT)
                 + SCOPE_PROMPT
                 + (STOREFRONT_PROMPT if state.storefront_id else ""),
             },
-            {"role": "user", "content": planner_context(state, user)},
+            {"role": "user", "content": planner_context(state, user, compact=compact)},
         ]
         if repair_reason:
             messages.insert(
@@ -168,26 +176,30 @@ class ChatService:
         # state, current input, schema and repair feedback first; prefer complete
         # recent turn pairs over examples, without making long histories cause 413s.
         recent, base_messages = [], messages
-        for index in range(len(dialogue) - 2, max(-1, len(dialogue) - 7), -2):
+        dialogue_turns = 1 if compact else 3
+        for index in range(len(dialogue) - 2, max(-1, len(dialogue) - 2 * dialogue_turns - 1), -2):
             pair = dialogue[index : index + 2]
             if [item["role"] for item in pair] != ["user", "assistant"]:
                 break
             bounded = []
             for item in pair:
-                content = clip(item["content"], 1200)
+                content = clip(item["content"], 500 if compact else 1200)
                 bounded.append(
                     dict(role=item["role"], content=content, truncated=content != item["content"])
                 )
             proposed = base_messages[:-1] + [
                 {"role": "system", "content": DIALOGUE_PROMPT},
-                {"role": "user", "content": planner_context(state, user, bounded + recent)},
+                {
+                    "role": "user",
+                    "content": planner_context(state, user, bounded + recent, compact=compact),
+                },
             ]
             if byte_size(proposed) + byte_size(schema) > self.settings.prompt_budget:
                 break
             recent = bounded + recent
             messages = proposed
         # Examples use only the remaining budget after recent dialogue.
-        examples = planner_examples()
+        examples = [] if compact else planner_examples()
         for index in range(len(examples) - 2, -1, -2):
             proposed = messages[:-1] + examples[index : index + 2] + messages[-1:]
             if byte_size(proposed) + byte_size(schema) <= self.settings.prompt_budget:
@@ -196,7 +208,7 @@ class ChatService:
             "POST",
             "/api/chat",
             json={
-                "model": self.settings.model,
+                "model": self.settings.commerce_planner_model or self.settings.model,
                 "messages": messages,
                 "format": schema,
                 "stream": False,

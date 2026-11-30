@@ -51,6 +51,7 @@ class CommerceTurnService:
             state = shopping_state_for(record)
             dialogue = await self.state.db_call(self.state.store.shopping_dialogue, key)
         repair_reason, inference, result = "", [], {}
+        planner_budget = self.settings.commerce_planner_budget
         attempts = 1 if direct_plan(message) else 2
         for attempt in range(attempts):
             if attempt:
@@ -70,11 +71,14 @@ class CommerceTurnService:
                 accumulate_search_stages(search_stages, searched)
                 return searched
 
+            remaining = planner_budget - timings.seconds.get("intent_seconds", 0.0)
+            deadline = asyncio.timeout(remaining if planner_budget else None)
             try:
                 with timings.measure("intent_seconds"):
-                    plan, result = await self.chat.shopping_plan(
-                        state, message, repair_reason, dialogue=dialogue
-                    )
+                    async with deadline:
+                        plan, result = await self.chat.shopping_plan(
+                            state, message, repair_reason, dialogue=dialogue
+                        )
                 inference.append(result)
                 scoped = scope_reply(state, plan, message)
                 if scoped:
@@ -94,6 +98,20 @@ class CommerceTurnService:
                     search,
                     self.handle_turn,
                 )
+            except TimeoutError:
+                if not deadline.expired():
+                    raise
+                state, commerce = intent_clarification(state.model_dump(mode="json"), message)
+                active = state.active()
+                state.pending_question = commerce["reply"] = (
+                    f"What would you like to change about {active.query or active.need}?"
+                    if active and (active.query or active.need)
+                    else "What are you shopping for? Start with a product and one thing it needs to have."
+                )
+                commerce["planner_outcome"] = "deadline"
+                self.state.metrics.increment("intent_deadlines_total")
+                plan = IntentPlan(intent="clarify", evidence=message[:500], question_kind="general")
+                break
             except (InvalidShoppingIntent, IntentError, ValidationError, InvalidOperation) as exc:
                 if isinstance(exc, InvalidShoppingIntent):
                     result = exc.result
@@ -131,10 +149,17 @@ class CommerceTurnService:
             intent_attempts=len(inference),
         )
         products_ready = timings.elapsed() if commerce.get("products") else None
-        route = response_route(self.settings, message, commerce)
+        route = (
+            {"mode": "fast", "reason": "planner_deadline"}
+            if commerce.get("planner_outcome") == "deadline"
+            else response_route(self.settings, message, commerce)
+        )
         commerce["response_route"] = route
-        if route["mode"] == "fast":
-            commerce["answer_generation"] = {"status": "skipped", "reason": "fast_path"}
+        if route["mode"] == "fast" or commerce.get("planner_outcome") == "deadline":
+            commerce["answer_generation"] = {
+                "status": "skipped",
+                "reason": commerce.get("planner_outcome", "fast_path"),
+            }
         elif self.settings.commerce_natural:
             if progress:
                 progress("Preparing your answer…")

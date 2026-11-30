@@ -75,8 +75,9 @@ def llm_client_options(settings):
 
 async def hosted_chat(client, settings, payload):
     messages = list(payload["messages"])
+    model = payload.get("model", settings.model)
     body = {
-        "model": settings.model,
+        "model": model,
         "messages": messages,
         "stream": False,
         "temperature": payload["options"]["temperature"],
@@ -107,7 +108,7 @@ async def hosted_chat(client, settings, payload):
         breaker.enter(settings.provider)
     ticket, successful = None, False
     try:
-        ticket = await asyncio.to_thread(reserve_call, settings.provider, settings.model, "llm")
+        ticket = await asyncio.to_thread(reserve_call, settings.provider, model, "llm")
         async with asyncio.timeout(remaining_timeout(settings.timeout)):
             result = await async_json(
                 client,

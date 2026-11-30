@@ -2,6 +2,7 @@
 
 import os
 from dataclasses import dataclass, field
+from math import isfinite
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -25,6 +26,15 @@ class Settings:
     commerce_summary: bool = field(default_factory=lambda: flag("COMMERCE_SUMMARY_ENABLED"))
     commerce_natural: bool = field(default_factory=lambda: flag("COMMERCE_NATURAL_REPLIES"))
     commerce_fast_path: bool = field(default_factory=lambda: flag("COMMERCE_FAST_PATH"))
+    commerce_compact_planner: bool = field(
+        default_factory=lambda: flag("COMMERCE_COMPACT_PLANNER", "0")
+    )
+    commerce_planner_model: str = field(
+        default_factory=lambda: os.getenv("COMMERCE_PLANNER_MODEL", "").strip()
+    )
+    commerce_planner_budget: float = field(
+        default_factory=lambda: float(os.getenv("COMMERCE_PLANNER_BUDGET_SECONDS", "0"))
+    )
     commerce_answer_timeout: float = field(
         default_factory=lambda: float(os.getenv("COMMERCE_ANSWER_TIMEOUT_SECONDS", "8"))
     )
@@ -54,6 +64,13 @@ class Settings:
         "to maintain continuity. Be clear and practical. Ask for clarification "
         "when needed. Do not invent facts about the user.",
     )
+
+    def __post_init__(self):
+        if (
+            not isfinite(self.commerce_planner_budget)
+            or not 0 <= self.commerce_planner_budget <= 60
+        ):
+            raise ValueError("COMMERCE_PLANNER_BUDGET_SECONDS must be between 0 and 60")
 
     @property
     def prompt_budget(self):

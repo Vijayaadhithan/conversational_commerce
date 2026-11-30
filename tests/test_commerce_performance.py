@@ -1,5 +1,6 @@
 """Fast routing preserves validated results, while timing measures only current work."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +9,10 @@ from test_commerce import Search, harness, new, plan
 from test_commerce_feedback import seeded
 from test_commerce_stream import frames
 
+from app.chat_service import ChatService
 from app.commerce_intent import direct_plan
+from app.commerce_literal_search import literal_search_plan
+from app.commerce_models import ShoppingState
 from app.commerce_performance import StageTimer, accumulate_search_stages, response_route
 
 
@@ -195,6 +199,7 @@ def test_budget_shortcut_requires_one_named_task_and_a_complete_price_request():
 
     state = ShoppingState()
     assert budget_refinement_plan(state, "Under $30 instead") is None
+
     state.tasks = [ShoppingTask(id=1, query="shirt")]
     state.active_task_id = 1
     assert budget_refinement_plan(state, "Under $30 instead").intent == "refine"
@@ -202,3 +207,69 @@ def test_budget_shortcut_requires_one_named_task_and_a_complete_price_request():
         assert budget_refinement_plan(state, message) is None
     state.tasks.append(ShoppingTask(id=2, query="shampoo"))
     assert budget_refinement_plan(state, "Under $30 instead") is None
+
+
+def test_literal_catalog_search_preserves_requested_count_and_price(tmp_path):
+    _, app, calls = harness(tmp_path, {})
+    with TestClient(app) as client:
+        app.state.product_search = search = Search()
+        created = client.post(
+            "/conversations", json={"mode": "commerce", "storefront_id": "beauty"}
+        )
+        assert created.status_code == 201, created.text
+        session = created.json()["id"]
+        response = client.post(
+            f"/conversations/{session}/messages",
+            json={"message": "Show me 12 moisturizers under $30"},
+        )
+        assert response.status_code == 200, response.text
+        assert len(response.json()["commerce"]["products"]) == 12
+        assert str(search.calls[0].filters.max_price) == "29.99"
+        assert not calls
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Show me jackets under $50 except leather",
+        "Show me jackets under £50",
+        "Show me running jackets",
+        "Show me black jackets in red",
+        "Show me jackets for walking in the rain",
+        "Show me jackets and explain the fit",
+    ],
+)
+def test_literal_catalog_search_leaves_unhandled_requirements_to_the_planner(message):
+    assert literal_search_plan(ShoppingState(storefront_id="clothing"), message) is None
+
+
+def test_intent_budget_preserves_saved_search_and_skips_generation(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMERCE_PLANNER_BUDGET_SECONDS", "0.04")
+    monkeypatch.setenv("COMMERCE_NATURAL_REPLIES", "1")
+    entered = []
+
+    async def slow_planner(*args, **kwargs):
+        entered.append("planner")
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(ChatService, "shopping_plan", slow_planner)
+    _, app, calls = harness(tmp_path, {})
+    saved, _ = seeded()
+    with TestClient(app) as client:
+        cid = new(client)
+        app.state.store.commit_commerce_turn(
+            cid, "moisturizer", saved, {"reply": "Saved options"}, 0
+        )
+        url = f"/conversations/{cid}/messages"
+        headers = {"Idempotency-Key": "deadline-test", "Accept": "text/event-stream"}
+        response = client.post(url, json={"message": "Can it be a better fit?"}, headers=headers)
+        assert response.status_code == 200
+        result = frames(response.text)[-1][1]["commerce"]
+        assert result["planner_outcome"] == "deadline"
+        assert result["answer_generation"] == {"status": "skipped", "reason": "deadline"}
+        assert result["preferences"]["tasks"][0]["query"] == saved.active().query
+        assert (
+            result["preferences"]["tasks"][0]["filters"]["max_price"]
+            == (saved.active().filters.model_dump(mode="json")["max_price"])
+        )
+        assert entered == ["planner"] and not calls
