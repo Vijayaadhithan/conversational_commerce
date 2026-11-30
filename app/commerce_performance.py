@@ -48,6 +48,19 @@ def response_route(settings, message, commerce):
         and not commerce.get("validation_recovered")
         and not commerce.get("policy_redirect")
     ):
+        intent = commerce.get("intent", {})
+        if (
+            commerce["action"] == "recommend"
+            and commerce.get("products")
+            and commerce.get("preferences", {}).get("storefront_id")
+            and (
+                intent.get("interpretation")
+                or intent.get("feedback")
+                or any(change.get("field") == "need" for change in intent.get("changes", []))
+            )
+            and direct_plan(message) is None
+        ):
+            return {"mode": "reviewed", "reason": "contextual_recommendation"}
         if (
             commerce["action"] == "answer"
             and commerce.get("answer_source") == "explicit_fragrance_metadata"

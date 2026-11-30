@@ -204,3 +204,23 @@ def test_natural_sse_replay_and_history_use_only_the_reviewed_reply(
         assert calls == ["IntentPlan", "GroundedAnswer", "AnswerReview"]
         history = client.get(url).json()["messages"]
         assert history[-1]["content"] == result["reply"] and len(history) == 2
+
+
+def test_answer_evidence_compacts_duplicates_without_losing_partial_support():
+    state, value = recommendation()
+    value["products"][0]["concern_evidence"] = [
+        {
+            "concern": "understated for a wedding",
+            "support": "weak",
+            "status": "listing_mention",
+            "evidence": [
+                {"text": "Understated black cord.", "field": "/features/0", "support": "positive"}
+            ],
+            "components": [{"concern": "wedding", "support": "unknown", "evidence": []}],
+        }
+    ]
+    facts = answer_facts(state, value)
+    assert facts["p1"]["evidence"][0]["support"] == "weak"
+    assert facts["p1"]["evidence"][0]["evidence"][0]["text"] == "Understated black cord."
+    assert "components" not in facts["p1"]["evidence"][0]
+    assert facts["result"]["recommendation_context"] == value["reply"]

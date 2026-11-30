@@ -39,6 +39,8 @@ For answer/details/compare, address the question, explaining missing evidence ho
 For clarification, preserve the meaning of the required pending question and ask exactly one question. Do not add prerequisites.
 For feedback, acknowledge the literal reaction without inventing why the user reacted. Do not claim you learned a new hard filter.
 For recommendations, briefly acknowledge the user's goal and explain the strongest listing-backed matches or tradeoff.
+Use recommendation_context to acknowledge the actual preference update or rejected selection, without repeating every saved filter.
+If a subjective preference is unverified, distinguish the listing wording from the unknown fit; never turn 'gentler' into ingredient or safety claims.
 When evidence allows, suggest one starting option with a concrete listing detail instead of a generic summary of every item.
 After rejection, acknowledge the requested direction and explain the alternatives; never ask for the same preference again.
 Do not add a question when products are already available. Plain language, no backend terminology or repetitive caveats.
@@ -67,6 +69,9 @@ def answer_facts(state, commerce):
         "result": {
             "action": commerce["action"],
             "validated_reply": commerce["reply"] if not commerce.get("products") else "",
+            "recommendation_context": commerce["reply"].split("\n", 1)[0]
+            if commerce["action"] == "recommend"
+            else "",
             "required_question": state.pending_question if commerce["action"] == "clarify" else "",
             "snapshot_changed": commerce.get("snapshot_changed", False),
             "retrieval_interpretation": task.sources.get("retrieval_interpretation", {})
@@ -104,9 +109,16 @@ def answer_facts(state, commerce):
                     for name, claim in row.get("attributes", {}).items()
                     if claim is not None
                 },
-                "evidence": row.get("concern_evidence", []),
-                "listing_excerpts": row.get("listing_evidence", [])[:3],
-                "reasons": concise_reasons(row)[:3],
+                # Parent support already accounts for every compound component.
+                # Avoid repeating component excerpts and rendered versions of the
+                # same evidence in both generation and review requests.
+                "evidence": [
+                    {name: value for name, value in item.items() if name != "components"}
+                    for item in row.get("concern_evidence", [])
+                ],
+                "listing_excerpts": row.get("listing_evidence", [])[:3]
+                if not row.get("concern_evidence")
+                else [],
                 "cautions": row.get("listing_quality", {}).get("cautions", []),
                 "status": "historical_listing_claims_not_verified_outcomes",
             }

@@ -61,6 +61,26 @@ def concise_reasons(row):
     return list(dict.fromkeys(reasons))
 
 
+def recommendation_highlight(products):
+    """Quote one complete, relevant listing excerpt without strengthening its claim."""
+    for index, row in enumerate(products[:3], 1):
+        if row.get("listing_quality", {}).get("cautions"):
+            continue
+        for concern in reversed(row.get("concern_evidence", [])):
+            if concern.get("support") != "positive":
+                continue
+            for item in concern.get("evidence", []):
+                text = item.get("text", "").strip()
+                if (
+                    item.get("support") == "positive"
+                    and 0 < len(text) <= 160
+                    and not re.search(r"[<>\x00-\x1f]|https?://", text, re.I)
+                ):
+                    position = row.get("display_position", index)
+                    return f"Option {position}'s listing says: “{text}”."
+    return ""
+
+
 def recommendation_reply(task, products, plan, *, cards_in_ui=False, message=""):
     """Useful grounded wording remains available even when model writing fails."""
     count = len(products)
@@ -94,6 +114,19 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="")
     }.get(department)
     if recipient:
         opening += f" For {recipient}."
+    additions = [
+        change.value
+        for change in plan.changes
+        if change.field == "need"
+        and isinstance(change.value, str)
+        and len(change.value) <= 100
+        and change.value in task.need
+    ]
+    if plan.intent == "refine" and additions:
+        opening += f" I've included ‘{additions[-1]}’ in this search."
+    highlight = recommendation_highlight(products)
+    if highlight:
+        opening += " " + highlight
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):
         opening += " Some listings still mention properties related to your feedback; check their cautions."
     if task.need:
@@ -110,6 +143,19 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="")
         if incomplete:
             opening += (
                 " These are partial matches; not every listing confirms all your preferences."
+            )
+        ambiguous = next(
+            (
+                item["concern"]
+                for row in products
+                for item in row.get("concern_evidence", [])
+                if item.get("status") == "needs_clarification" and len(item["concern"]) <= 100
+            ),
+            None,
+        )
+        if ambiguous:
+            opening += (
+                f" To narrow down ‘{ambiguous}’, you can name an ingredient or property to avoid."
             )
     if cards_in_ui:
         return opening + "\nPrices are historical USD. Stock is unverified."

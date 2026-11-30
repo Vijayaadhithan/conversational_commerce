@@ -256,3 +256,54 @@ def test_unrequested_special_cases_rank_lower_but_explicit_requests_are_respecte
     assert code in {c["code"] for c in listing_quality(row, request, [])["cautions"]}
     request.product_goal = title
     assert not listing_quality(row, request, [])["cautions"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "ABUCIYO 2 Piece Yoga Set Gym Fitness Clothes Floral Print Bra Long Pants Running Tights Jogging Leggings",
+        "Comfortable Sports Bra",
+    ],
+)
+def test_exercise_outfits_are_not_promoted_for_an_office_goal(title):
+    row = listing("Soft comfortable fabric for office, yoga, running and any occasion.")
+    row["title"] = title
+    row["category"]["family"] = "apparel"
+    request = ProductSearchRequest(
+        query="office clothing", product_goal="clothing", concerns=["comfy for office"]
+    )
+    assert "unrequested_format" in {
+        c["code"] for c in listing_quality(row, request, [])["cautions"]
+    }
+    request.concerns = ["office and gym"]
+    assert not listing_quality(row, request, [])["cautions"] or all(
+        c["text"] != "This is exercise clothing; the title does not establish an office outfit."
+        for c in listing_quality(row, request, [])["cautions"]
+    )
+
+
+def test_wedding_accessories_do_not_promote_a_glasses_storage_case():
+    row = listing("Minimalist understated design for any occasion.")
+    row["title"] = "MANUOQI Sunglasses Case, Portable Zipper Glasses Case"
+    request = ProductSearchRequest(
+        query="understated wedding accessories",
+        product_goal="fashion accessories",
+        concerns=["understated for a wedding"],
+    )
+    evidence = concern_evidence(row, request.concerns)
+    assert evidence[0]["support"] != "positive"
+    assert {item["concern"] for item in evidence[0]["components"]} == {"understated", "wedding"}
+    assert "unrequested_format" in {
+        c["code"] for c in listing_quality(row, request, evidence)["cautions"]
+    }
+    request.product_goal = "sunglasses case"
+    assert not listing_quality(row, request, evidence)["cautions"]
+
+
+def test_walking_alone_does_not_confirm_all_day_comfort():
+    row = listing("Designed for walking.")
+    evidence = concern_evidence(row, ["walking all day"])
+    assert evidence[0]["support"] != "positive"
+    assert {item["concern"] for item in evidence[0]["components"]} == {"walking", "all day"}
+    row = listing("Designed for walking with all-day comfort.")
+    assert concern_evidence(row, ["walking all day"])[0]["support"] == "positive"

@@ -107,6 +107,14 @@ def listing_quality(record, request, evidence):
                 "unrequested_format",
                 "This listing is for craft or jewelry-making supplies you have not requested.",
             )
+        storage_case = r"\b(?:(?:sun|eye)?glasses?|jewelry|watch)\s+(?:storage\s+)?(?:cases?|boxes?|organizers?)\b"
+        if re.search(storage_case, title, re.I) and not re.search(
+            r"\b(?:cases?|boxes?|organizers?|storage)\b", context, re.I
+        ):
+            caution(
+                "unrequested_format",
+                "This is an accessory storage case, rather than an accessory to wear.",
+            )
         costume = r"\b(?:costum\w*|cosplay|halloween|christmas|xmas|novelty|steampunk|vampire|medieval|renaissance|gothic|game of thrones)\b"
         if re.search(costume, title, re.I) and not re.search(costume, context, re.I):
             caution(
@@ -132,6 +140,21 @@ def listing_quality(record, request, evidence):
             )
         ):
             caution("unrequested_format", "This is sports teamwear you have not requested.")
+        workout = (
+            r"\b(?:yoga sets?|sports bras?|gym (?:sets?|fitness)|running tights|jogging leggings)\b"
+        )
+        if (
+            record.get("category", {}).get("family") == "apparel"
+            and re.search(r"\boffice\b|\bbusiness (?:casual|attire)\b", context, re.I)
+            and re.search(workout, title, re.I)
+            and not re.search(
+                r"\b(?:yoga|gym|workout|fitness|jogging|running|sports bra)\b", context, re.I
+            )
+        ):
+            caution(
+                "unrequested_format",
+                "This is exercise clothing; the title does not establish an office outfit.",
+            )
         if re.search(CHILD, title, re.I) and not re.search(CHILD, context, re.I):
             # Mixed women/girls marketing does not establish a child-only item.
             if not re.search(r"\b(?:women|men|adult|unisex)\b", title, re.I):

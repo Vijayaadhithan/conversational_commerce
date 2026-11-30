@@ -334,7 +334,7 @@ def test_unrequested_costumes_rank_below_everyday_jackets():
     assert not listing_quality(rows[0], request, [])["cautions"]
 
 
-def test_open_ended_results_can_use_grounded_reply_without_optional_writing():
+def test_storefront_goal_gets_a_reviewed_explanation_without_changing_products():
     search = SectionSearch()
     state, value = scoped_turn(
         ShoppingState(storefront_id="clothing"),
@@ -346,11 +346,12 @@ def test_open_ended_results_can_use_grounded_reply_without_optional_writing():
         interpretation={"query": "comfortable jacket", "evidence": "comfy"},
     )
     value["intent"] = {"interpretation": {"query": "comfortable jacket"}}
+    value["preferences"] = {"storefront_id": "clothing"}
     chat, _ = fake_chat(
         [sentence("Option 1 mentions comfort in its listing.", "p1"), APPROVED],
         commerce_natural=True,
     )
-    assert response_route(chat.settings, "comfy jacket", value)["mode"] == "fast"
+    assert response_route(chat.settings, "comfy jacket", value)["mode"] == "reviewed"
     assert response_route(chat.settings, "explain why these fit", value)["mode"] == "reviewed"
     products = deepcopy(value["products"])
     asyncio.run(natural_answer(chat, state, "comfy jacket", value))
@@ -580,3 +581,62 @@ def test_negative_ranking_terms_persist_on_more_and_explicit_positive_need_overr
     state.active().need = "less formal"
     assert "formal" in retrieval_avoid_terms(state.active())
     assert all(not call.filters.attributes for call in search.calls)
+
+
+def test_fallback_explains_a_listing_without_dropping_negation_or_inventing_evidence():
+    from app.commerce_replies import recommendation_highlight
+
+    rows = [
+        {
+            "display_position": 2,
+            "concern_evidence": [
+                {
+                    "support": "positive",
+                    "evidence": [{"support": "positive", "text": "Soft fabric, not waterproof."}],
+                }
+            ],
+        }
+    ]
+    assert (
+        recommendation_highlight(rows) == "Option 2's listing says: “Soft fabric, not waterproof.”."
+    )
+    rows[0]["listing_quality"] = {"cautions": [{"code": "conflicting_material"}]}
+    assert recommendation_highlight(rows) == ""
+    rows[0].pop("listing_quality")
+    rows[0]["concern_evidence"][0]["support"] = "mixed"
+    assert recommendation_highlight(rows) == ""
+    rows[0]["concern_evidence"][0]["support"] = "positive"
+    rows[0]["concern_evidence"][0]["evidence"][0]["text"] = (
+        "Soft " * 100 + "not suitable for office."
+    )
+    assert recommendation_highlight(rows) == ""
+
+
+def test_vague_refinement_is_acknowledged_without_inventing_an_ingredient_filter():
+    from app.commerce_replies import recommendation_reply
+
+    task = ShoppingTask(id=1, query="moisturizer", need="dry skin; gentler")
+    rows = [
+        {
+            "title": "Face cream",
+            "price": {"amount": "10"},
+            "concern_evidence": [
+                {"concern": "gentler", "status": "needs_clarification", "support": "unknown"}
+            ],
+        }
+    ]
+    before = task.model_dump()
+    reply = recommendation_reply(
+        task,
+        rows,
+        IntentPlan(
+            intent="refine",
+            evidence="something gentler",
+            changes=[change("need", "gentler", "gentler")],
+        ),
+        cards_in_ui=True,
+    )
+    assert "I've included ‘gentler’" in reply
+    assert "ingredient or property to avoid" in reply
+    assert "partial matches" in reply and "fragrance-free" not in reply
+    assert task.model_dump() == before
