@@ -113,8 +113,40 @@ def task_matches(task, message):
     )
 
 
-def budget_overrides(message):
+def budget_text(message):
+    """Exclude explicitly non-price quantities before interpreting numeric budgets.
+
+    Bare budget replies remain supported, but ratings, sizes and measurements
+    must never silently become dollar constraints.
+    """
     text = number_text(message)
+    number = r"\d+(?:\.\d+)?"
+    value = number + rf"(?:\s*(?:to|and|-)\s*{number})?"
+    units = (
+        r"(?:customer\s+)?(?:ratings?|reviews?)|stars?|percent|%|ml|milliliters?|"
+        r"liters?|litres?|ounces?|oz|grams?|kg|kilograms?|pounds?|lbs?|inches?|cm|"
+        r"centimeters?|mm|hours?|days?|years?|months?|options?|products?|items?"
+    )
+
+    def mask_quantity(match):
+        # "$20 products" describes a price; "20 products" describes a count.
+        prefix = text[: match.start()].rstrip()
+        return match.group() if prefix.endswith("$") or re.search(r"\busd$", prefix) else " "
+
+    text = re.sub(rf"\b{value}\s*(?:{units})(?!\w)", mask_quantity, text)
+    comparator = (
+        r"(?:(?:is|of|above|over|under|below|at least|at most|between|more than|less than)\s+)?"
+    )
+    return re.sub(
+        rf"\b(?:ratings?|rated|review count|spf|size|heel height|weight|volume|ages?)\s+"
+        rf"{comparator}{value}(?![\w.])",
+        " ",
+        text,
+    )
+
+
+def budget_overrides(message):
+    text = budget_text(message)
     number = r"\$?\s*(\d+(?:\.\d{1,2})?)(?!\d|\.\d|,\d)"
     result = {}
     for pattern, key, step in [

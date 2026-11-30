@@ -31,7 +31,8 @@ commands and complete recipient answers may use a deterministic fast path. Singu
 and plural recipient aliases share department mappings while retaining the user's
 literal wording as evidence. Fully specified product lists with a separate dollar
 budget for each item also bypass intent inference; additional qualifiers and
-ambiguous shared constraints still use the planner. Preferences live in structured state,
+ambiguous shared constraints still use the planner. Numeric comparators exclude explicit rating counts, sizes and measurements before applying dollar budgets. Unsupported rating and review requirements require explicit relaxation.
+Preferences live in structured state,
 not rolling chat summaries. Each task retains its constraints and displayed results.
 
 Ordinary category words such as clothes, garments and outfits support broad browsing.

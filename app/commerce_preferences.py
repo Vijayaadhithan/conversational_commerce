@@ -17,6 +17,7 @@ from app.commerce_text import (
     MATERIAL_FREE_TERM,
     amounts,
     budget_overrides,
+    budget_text,
     can_clear,
     evidence_ok,
     matching_families,
@@ -265,7 +266,7 @@ def apply_changes(task, plan, message, *, storefront_id=None):
                 )
                 computed = budget_overrides(change.evidence).get(key)
                 if not amount or (
-                    Decimal(amount.group(1)) not in amounts(change.evidence)
+                    Decimal(amount.group(1)) not in amounts(budget_text(change.evidence))
                     and (computed is None or Decimal(amount.group(1)) != Decimal(computed))
                 ):
                     raise IntentError("Budget must contain one explicitly stated USD amount")

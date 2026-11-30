@@ -120,10 +120,13 @@ def update_task(state, plan, message, old_pending):
         FOREIGN_CURRENCY,
         r"\bin stock\b|deliver(?:ed|y)? by|arrive by|current price|live price",
         r"\ballerg(?:y|ies|ic)|pregnancy.safe|safe during pregnancy|treat (?:eczema|psoriasis)",
+        r"\b(?:at least|at most|over|above|under|below|more than|less than)\s+\d+(?:\.\d+)?\s+(?:customer\s+)?(?:ratings?|reviews?|stars?)\b",
+        r"\b(?:ratings?|review count)\s+(?:of|above|over|under|below|at least|at most)\s+\d+(?:\.\d+)?\b",
+        r"\b\d+(?:\.\d+)?[ -]stars?\b|\b(?:top|highest|best)[ -]rated\b",
     ]
     for pattern in unsupported_patterns:
         match = re.search(pattern, message, re.I)
-        if match and match.group() not in task.unsupported:
+        if match and not any(evidence_ok(match.group(), saved) for saved in task.unsupported):
             task.unsupported.append(match.group())
     if old_pending == "unsupported" and re.fullmatch(
         r"yes(?: please)?|okay|ok|proceed without (?:that|those)(?: requirements)?",
