@@ -320,3 +320,17 @@ def test_novelty_wedding_items_are_not_promoted_for_understated_accessories(titl
     assert "unrequested_format" not in {
         c["code"] for c in listing_quality(row, request, [])["cautions"]
     }
+
+
+def test_generic_walking_search_does_not_promote_unrequested_rubber_knee_boots():
+    row = listing("Comfortable for walking all day.")
+    row["title"] = "TINGLEY Rubber 31144 15-Inch Knee Boot, Size 13, Black"
+    row["category"]["family"] = "footwear"
+    request = ProductSearchRequest(
+        query="walking footwear", product_goal="footwear", concerns=["walking all day"]
+    )
+    assert "unrequested_format" in {
+        c["code"] for c in listing_quality(row, request, [])["cautions"]
+    }
+    request.product_goal = "rubber knee boots"
+    assert not listing_quality(row, request, [])["cautions"]

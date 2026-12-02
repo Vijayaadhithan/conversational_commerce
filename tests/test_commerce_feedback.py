@@ -229,3 +229,26 @@ def test_reaction_is_not_transferred_into_a_new_task():
     )
     assert result["action"] == "clarify" and updated.pending_kind == "task_selection"
     assert len(updated.tasks) == 1 and updated.active().feedback == [] and len(search.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "wording",
+    ["same vibe but cheaper", "the same look, less expensive", "same style cheaper please"],
+)
+def test_same_style_cheaper_uses_batch_or_focused_price_without_model_guessing(wording):
+    from app.commerce_intent import direct_plan
+
+    state, search = seeded()
+    filters = state.active().filters.model_dump()
+    price = min(Decimal(row["price"]["amount"]) for row in state.active().shown)
+    proposal = direct_plan(wording)
+    assert proposal.intent == "similar" and proposal.cheaper_than_reference
+    state, result = handle_turn(state.model_dump(), proposal, wording, search.search)
+    assert len(search.calls) == 2
+    assert search.calls[-1].filters.max_price == price - Decimal("0.01")
+    assert state.active().filters.attributes == filters["attributes"]
+    state, search = seeded()
+    state, _ = turn(state, search, "details about the third", "details")
+    price = Decimal(state.active().shown[2]["price"]["amount"])
+    _, result = handle_turn(state.model_dump(), direct_plan(wording), wording, search.search)
+    assert len(search.calls) == 2 and search.calls[-1].filters.max_price == price - Decimal("0.01")

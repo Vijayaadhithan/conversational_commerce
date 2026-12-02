@@ -178,6 +178,18 @@ def listing_quality(record, request, evidence):
                     "child_sizing",
                     "This listing names a child recipient; check the intended recipient and sizing.",
                 )
+        if (
+            record.get("category", {}).get("family") == "footwear"
+            and re.search(r"\bwalking\b", context, re.I)
+            and re.search(r"\brubber\b.*\bknee boots?\b", title, re.I)
+            and not re.search(
+                r"\b(?:rubber|knee boots?|rain|waterproof|work boots?)\b", context, re.I
+            )
+        ):
+            caution(
+                "unrequested_format",
+                "This is a rubber knee boot, a specific format you have not requested for walking.",
+            )
         if re.search(r"\b(?:chemical|acid) peel\b", title, re.I) and not re.search(
             r"\bpeel\b", context, re.I
         ):

@@ -70,6 +70,8 @@ def answer_facts(state, commerce):
     facts = {
         "result": {
             "action": commerce["action"],
+            "product_count": len(commerce.get("products", [])),
+            "highlight_scope": "Only the first two cards are supplied for recommendation prose; other cards may also be displayed.",
             "validated_reply": commerce["reply"] if not commerce.get("products") else "",
             "recommendation_context": commerce["reply"].split("\n", 1)[0]
             if commerce["action"] == "recommend"

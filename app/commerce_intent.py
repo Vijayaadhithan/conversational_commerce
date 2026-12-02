@@ -268,6 +268,16 @@ def direct_plan(message):
         return IntentPlan(intent="preferences", evidence=message)
     if simple_budget_requests(message):
         return IntentPlan(intent="search", evidence=message, recommendation_requested=True)
+    if re.fullmatch(
+        r"(?:please )?(?:the )?same (?:style|vibe|look)(?:,)? (?:but )?(?:cheaper|less expensive)(?: please)?",
+        text,
+    ):
+        return IntentPlan(
+            intent="similar",
+            evidence=message,
+            recommendation_requested=True,
+            cheaper_than_reference=True,
+        )
     # UI actions carry an explicit task suffix. Route only otherwise complete
     # inspection/navigation commands; free-form requirements still use the planner.
     pinned = re.fullmatch(

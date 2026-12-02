@@ -49,7 +49,9 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         if not selected or (plan.intent == "compare" and len(selected) < 2):
             return state, question(
                 state,
-                "Which product number(s) from the latest displayed list do you mean?",
+                "Which option should I match at a lower price? Choose one from the current results."
+                if plan.intent == "similar" and plan.cheaper_than_reference
+                else "Which product number(s) from the latest displayed list do you mean?",
                 "reference",
             )
         focus_products(task, selected)
