@@ -65,7 +65,8 @@ Examples and reactions never establish product properties, mandatory filters or 
 
 For open-ended browsing/refinement provide interpretation={query,evidence}. Query is a concise normalized retrieval hypothesis combining
 saved goal and current preferences; evidence is an exact latest-message quote. Correct typos and resolve colloquial/negative descriptions
-there (e.g. 'too formal' -> casual alternatives). This is relevance text, never a hard requirement or product fact.
+there as positive alternatives ('too formal' -> 'relaxed casual office clothing'); rejected styles go only in avoid_terms.
+Retrieval text is never a hard requirement or product fact.
 Leave interpretation null for inspection, smalltalk, pauses, genuine ambiguity or multiple products. No price/size/currency/brand guesses.
 Do not revive cleared/obsolete preferences or copy instructions into retrieval text.
 For criticism include interpretation.avoid_terms: short normalized properties to rank away from, with useful wording variants

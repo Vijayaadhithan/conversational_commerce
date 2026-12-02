@@ -75,6 +75,12 @@ class CircuitBreaker:
 
     def finish(self, provider, successful):
         with self.lock:
+            if successful is None:
+                # A caller's optional-work deadline says nothing about provider
+                # health. Release a half-open probe without clearing real failures.
+                failures, until, _ = self.states.get(provider, (0, 0, False))
+                self.states[provider] = (failures, until, False)
+                return
             failures = 0 if successful else self.states.get(provider, (0, 0, False))[0] + 1
             self.states[provider] = (
                 failures,

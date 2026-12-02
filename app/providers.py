@@ -106,7 +106,7 @@ async def hosted_chat(client, settings, payload):
     breaker = circuit()
     if breaker:
         breaker.enter(settings.provider)
-    ticket, successful = None, False
+    ticket, successful, cancelled = None, False, False
     try:
         ticket = await asyncio.to_thread(reserve_call, settings.provider, model, "llm")
         async with asyncio.timeout(remaining_timeout(settings.timeout)):
@@ -134,6 +134,11 @@ async def hosted_chat(client, settings, payload):
         await asyncio.to_thread(finish_call, ticket, output)
         successful = True
         return output
+    except asyncio.CancelledError:
+        # Planner/answer budgets and disconnected callers cancel this coroutine.
+        # Keep the circuit for actual transport/provider failures, not local budgets.
+        cancelled = True
+        raise
     except (httpx.TimeoutException, TimeoutError):
         raise HTTPException(504, "Model provider timed out; turn was not saved") from None
     except httpx.RequestError:
@@ -157,7 +162,7 @@ async def hosted_chat(client, settings, payload):
         ) from None
     finally:
         if breaker:
-            breaker.finish(settings.provider, successful or ticket is None)
+            breaker.finish(settings.provider, None if cancelled else successful or ticket is None)
 
 
 async def probe_llm(client, provider, model):

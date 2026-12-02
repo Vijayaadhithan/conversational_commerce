@@ -184,6 +184,23 @@ def test_provider_response_byte_limit_and_circuit():
     assert error.value.status_code == 503
 
 
+def test_cancelled_half_open_probe_preserves_failures_and_allows_another_probe(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("app.provider_safety.time.monotonic", lambda: clock[0])
+    breaker = CircuitBreaker(threshold=1, cooldown=30)
+    breaker.enter("nvidia")
+    breaker.finish("nvidia", False)
+    clock[0] += 31
+    breaker.enter("nvidia")
+    breaker.finish("nvidia", None)
+    breaker.enter("nvidia")
+    # Cancellation must not reset a failed provider or leave the probe locked.
+    with pytest.raises(HTTPException):
+        breaker.enter("nvidia")
+    breaker.finish("nvidia", True)
+    breaker.enter("nvidia")
+
+
 def test_readiness_requires_qdrant_and_caches_probes(tmp_path, monkeypatch):
     calls = []
 

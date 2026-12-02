@@ -1,16 +1,19 @@
 """Hosted provider contracts and fail-closed behavior; no paid network calls."""
 
+import asyncio
 import json
 from dataclasses import replace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.catalog import CatalogError
 from app.embeddings import EmbeddingSettings, create_embedder, query_vector
 from app.main import Settings, Store, create_app
 from app.operations import OperationsSettings
+from app.provider_safety import CircuitBreaker
 from app.providers import KEY_NAMES, credential
 from app.reranker import VoyageReranker, create_reranker
 
@@ -30,6 +33,56 @@ def completion(content="Hello", reason="stop"):
         "choices": [{"message": {"content": content}, "finish_reason": reason}],
         "usage": {"prompt_tokens": 20, "completion_tokens": 5},
     }
+
+
+@pytest.mark.parametrize("failure", ["timeout", "rate", "server"])
+def test_local_cancellation_does_not_block_later_calls_but_provider_failures_do(
+    monkeypatch, failure
+):
+    from app.providers import hosted_chat
+
+    breaker = CircuitBreaker(threshold=2)
+    monkeypatch.setattr("app.providers.circuit", lambda: breaker)
+    monkeypatch.setattr("app.providers.reserve_call", lambda *args: "reserved")
+    monkeypatch.setattr("app.providers.finish_call", lambda *args: None)
+    settings = replace(Settings(), provider="nvidia", model="selected-model")
+    payload = {"messages": [], "options": {"temperature": 0, "num_predict": 100}}
+
+    async def run():
+        entered = asyncio.Event()
+        mode = "cancel"
+
+        async def handler(request):
+            if mode == "cancel":
+                entered.set()
+                await asyncio.sleep(60)
+            if mode == "failure":
+                if failure == "timeout":
+                    raise httpx.ReadTimeout("provider timeout", request=request)
+                return httpx.Response(429 if failure == "rate" else 503)
+            return httpx.Response(200, json=completion())
+
+        async with httpx.AsyncClient(
+            base_url="https://example.test/", transport=httpx.MockTransport(handler)
+        ) as client:
+            for _ in range(3):
+                entered.clear()
+                task = asyncio.create_task(hosted_chat(client, settings, payload))
+                await asyncio.wait_for(entered.wait(), 2)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            mode = "success"
+            assert (await hosted_chat(client, settings, payload))["message"]["content"] == "Hello"
+            mode = "failure"
+            for _ in range(2):
+                with pytest.raises(HTTPException):
+                    await hosted_chat(client, settings, payload)
+            mode = "success"
+            with pytest.raises(HTTPException, match="temporarily unavailable"):
+                await hosted_chat(client, settings, payload)
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize(

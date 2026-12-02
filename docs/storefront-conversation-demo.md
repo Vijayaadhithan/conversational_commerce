@@ -8,6 +8,16 @@ products, filters, or saved feedback. Writing and review share the existing eigh
 second default deadline; failed or late writing keeps the grounded reply.
 Planner timeouts explain a temporary processing failure and preserve saved
 preferences instead of treating an already clear request as missing information.
+Local planner/writing cancellations do not trip the provider circuit breaker;
+actual provider timeouts, rate limits and failures still do. A cancelled half-open
+probe releases its slot without clearing the provider's previous failure history.
+Style corrections use positive retrieval wording with rejected properties carried
+separately as soft ranking preferences.
+
+The deployed demo uses `COMMERCE_PLANNER_BUDGET_SECONDS=30` after real
+NVIDIA planning calls exceeded the previous 12-second limit. This is a bounded
+latency/reliability tradeoff, not a guarantee against provider outages. The answer
+deadline remains eight seconds and product streaming precedes optional writing.
 
 The grounded reply now quotes one complete short listing excerpt, acknowledges
 saved refinements, and explains how an ambiguous preference can be narrowed. It
