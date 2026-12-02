@@ -102,11 +102,9 @@ class CommerceTurnService:
                 if not deadline.expired():
                     raise
                 state, commerce = intent_clarification(state.model_dump(mode="json"), message)
-                active = state.active()
                 state.pending_question = commerce["reply"] = (
-                    f"What would you like to change about {active.query or active.need}?"
-                    if active and (active.query or active.need)
-                    else "What are you shopping for? Start with a product and one thing it needs to have."
+                    "I'm having trouble processing that request right now. "
+                    "Please send it again in a moment. Your saved preferences haven't changed."
                 )
                 commerce["planner_outcome"] = "deadline"
                 self.state.metrics.increment("intent_deadlines_total")

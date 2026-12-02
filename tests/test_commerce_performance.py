@@ -266,6 +266,9 @@ def test_intent_budget_preserves_saved_search_and_skips_generation(tmp_path, mon
         assert response.status_code == 200
         result = frames(response.text)[-1][1]["commerce"]
         assert result["planner_outcome"] == "deadline"
+        assert "trouble processing" in result["reply"]
+        assert "send it again" in result["reply"]
+        assert "What would you like" not in result["reply"]
         assert result["answer_generation"] == {"status": "skipped", "reason": "deadline"}
         assert result["preferences"]["tasks"][0]["query"] == saved.active().query
         assert (

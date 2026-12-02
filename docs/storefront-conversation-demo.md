@@ -6,6 +6,8 @@ writing and semantic review. Direct budget, pagination, inspection, and validate
 attribute commands keep the existing fast route. Generated text cannot change
 products, filters, or saved feedback. Writing and review share the existing eight
 second default deadline; failed or late writing keeps the grounded reply.
+Planner timeouts explain a temporary processing failure and preserve saved
+preferences instead of treating an already clear request as missing information.
 
 The grounded reply now quotes one complete short listing excerpt, acknowledges
 saved refinements, and explains how an ambiguous preference can be narrowed. It
