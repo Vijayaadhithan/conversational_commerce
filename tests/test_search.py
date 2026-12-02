@@ -363,6 +363,12 @@ def test_product_identity_gates_both_retrieval_paths_and_department_aliases(
         ("running shoes", "Women's Running Shoes", "", True),
         ("running shoes", "Women's Running Shorts Black Tap Shoe", "", False),
         ("running shoes", "Running Shoe Socks", "", False),
+        ("sneakers for women", "Women's Platform Wedge Booties Casual Shoes", "", False),
+        ("sneakers for women", "Women's Casual Sandal Shoes", "", False),
+        ("sneakers for women", "Women's Canvas Low Top Sneaker", "", True),
+        ("sneakers for women", "Women's Athletic Sneakers", "", True),
+        ("sneakers for women", "Shoe Charms for Sneakers", "", False),
+        ("shoes for women", "Women's Platform Wedge Booties Casual Shoes", "", True),
         (
             "running shoes",
             "Thorlos Lite Running Crew 3-Pair Pack (Men's Shoe 10.5-11.5)",

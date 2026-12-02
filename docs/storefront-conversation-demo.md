@@ -32,6 +32,9 @@ outfits in office searches, novelty wedding items, and unrequested storage cases
 cautions, without becoming user filters or silently relaxing requirements.
 Indoor and shower slippers also receive a format caution for walking goals unless
 the shopper explicitly asks for that format.
+Specific sneaker requests require sneaker wording in the listing title or product
+type; generic shoe wording alone cannot admit boots or sandals. Broad shoe requests
+retain the wider identity gate. A lack of exact matches never relaxes the budget.
 
 Run the focused four-department replay against configured real dependencies:
 
