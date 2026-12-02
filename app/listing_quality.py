@@ -120,6 +120,22 @@ def listing_quality(record, request, evidence):
             caution(
                 "unrequested_format", "This is a costume or themed item you have not requested."
             )
+        wedding_novelty = (
+            r"\b(?:bride and groom|mr\.? and mrs\.?|newlywed|bachelorette|party decorations)\b"
+        )
+        if (
+            re.search(wedding_novelty, title, re.I)
+            and re.search(r"\b(?:caps?|hats?|can coolers?|party decorations)\b", title, re.I)
+            and not re.search(
+                r"\b(?:caps?|hats?|can coolers?|party decorations|novelty|bachelorette)\b",
+                context,
+                re.I,
+            )
+        ):
+            caution(
+                "unrequested_format",
+                "This is a novelty or party accessory you have not requested.",
+            )
         professional = r"\b(?:salon|stylist|hairdress\w*|cosmetology|scrubs?|chef)\b"
         if (
             record.get("category", {}).get("family") == "apparel"

@@ -17,7 +17,7 @@ class AnswerSentence(BaseModel):
 
 class GroundedAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    sentences: list[AnswerSentence] = Field(min_length=1, max_length=4)
+    sentences: list[AnswerSentence] = Field(min_length=1, max_length=2)
 
 
 class AnswerReview(BaseModel):
@@ -46,7 +46,9 @@ After rejection, acknowledge the requested direction and explain the alternative
 Do not add a question when products are already available. Plain language, no backend terminology or repetitive caveats.
 Product names/prices/cards are appended by code; do not repeat the whole list. Critical limitations remain in that footer.
 Use 'option N' and 'task N' for product references. Avoid URLs, raw product IDs, headings and markdown tables.
-Use one or two short sentences. Never claim an action, preference change, purchase or guarantee not present in the validated result.
+Return at most TWO sentence objects. Focus on ONE starting option; do not enumerate the catalog or summarize each product.
+Never claim an action, preference change, purchase or guarantee not present in the validated result.
+Do not repeat product counts or budgets in prose; focus on one useful listing detail and the shopper's latest preference.
 """
 
 REVIEW_PROMPT = """Review the proposed shopping answer against the supplied evidence. Return AnswerReview JSON only.
@@ -72,6 +74,11 @@ def answer_facts(state, commerce):
             "recommendation_context": commerce["reply"].split("\n", 1)[0]
             if commerce["action"] == "recommend"
             else "",
+            "budget_evidence": {
+                name: task.sources[name]
+                for name in ("min_price", "max_price")
+                if task and name in task.sources
+            },
             "required_question": state.pending_question if commerce["action"] == "clarify" else "",
             "snapshot_changed": commerce.get("snapshot_changed", False),
             "retrieval_interpretation": task.sources.get("retrieval_interpretation", {})
@@ -96,7 +103,9 @@ def answer_facts(state, commerce):
         },
     }
     for group in commerce.get("groups") or [commerce]:
-        for row in group.get("products", [])[:5]:
+        # Recommend a starting point, rather than rewriting the whole card grid.
+        # Inspection/comparison still needs evidence for every selected item.
+        for row in group.get("products", [])[: 2 if group["action"] == "recommend" else 5]:
             key = f"p{len(facts) - 1}"
             facts[key] = {
                 "product_id": row["product_id"],

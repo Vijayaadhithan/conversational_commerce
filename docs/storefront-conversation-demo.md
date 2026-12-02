@@ -10,9 +10,9 @@ second default deadline; failed or late writing keeps the grounded reply.
 The grounded reply now quotes one complete short listing excerpt, acknowledges
 saved refinements, and explains how an ambiguous preference can be narrowed. It
 never shortens a quote in a way that could drop negation. Listing cautions remain
-visible. Compound wedding and walking-duration goals require evidence for each
+visible. Compound wedding goals require evidence for each
 component; an understated design alone does not establish a wedding match. Exercise
-outfits in office searches and unrequested accessory storage cases receive ranking
+outfits in office searches, novelty wedding items, and unrequested storage cases receive ranking
 cautions, without becoming user filters or silently relaxing requirements.
 
 Run the focused four-department replay against configured real dependencies:

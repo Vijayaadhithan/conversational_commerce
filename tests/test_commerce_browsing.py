@@ -598,7 +598,7 @@ def test_fallback_explains_a_listing_without_dropping_negation_or_inventing_evid
         }
     ]
     assert (
-        recommendation_highlight(rows) == "Option 2's listing says: “Soft fabric, not waterproof.”."
+        recommendation_highlight(rows) == "Option 2's listing says: “Soft fabric, not waterproof.”"
     )
     rows[0]["listing_quality"] = {"cautions": [{"code": "conflicting_material"}]}
     assert recommendation_highlight(rows) == ""

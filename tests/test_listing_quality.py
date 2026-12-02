@@ -300,10 +300,23 @@ def test_wedding_accessories_do_not_promote_a_glasses_storage_case():
     assert not listing_quality(row, request, evidence)["cautions"]
 
 
-def test_walking_alone_does_not_confirm_all_day_comfort():
-    row = listing("Designed for walking.")
-    evidence = concern_evidence(row, ["walking all day"])
-    assert evidence[0]["support"] != "positive"
-    assert {item["concern"] for item in evidence[0]["components"]} == {"walking", "all day"}
-    row = listing("Designed for walking with all-day comfort.")
-    assert concern_evidence(row, ["walking all day"])[0]["support"] == "positive"
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Mr and Mrs Hats, Bride and Groom Caps, Newlywed Honeymoon Gift, Matching Wedding Baseball Caps and Can Coolers",
+        "NECARSIN Bachelorette Sunglasses Heart Shaped Sunglasses Party Decorations",
+    ],
+)
+def test_novelty_wedding_items_are_not_promoted_for_understated_accessories(title):
+    row = listing("Understated wedding style.")
+    row["title"] = title
+    request = ProductSearchRequest(
+        query="understated wedding accessories", product_goal="fashion accessories"
+    )
+    assert "unrequested_format" in {
+        c["code"] for c in listing_quality(row, request, [])["cautions"]
+    }
+    request.product_goal = title
+    assert "unrequested_format" not in {
+        c["code"] for c in listing_quality(row, request, [])["cautions"]
+    }

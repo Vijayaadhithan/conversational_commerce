@@ -13,8 +13,6 @@ TOPICS = (
     (r"\bcasual\b", r"\bcasual\b", "casual style wording"),
     (r"\boffice\b", r"\boffice\b|\bworkwear\b|\bbusiness (?:casual|attire)\b", "office wording"),
     (r"\bwedding\b", r"\b(?:wedding|bridal|bridesmaid)\b", "wedding wording"),
-    (r"\bwalking\b", r"\bwalk(?:ing)?\b", "walking wording"),
-    (r"\ball[ -]day\b", r"\ball[ -]day\b", "all-day wording"),
     (r"\bbreathable\b", r"\bbreathab\w*\b", "breathability wording"),
     (
         r"\b(?:understated|minimalist)\b",

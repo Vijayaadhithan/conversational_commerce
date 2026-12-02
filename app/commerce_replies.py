@@ -77,7 +77,12 @@ def recommendation_highlight(products):
                     and not re.search(r"[<>\x00-\x1f]|https?://", text, re.I)
                 ):
                     position = row.get("display_position", index)
-                    return f"Option {position}'s listing says: “{text}”."
+                    label = {
+                        "skin_type": "lists the skin type as",
+                        "hair_type": "lists the hair type as",
+                    }.get(item.get("attribute"), "says")
+                    punctuation = "" if text.endswith((".", "!", "?")) else "."
+                    return f"Option {position}'s listing {label}: “{text}”{punctuation}"
     return ""
 
 

@@ -224,3 +224,20 @@ def test_answer_evidence_compacts_duplicates_without_losing_partial_support():
     assert facts["p1"]["evidence"][0]["evidence"][0]["text"] == "Understated black cord."
     assert "components" not in facts["p1"]["evidence"][0]
     assert facts["result"]["recommendation_context"] == value["reply"]
+
+
+def test_recommendation_writing_is_bounded_but_inspection_keeps_selected_evidence():
+    state, value = recommendation()
+    assert len(value["products"]) >= 3
+    assert list(answer_facts(state, value)) == ["result", "state", "p1", "p2"]
+    value["action"] = "compare"
+    assert "p3" in answer_facts(state, value)
+    state.active().sources["max_price"] = {
+        "value": "29.99",
+        "evidence": "under $30",
+        "source": "user_numeric_comparator",
+    }
+    assert (
+        answer_facts(state, value)["result"]["budget_evidence"]["max_price"]["evidence"]
+        == "under $30"
+    )
