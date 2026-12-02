@@ -14,10 +14,14 @@ probe releases its slot without clearing the provider's previous failure history
 Style corrections use positive retrieval wording with rejected properties carried
 separately as soft ranking preferences.
 
-The deployed demo uses `COMMERCE_PLANNER_BUDGET_SECONDS=30` after real
-NVIDIA planning calls exceeded the previous 12-second limit. This is a bounded
-latency/reliability tradeoff, not a guarantee against provider outages. The answer
-deadline remains eight seconds and product streaming precedes optional writing.
+The deployed demo uses
+`COMMERCE_PLANNER_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b` for intent planning,
+with the existing Ultra model retained for answer writing and review. An isolated
+13-turn replay passed all 33 scenario assertions with a 1.09-second median planning
+stage; this is a small synthetic sample, not a production latency guarantee.
+`COMMERCE_PLANNER_BUDGET_SECONDS=30` bounds planning after earlier Ultra calls
+exceeded the previous 12-second limit. The answer deadline remains eight seconds
+and product streaming precedes optional writing.
 
 The grounded reply now quotes one complete short listing excerpt, acknowledges
 saved refinements, and explains how an ambiguous preference can be narrowed. It
@@ -26,6 +30,8 @@ visible. Compound wedding goals require evidence for each
 component; an understated design alone does not establish a wedding match. Exercise
 outfits in office searches, novelty wedding items, and unrequested storage cases receive ranking
 cautions, without becoming user filters or silently relaxing requirements.
+Indoor and shower slippers also receive a format caution for walking goals unless
+the shopper explicitly asks for that format.
 
 Run the focused four-department replay against configured real dependencies:
 

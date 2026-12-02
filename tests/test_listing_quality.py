@@ -334,3 +334,35 @@ def test_generic_walking_search_does_not_promote_unrequested_rubber_knee_boots()
     }
     request.product_goal = "rubber knee boots"
     assert not listing_quality(row, request, [])["cautions"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Pillow Slides Slippers, Massage Shower Bathroom Slipper",
+        "Massage Bubble Slides Spa Slippers for Women Men",
+        "House Shoes Indoor Outdoor, Cotton Bedroom Slippers",
+    ],
+)
+def test_walking_goal_cautions_indoor_footwear_but_honors_explicit_slipper_request(title):
+    row = listing("Comfortable for walking all day.")
+    row["title"] = title
+    row["category"]["family"] = "footwear"
+    request = ProductSearchRequest(
+        query="walking footwear", product_goal="footwear", concerns=["walking all day"]
+    )
+    assert "unrequested_format" in {
+        c["code"] for c in listing_quality(row, request, [])["cautions"]
+    }
+    request.product_goal = "slippers"
+    assert not listing_quality(row, request, [])["cautions"]
+
+
+def test_walking_sandals_do_not_get_an_indoor_footwear_caution():
+    row = listing("Cushioned footbed.")
+    row["title"] = "Women's Walking Sandals with Arch Support"
+    row["category"]["family"] = "footwear"
+    request = ProductSearchRequest(
+        query="walking footwear", product_goal="footwear", concerns=["walking all day"]
+    )
+    assert not listing_quality(row, request, [])["cautions"]

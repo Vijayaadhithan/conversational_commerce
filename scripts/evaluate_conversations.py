@@ -48,6 +48,7 @@ def main():
         "human_reviewed": False,
         "repetitions": args.repetitions,
         "chat_model": settings.model,
+        "planner_model": settings.commerce_planner_model or settings.model,
         "chat_provider": settings.provider,
         "natural_replies": settings.commerce_natural,
         "fast_path": settings.commerce_fast_path,

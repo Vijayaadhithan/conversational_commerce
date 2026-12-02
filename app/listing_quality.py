@@ -190,6 +190,18 @@ def listing_quality(record, request, evidence):
                 "unrequested_format",
                 "This is a rubber knee boot, a specific format you have not requested for walking.",
             )
+        indoor_footwear = r"\b(?:shower|bathroom|bedroom|house|spa)\b"
+        if (
+            record.get("category", {}).get("family") == "footwear"
+            and re.search(r"\bwalking\b", context, re.I)
+            and re.search(indoor_footwear, title, re.I)
+            and re.search(r"\b(?:slippers?|slides?|shoes?)\b", title, re.I)
+            and not re.search(indoor_footwear + r"|\bslippers?\b", context, re.I)
+        ):
+            caution(
+                "unrequested_format",
+                "This listing names indoor or shower footwear; that does not establish an all-day walking option.",
+            )
         if re.search(r"\b(?:chemical|acid) peel\b", title, re.I) and not re.search(
             r"\bpeel\b", context, re.I
         ):
