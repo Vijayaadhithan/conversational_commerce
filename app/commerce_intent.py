@@ -8,6 +8,7 @@ from app.commerce_requests import EACH_BUDGET, split_product_requests
 from app.commerce_text import (
     FOREIGN_CURRENCY,
     MATERIAL_FREE_TERM,
+    ORDINAL_POSITION,
     PRODUCT_REFERENCE,
     bundle_request,
     evidence_ok,
@@ -254,6 +255,37 @@ def return_task_name(message):
     return None
 
 
+def named_similarity_target(message):
+    """Extract a literal product name from an explicit request for alternatives."""
+    match = re.fullmatch(
+        r"\s*(?:please\s+)?(?:(?:find|show|give|suggest|recommend)(?:\s+me)?\s+)?"
+        r"(?:\d{1,4}\s+)?(?:similar\s+(?:products?|options?|items?|alternatives?)\s+(?:to|like)"
+        r"|(?:products?|options?|items?)\s+similar\s+to|alternatives?\s+to|something\s+like|more\s+like)\s+"
+        r"(?P<title>.+?)(?:,?\s+(?:under|below|up to|at most|less than)\s*\$\s*\d+(?:\.\d{1,2})?)?"
+        r"[.!?]?\s*",
+        message,
+        re.I,
+    )
+    if not match:
+        return None
+    title = match["title"].strip(' "“”')
+    if (
+        len(title.encode("utf-8")) <= 1000
+        and len(matching_families(title)) == 1
+        and not re.fullmatch(rf"(?:the\s+)?(?:{PRODUCT_REFERENCE}|#[0-9]+)", title, re.I)
+        and not re.match(r"(?:the\s+)?(?:this|that|these|those|it|same)\b", title, re.I)
+        and not re.match(rf"the\s+(?:{'|'.join(ORDINAL_POSITION)})\b", title, re.I)
+        and not re.search(
+            r"[$;!?]|\b(?:but|only|instead|without|cheaper|less expensive|lower (?:price|cost)|task \d+)\b"
+            r"|\b(?:option|product|item|choice|number)\s*#?\s*\d+\b",
+            title,
+            re.I,
+        )
+    ):
+        return title
+    return None
+
+
 def direct_plan(message):
     if len(message) > 500:
         return None
@@ -266,6 +298,14 @@ def direct_plan(message):
         return catalog
     if archive_task_number(message):
         return IntentPlan(intent="preferences", evidence=message)
+    target = named_similarity_target(message)
+    if target:
+        return IntentPlan(
+            intent="search",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[Change(field="query", value=target, evidence=target)],
+        )
     if simple_budget_requests(message):
         return IntentPlan(intent="search", evidence=message, recommendation_requested=True)
     if re.fullmatch(

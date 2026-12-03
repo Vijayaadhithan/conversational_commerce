@@ -105,7 +105,13 @@ def no_results_reply(task, more=False, *, message=""):
             f"I couldn't verify {'another' if more else 'a'} {task.query} that lists "
             f"{bundle['value']} and meets your requirements. Would you like me to look for the items separately?"
         )
-    prefix = f"I found no {'unseen ' if more else ''}{task.query} listings matching all your saved requirements. "
+    named_reference = task.sources.get("query", {}).get("similar_to")
+    listings = (
+        f"listings similar to {named_reference}" if named_reference else f"{task.query} listings"
+    )
+    prefix = (
+        f"I found no {'unseen ' if more else ''}{listings} matching all your saved requirements. "
+    )
     if more:
         return (
             prefix + "Your requirements are unchanged. Would you like to revisit a previous option?"

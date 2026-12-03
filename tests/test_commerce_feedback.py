@@ -118,6 +118,52 @@ def test_more_after_similarity_keeps_the_reference_style_and_discards_it_after_r
     assert search.calls[-1].query != original
 
 
+def test_named_similarity_searches_immediately_and_omits_the_reference_on_each_page(tmp_path):
+    title = (
+        "Cetaphil Moisturizing Cream for Very Dry/Sensitive Skin, "
+        "Fragrance Free, 16 Ounce, Pack of 6"
+    )
+    message = f"Find products similar to {title}"
+
+    class NamedReferenceSearch(Search):
+        def search(self, request):
+            assert request.filters.attributes == {"fragrance_free": True}
+            result = super().search(
+                request.model_copy(
+                    update={"filters": request.filters.model_copy(update={"attributes": {}})}
+                )
+            )
+            for row in result["results"]:
+                row["attributes"]["fragrance_free"] = {"value": True, "field": "/title"}
+            result["results"][0]["title"] = title
+            return result
+
+    _, app, planner_calls = harness(tmp_path, {})
+    search = NamedReferenceSearch()
+    with TestClient(app) as client:
+        app.state.product_search = search
+        response = client.post(
+            "/conversations", json={"mode": "commerce", "storefront_id": "beauty"}
+        )
+        assert response.status_code == 201
+        session = response.json()["id"]
+        first = commerce(client, session, message)
+        next_page = commerce(client, session, "more options")
+
+    assert not planner_calls
+    assert search.calls[0].filters.family == "skin_care"
+    assert search.calls[0].filters.brand is None
+    assert search.calls[0].query == search.calls[1].query
+    for result in (first, next_page):
+        assert result["action"] == "recommend"
+        assert f"similar to {title}" in result["reply"]
+        assert len(result["products"]) == 5
+        assert all(row["title"] != title for row in result["products"])
+    assert {row["product_id"] for row in first["products"]}.isdisjoint(
+        row["product_id"] for row in next_page["products"]
+    )
+
+
 def test_single_digit_budget_is_not_a_product_reference():
     state, search = seeded()
     state, _ = turn(state, search, "details about the second", "details")

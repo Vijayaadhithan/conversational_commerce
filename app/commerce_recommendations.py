@@ -17,6 +17,7 @@ from app.commerce_feedback import (
     rejected_ids,
     resolved_products,
 )
+from app.commerce_intent import named_similarity_target
 from app.commerce_models import RECENT_PRODUCT_LIMIT
 from app.commerce_replies import (
     card_reply,
@@ -51,7 +52,9 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
                 state,
                 "Which option should I match at a lower price? Choose one from the current results."
                 if plan.intent == "similar" and plan.cheaper_than_reference
-                else "Which product number(s) from the latest displayed list do you mean?",
+                else "Which product should I match? You can say ‘Find products similar to’ followed by its name."
+                if plan.intent == "similar"
+                else "Which of the products you've seen do you mean?",
                 "reference",
             )
         focus_products(task, selected)
@@ -118,6 +121,10 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         )
     if plan.intent != "similar":
         query = retrieval_query(task, plan, message, state.storefront_id)
+    named_reference = named_similarity_target(message)
+    if named_reference and normalized(task.query) == normalized(named_reference):
+        task.sources.setdefault("query", {})["similar_to"] = named_reference
+    named_reference = task.sources.get("query", {}).get("similar_to")
     similarity = task.last_search.get("similarity_reference")
     keep_similarity = (
         plan.intent == "more"
@@ -226,13 +233,14 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
     requested = requested_product_count(message)
     previous_limit = task.last_search.get("page_size", 5) if plan.intent == "more" else 5
     page_size = min(requested or previous_limit, MAX_SEARCH_RESULTS)
+    limit = min(page_size, 100 - len(task.seen_ids)) if plan.intent == "more" else page_size
     request = ProductSearchRequest(
         query=query,
         product_goal=product_goal,
         concerns=task_concerns(task),
         avoid_terms=retrieval_avoid_terms(task),
         filters=ProductFilters.model_validate(filters.model_dump()),
-        limit=min(page_size, 100 - len(task.seen_ids)) if plan.intent == "more" else page_size,
+        limit=min(limit + bool(named_reference), MAX_SEARCH_RESULTS),
     )
     literal_query = " ".join(part for part in (task.query, task.need) if part)
     response = (
@@ -240,7 +248,11 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         if plan.intent != "similar"
         else search(request)
     )
-    products = explain_products(response["results"], task)
+    rows = response["results"]
+    if named_reference:
+        title = normalized(named_reference)
+        rows = [row for row in rows if normalized(row["title"]) != title][:limit]
+    products = explain_products(rows, task)
     new_ids = [row["product_id"] for row in products if row["product_id"] not in task.seen_ids]
     if len(task.seen_ids) + len(new_ids) > 100:
         return state, question(
@@ -277,8 +289,8 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         reply = recommendation_reply(
             task, products, plan, cards_in_ui=bool(state.storefront_id), message=message
         )
-        if requested and requested > request.limit:
-            reply += f"\nI can show up to {request.limit} in this batch. Ask for more to continue."
+        if requested and requested > limit:
+            reply += f"\nI can show up to {limit} in this batch. Ask for more to continue."
         elif requested and len(products) < requested:
             reply += f"\nThis search returned {len(products)} of the {requested} you requested."
     return state, {

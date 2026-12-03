@@ -89,14 +89,20 @@ def recommendation_highlight(products):
 def recommendation_reply(task, products, plan, *, cards_in_ui=False, message=""):
     """Useful grounded wording remains available even when model writing fails."""
     count = len(products)
-    opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} for {task.query}"
+    named_reference = task.sources.get("query", {}).get("similar_to")
+    subject = (
+        f"similar to {named_reference}"
+        if named_reference and plan.intent != "similar"
+        else f"for {task.query}"
+    )
+    opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} {subject}"
     opening += ", based on your saved preferences." if task.need else "."
     if plan.feedback == "dislike":
         opening = "I've left out the options you rejected. " + opening
     elif plan.feedback == "like":
         opening = "I've saved the options you liked. " + opening
     elif plan.intent == "more":
-        opening = f"I found {count} more {'option' if count == 1 else 'options'} for {task.query}."
+        opening = f"I found {count} more {'option' if count == 1 else 'options'} {subject}."
     new_price = any(
         change.field == "max_price" for change in plan.changes
     ) or "max_price" in budget_overrides(message)
