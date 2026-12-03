@@ -42,7 +42,7 @@ make check
 make format
 ```
 
-CI covers Python 3.11/3.14 and isolated PostgreSQL, Qdrant and Redis. Local integration
+CI covers Python 3.11 and isolated PostgreSQL, Qdrant and Redis. Local integration
 tests need `CATALOG_TEST_ADMIN_URL`, `QDRANT_TEST_URL` and `CATALOG_TEST_REDIS_URL`;
 otherwise they skip. Use dedicated test services, never production credentials.
 Provider unit tests use mock transports; they do not prove live inference or quota.
