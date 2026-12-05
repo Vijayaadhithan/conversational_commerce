@@ -7,7 +7,7 @@ from fastapi import HTTPException, Query, Request
 
 from app.api_models import RerankRequest
 from app.catalog import CatalogError
-from app.catalog_browse import CatalogChanged, catalog_browse
+from app.catalog_browse import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, CatalogChanged, catalog_browse
 from app.catalog_summary import catalog_summary
 from app.operations import finish_on_disconnect
 from app.search_models import ProductSearchRequest
@@ -22,6 +22,7 @@ def register_routes(app, access):
         collection: int = Query(default=0, ge=0, le=3),
         max_price: int | None = Query(default=None, ge=1, le=10000),
         cursor: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}\.amazon:[A-Z0-9]{10}$"),
+        page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     ):
         if access.operations.auth_required and request.state.principal.get("kind") != "portal":
             raise HTTPException(403, "Sign in required")
@@ -34,6 +35,7 @@ def register_routes(app, access):
                 collection,
                 max_price,
                 cursor,
+                page_size,
             )
         except CatalogChanged:
             raise HTTPException(

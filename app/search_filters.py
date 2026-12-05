@@ -123,6 +123,14 @@ def product_goal_sql(goal):
     if re.search(r"\bcharcoal\b.*\b(?:face|facial) masks?\b", goal, re.I):
         clauses.append(full_text + " ~* %s")
         values.append(r"\mcharcoal\M")
+    if re.search(r"\bshampoos?\b", goal, re.I) and re.search(r"\bdandruff\b", goal, re.I):
+        clauses.extend([full_text + " ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\mdandruff\M",
+                r"\m(shampoo|scalp) ((toning|cleansing|massage) )?(brush(es)?|massagers?|scrubbers?|exfoliators?)\M",
+            ]
+        )
     # Product names can describe a container/accessory or a different use entirely.
     if re.search(r"\blipsticks?\b", goal, re.I):
         clauses.append("(p.title) !~* %s")

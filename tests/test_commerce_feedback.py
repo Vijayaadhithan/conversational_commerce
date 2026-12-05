@@ -154,10 +154,10 @@ def test_named_similarity_searches_immediately_and_omits_the_reference_on_each_p
     assert search.calls[0].filters.family == "skin_care"
     assert search.calls[0].filters.brand is None
     assert search.calls[0].query == search.calls[1].query
-    for result in (first, next_page):
+    for result, expected in ((first, 19), (next_page, 10)):
         assert result["action"] == "recommend"
         assert f"similar to {title}" in result["reply"]
-        assert len(result["products"]) == 5
+        assert len(result["products"]) == expected
         assert all(row["title"] != title for row in result["products"])
     assert {row["product_id"] for row in first["products"]}.isdisjoint(
         row["product_id"] for row in next_page["products"]

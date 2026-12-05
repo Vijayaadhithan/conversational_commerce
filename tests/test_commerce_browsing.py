@@ -33,7 +33,8 @@ class SectionSearch:
     def search(self, request):
         self.calls.append(request.model_copy(deep=True))
         rows = []
-        for i in range(1, 21):
+        # Leave enough matching inventory for rejection recovery and later pages.
+        for i in range(1, 61):
             row = product(f"B{i:09d}", "29.99")
             row["title"] = self.title + f" {i}"
             row["category"].update(
@@ -536,7 +537,7 @@ def test_same_vibe_but_cheaper_can_refine_the_whole_selection():
 
 def test_next_page_keeps_the_semantic_goal_after_first_scoped_search():
     search = SectionSearch()
-    state, _ = scoped_turn(
+    state, first = scoped_turn(
         ShoppingState(storefront_id="clothing"),
         "comfy jacket",
         search,
@@ -547,7 +548,9 @@ def test_next_page_keeps_the_semantic_goal_after_first_scoped_search():
     )
     state, result = scoped_turn(state, "more", search, intent="more", recommendation_requested=True)
     assert result["products"] and search.calls[-1].query == "comfortable everyday jacket"
-    assert len(search.calls[-1].filters.exclude_product_ids) == 5
+    assert set(search.calls[-1].filters.exclude_product_ids) == {
+        product["product_id"] for product in first["products"]
+    }
 
 
 def test_negative_ranking_terms_persist_on_more_and_explicit_positive_need_overrides_them():

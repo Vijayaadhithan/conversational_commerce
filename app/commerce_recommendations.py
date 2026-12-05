@@ -39,6 +39,7 @@ from app.search_models import (
     ProductFilters,
     ProductSearchRequest,
 )
+from app.search_normalization import normalize_search
 
 
 def recommend_or_inspect(state, plan, message, old_pending, search):
@@ -230,9 +231,18 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         query = f"{product_goal} {task.need}".strip()
     if re.search(r"\bpockets?\b", task.need, re.I) and not negated("pockets", task.need):
         product_goal += " with pockets"
+    need = normalize_search(task.need)
+    if (
+        re.search(r"\bshampoos?\b", product_goal, re.I)
+        and not re.search(r"\bdandruff\b", product_goal, re.I)
+        and re.search(r"\bdandruff\b", need, re.I)
+        and not negated("dandruff", need)
+    ):
+        product_goal += " for dandruff"
     requested = requested_product_count(message)
-    previous_limit = task.last_search.get("page_size", 5) if plan.intent == "more" else 5
-    page_size = min(requested or previous_limit, MAX_SEARCH_RESULTS)
+    default_limit = MAX_SEARCH_RESULTS if state.storefront_id else 5
+    previous_limit = task.last_search.get("page_size") if plan.intent == "more" else None
+    page_size = min(requested or previous_limit or default_limit, MAX_SEARCH_RESULTS)
     limit = min(page_size, 100 - len(task.seen_ids)) if plan.intent == "more" else page_size
     request = ProductSearchRequest(
         query=query,

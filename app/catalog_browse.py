@@ -7,7 +7,8 @@ import psycopg
 from app.catalog import CatalogError
 from app.storefronts import STOREFRONTS
 
-PAGE_SIZE = 5
+DEFAULT_PAGE_SIZE = 5
+MAX_PAGE_SIZE = 12
 
 
 class Collection(NamedTuple):
@@ -77,7 +78,9 @@ class CatalogChanged(Exception):
     pass
 
 
-def catalog_browse(database_url, storefront, collection, max_price, cursor):
+def catalog_browse(
+    database_url, storefront, collection, max_price, cursor, page_size=DEFAULT_PAGE_SIZE
+):
     family, pattern, exclude = COLLECTIONS[storefront][collection]
     domain = STOREFRONTS[storefront]["domain"]
     with psycopg.connect(
@@ -118,7 +121,7 @@ def catalog_browse(database_url, storefront, collection, max_price, cursor):
                 FROM commerce.catalog_products p WHERE """
             + " AND ".join(filters)
             + " ORDER BY p.product_id LIMIT %s",
-            [*params, PAGE_SIZE + 1],
+            [*params, page_size + 1],
         ).fetchall()
 
     return {
@@ -131,7 +134,7 @@ def catalog_browse(database_url, storefront, collection, max_price, cursor):
                 "attributes": attributes,
                 "image_urls": [image] if image else [],
             }
-            for product_id, title, brand, price, currency, attributes, image in rows[:PAGE_SIZE]
+            for product_id, title, brand, price, currency, attributes, image in rows[:page_size]
         ],
-        "next_cursor": f"{import_id}.{rows[PAGE_SIZE - 1][0]}" if len(rows) > PAGE_SIZE else None,
+        "next_cursor": f"{import_id}.{rows[page_size - 1][0]}" if len(rows) > page_size else None,
     }
