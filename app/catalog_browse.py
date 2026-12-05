@@ -1,0 +1,137 @@
+"""Read curated storefront pages directly from the published catalog."""
+
+from typing import NamedTuple
+
+import psycopg
+
+from app.catalog import CatalogError
+from app.storefronts import STOREFRONTS
+
+PAGE_SIZE = 5
+
+
+class Collection(NamedTuple):
+    family: str
+    title: str = ""
+    exclude: str = ""
+
+
+# Order matches the collection tabs. Some imported categories include accessories or books.
+COLLECTIONS = {
+    "clothing": (
+        Collection("apparel", r"\m(shirts?|tees?|blouses?)\M"),
+        Collection(
+            "apparel",
+            r"\m(dress(es)?|sundress(es)?|gowns?)\M",
+            r"\m(dress (shirts?|uniforms?|socks?|pants?|shoes?)|fancy dress|doll|sewing pattern)\M",
+        ),
+        Collection(
+            "apparel",
+            r"\m(jackets?|windbreakers?|overshirts?)\M",
+            r"\m(figma|action figure|fishing rod|rod cover)\M",
+        ),
+        Collection(
+            "apparel",
+            r"\m(sweaters?|cardigans?|knitwear|pullovers?)\M",
+            r"\m(clips?|pins?|diy kits?|sewing patterns?)\M",
+        ),
+    ),
+    "beauty": (
+        Collection("skin_care"),
+        Collection(
+            "hair_care",
+            r"\m(shampoos?|conditioners?|hair (oils?|colou?r|masks?|spray|serums?)|mousse|pomade)\M",
+            r"\m(pumps?|dispensers?|manuals?)\M",
+        ),
+        Collection("makeup", exclude=r"\m(books?|manuals?|sketchbooks?|tattoo designs)\M"),
+        Collection(
+            "fragrance",
+            r"\m(perfumes?|colognes?|fragrance|eau de (parfum|toilette|cologne)|edp|edt)\M",
+            r"\m(auctions?|empty|fixatives?|perfume making)\M",
+        ),
+    ),
+    "footwear": (
+        Collection(
+            "footwear",
+            r"\mrunning\M.*\m(shoes?|sneakers?|trainers?)\M",
+            r"\m[0-9]+[- ]pair pack\M.*\([^)]*\mshoe( size)? [0-9]",
+        ),
+        Collection("footwear", r"\m(sneakers?|trainers?)\M"),
+        Collection("footwear", r"\m(sandals?|flip[- ]flops?)\M"),
+        Collection("footwear", r"\mboots?\M"),
+    ),
+    "fashion": (
+        Collection(
+            "bags",
+            r"\m(bags?|handbags?|backpacks?|purses?|totes?|clutches?)\M",
+            r"\m(organizers?|inserts?|replacement straps?|manicure sets?)\M",
+        ),
+        Collection("jewelry"),
+        Collection("watches", exclude=r"\m(watch (bands?|straps?)|replacement bands?)\M"),
+        Collection("accessories"),
+    ),
+}
+
+
+class CatalogChanged(Exception):
+    pass
+
+
+def catalog_browse(database_url, storefront, collection, max_price, cursor):
+    family, pattern, exclude = COLLECTIONS[storefront][collection]
+    domain = STOREFRONTS[storefront]["domain"]
+    with psycopg.connect(
+        database_url, connect_timeout=3, options="-c statement_timeout=5000"
+    ) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        active = db.execute(
+            "SELECT import_id FROM commerce.catalog_active WHERE singleton"
+        ).fetchone()
+        if not active:
+            raise CatalogError("No active catalog")
+        (import_id,) = active
+        expected, after = cursor.split(".", 1) if cursor else (import_id, "")
+        if expected != import_id:
+            raise CatalogChanged
+
+        filters = ["p.import_id=%s", "p.domain=%s", "p.family=%s", "p.product_id > %s"]
+        params = [import_id, domain, family, after]
+        if pattern:
+            filters.append("p.title ~* %s")
+            params.append(pattern)
+        if exclude:
+            filters.append("p.title !~* %s")
+            params.append(exclude)
+        if storefront == "footwear":
+            filters.append("p.title !~* %s")
+            params.append(
+                r"\m(charms?|cleaners?|insoles?|laces?|socks?|key[- ]?(chains?|rings?)|"
+                r"shoe trees?|boot (trays?|holders?)|toe guards?|cushions?|"
+                r"replacement heels?|polish|deodorizers?)\M"
+            )
+        if max_price is not None:
+            filters.append("p.historical_price <= %s")
+            params.append(max_price)
+        rows = db.execute(
+            """SELECT p.product_id, p.title, p.brand, p.historical_price, p.currency,
+                       p.attributes, p.document->'image_urls'->>0
+                FROM commerce.catalog_products p WHERE """
+            + " AND ".join(filters)
+            + " ORDER BY p.product_id LIMIT %s",
+            [*params, PAGE_SIZE + 1],
+        ).fetchall()
+
+    return {
+        "products": [
+            {
+                "product_id": product_id,
+                "title": title,
+                "brand": {"value": brand} if brand else None,
+                "price": {"amount": str(price), "currency": currency},
+                "attributes": attributes,
+                "image_urls": [image] if image else [],
+            }
+            for product_id, title, brand, price, currency, attributes, image in rows[:PAGE_SIZE]
+        ],
+        "next_cursor": f"{import_id}.{rows[PAGE_SIZE - 1][0]}" if len(rows) > PAGE_SIZE else None,
+    }

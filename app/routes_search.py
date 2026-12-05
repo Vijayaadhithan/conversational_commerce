@@ -3,17 +3,45 @@
 import asyncio
 
 import psycopg
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Query, Request
 
 from app.api_models import RerankRequest
 from app.catalog import CatalogError
+from app.catalog_browse import CatalogChanged, catalog_browse
 from app.catalog_summary import catalog_summary
 from app.operations import finish_on_disconnect
 from app.search_models import ProductSearchRequest
-from app.storefronts import category_allowed, filters_allowed
+from app.storefronts import StorefrontID, category_allowed, filters_allowed
 
 
 def register_routes(app, access):
+    @app.get("/catalog/browse")
+    async def browse(
+        request: Request,
+        storefront: StorefrontID,
+        collection: int = Query(default=0, ge=0, le=3),
+        max_price: int | None = Query(default=None, ge=1, le=10000),
+        cursor: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}\.amazon:[A-Z0-9]{10}$"),
+    ):
+        if access.operations.auth_required and request.state.principal.get("kind") != "portal":
+            raise HTTPException(403, "Sign in required")
+        await app.state.db_call(app.state.store.check_storefront, access.owner(request), storefront)
+        try:
+            return await asyncio.to_thread(
+                catalog_browse,
+                app.state.product_search.database_url,
+                storefront,
+                collection,
+                max_price,
+                cursor,
+            )
+        except CatalogChanged:
+            raise HTTPException(
+                409, "The catalog has refreshed. Start again from page one."
+            ) from None
+        except (CatalogError, psycopg.Error, OSError):
+            raise HTTPException(503, "The collection is unavailable right now") from None
+
     @app.get("/catalog/summary")
     async def summary(request: Request):
         try:
