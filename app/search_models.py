@@ -57,6 +57,7 @@ class ProductFilters(BaseModel):
     brand: str | None = Field(default=None, min_length=1, max_length=160)
     min_price: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=2)
     max_price: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=2)
+    demo_in_stock: StrictBool | None = None
     attributes: dict[AttributeName, AttributeValue] = Field(default_factory=dict)
     exclude_product_ids: list[ProductID] = Field(default_factory=list, max_length=100)
     exclude_brands: list[

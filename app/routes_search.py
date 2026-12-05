@@ -23,6 +23,7 @@ def register_routes(app, access):
         max_price: int | None = Query(default=None, ge=1, le=10000),
         cursor: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}\.amazon:[A-Z0-9]{10}$"),
         page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+        in_stock: bool = False,
     ):
         if access.operations.auth_required and request.state.principal.get("kind") != "portal":
             raise HTTPException(403, "Sign in required")
@@ -36,6 +37,7 @@ def register_routes(app, access):
                 max_price,
                 cursor,
                 page_size,
+                in_stock,
             )
         except CatalogChanged:
             raise HTTPException(
@@ -67,6 +69,8 @@ def register_routes(app, access):
 
     @app.post("/products/search")
     async def products_search(body: ProductSearchRequest, request: Request):
+        if body.filters.demo_in_stock and not body.filters.storefront_id:
+            raise HTTPException(422, "Simulated stock requires a demo storefront")
         await app.state.db_call(
             app.state.store.check_storefront, access.owner(request), body.filters.storefront_id
         )

@@ -210,7 +210,7 @@ def filter_edit_plan(message):
     # Explicit, task-scoped preference edits from the composer use the same
     # validation and search as a spoken refinement. Preserve case in sizes.
     edit = re.fullmatch(
-        r"For task ([1-9]\d{0,2}), (remove|set) (maximum price|minimum price|color|size|material|style|scent)"
+        r"For task ([1-9]\d{0,2}), (remove|set) (maximum price|minimum price|availability|color|size|material|style|scent|volume)"
         r"(?: to (.{1,120}))?",
         message,
         re.I,
@@ -219,11 +219,16 @@ def filter_edit_plan(message):
         task_id, verb, label, value = edit.groups()
         label = label.casefold()
         if int(task_id) <= TASK_LIMIT and (verb.casefold() == "remove") == (value is None):
-            field = {"maximum price": "max_price", "minimum price": "min_price"}.get(
-                label, "attribute." + label
-            )
+            if label == "availability" and value is not None and value.casefold() != "in stock":
+                return None
+            field = {
+                "maximum price": "max_price",
+                "minimum price": "min_price",
+                "availability": "demo_in_stock",
+            }.get(label, "attribute." + label)
             if (
                 value is None
+                or field == "demo_in_stock"
                 or field.startswith("attribute.")
                 or re.fullmatch(r"\$?[0-9]{1,12}(?:\.[0-9]{1,2})?", value)
             ):
@@ -232,7 +237,13 @@ def filter_edit_plan(message):
                     task_id=int(task_id),
                     evidence=message,
                     recommendation_requested=True,
-                    changes=[Change(field=field, value=value, evidence=message)],
+                    changes=[
+                        Change(
+                            field=field,
+                            value=True if field == "demo_in_stock" and value else value,
+                            evidence=message,
+                        )
+                    ],
                 )
     return None
 

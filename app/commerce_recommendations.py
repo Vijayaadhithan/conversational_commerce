@@ -33,6 +33,7 @@ from app.commerce_text import (
     normalized,
     requested_product_count,
 )
+from app.demo_inventory import inventory_question, inventory_reply
 from app.search_models import (
     MAX_EXCLUDED_BRANDS,
     MAX_SEARCH_RESULTS,
@@ -71,7 +72,16 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
                 if changed
                 else ""
             )
-            direct_answer = fragrance_reply(selected, message) if plan.intent == "answer" else None
+            demo_answer = (
+                plan.intent == "answer" and state.storefront_id and inventory_question(message)
+            )
+            direct_answer = (
+                inventory_reply(selected)
+                if demo_answer
+                else fragrance_reply(selected, message)
+                if plan.intent == "answer"
+                else None
+            )
             display = (
                 compare_prices(
                     selected, [row.get("display_position", i) for i, row in enumerate(selected, 1)]
@@ -87,7 +97,15 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
                 "products": selected,
                 "search": task.last_search,
                 "snapshot_changed": changed,
-                **({"answer_source": "explicit_fragrance_metadata"} if direct_answer else {}),
+                **(
+                    {
+                        "answer_source": "simulated_demo_inventory"
+                        if demo_answer
+                        else "explicit_fragrance_metadata"
+                    }
+                    if direct_answer
+                    else {}
+                ),
             }
         if len(selected) != 1:
             return state, question(

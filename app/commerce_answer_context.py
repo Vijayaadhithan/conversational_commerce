@@ -187,5 +187,9 @@ def product_footer(commerce):
             ):
                 lines.extend(concise_reasons(row)[:1])
     if commerce.get("products"):
-        lines.append("Prices are historical USD; suitability and current stock are unverified.")
+        lines.append(
+            "Prices are historical USD. Inventory is simulated."
+            if any(row.get("demo_inventory") for row in commerce["products"])
+            else "Prices are historical USD; suitability and current stock are unverified."
+        )
     return "\n".join(lines)

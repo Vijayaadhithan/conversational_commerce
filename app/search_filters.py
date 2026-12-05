@@ -3,11 +3,13 @@
 import re
 
 from app.commerce_text import bundle_request
+from app.demo_inventory import normalize_demo_size
 from app.storefronts import STOREFRONTS
 
 
 def filter_sql(filters):
     clauses, values = [], []
+    demo_variants = []
     if filters.storefront_id:
         section = STOREFRONTS[filters.storefront_id]
         clauses.extend(["p.family=ANY(%s)", "p.domain=%s"])
@@ -23,6 +25,9 @@ def filter_sql(filters):
             clauses.append(f"p.historical_price {op} %s")
             values.append(value)
     for key, value in sorted(filters.attributes.items()):
+        if filters.storefront_id and key in {"size", "color", "volume"}:
+            demo_variants.append((key, normalize_demo_size(value) if key == "size" else value))
+            continue
         if key == "material":
             clauses.append("NOT coalesce((p.document #> '{quality,warnings}') ? %s, false)")
             values.append("conflicting_material_composition")
@@ -54,6 +59,24 @@ def filter_sql(filters):
         else:
             clauses.append("lower(p.attributes #>> ARRAY[%s,'value'])=lower(%s)")
             values.extend((key, value))
+    if filters.storefront_id and (demo_variants or filters.demo_in_stock):
+        stock = " AND d.quantity > 0" if filters.demo_in_stock else ""
+        if demo_variants:
+            conditions = [
+                "lower(v.option #>> ARRAY['options', %s]) = lower(%s)" for _ in demo_variants
+            ]
+            if filters.demo_in_stock:
+                conditions.append("(v.option->>'quantity')::int > 0")
+            stock += (
+                " AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.variants) AS v(option) WHERE "
+                + " AND ".join(conditions)
+                + ")"
+            )
+            values.extend(part for item in demo_variants for part in item)
+        clauses.append(
+            "EXISTS (SELECT 1 FROM commerce.demo_inventory d "
+            "WHERE d.import_id=p.import_id AND d.product_id=p.product_id" + stock + ")"
+        )
     if filters.exclude_product_ids:
         clauses.append("NOT (p.product_id=ANY(%s))")
         values.append(filters.exclude_product_ids)

@@ -6,6 +6,8 @@ import time
 
 from app.catalog import CatalogError, connect_database
 from app.commerce_text import bundle_request
+from app.demo_inventory import VERSION as DEMO_INVENTORY_VERSION
+from app.demo_inventory import inventory_payload, listing_presentation
 from app.embedding_text import contract
 from app.embeddings import EmbeddingSettings, create_embedder, query_vector
 from app.listing_explanations import concern_evidence
@@ -232,15 +234,20 @@ def search_catalog(
     phase_started = time.perf_counter()
     base["retrieval_collection"] = collection
     fused = reciprocal_rank_fusion(keyword, semantic)[: candidate_limit or request.limit]
-    records = dict(
-        db.execute(
-            "SELECT product_id,document FROM commerce.catalog_products WHERE import_id=%s AND product_id=ANY(%s)",
-            (pinned["import_id"], [item[0] for item in fused]),
+    scoped = bool(request.filters.storefront_id)
+    records = {
+        product_id: (record, quantity, variants)
+        for product_id, record, quantity, variants in db.execute(
+            """SELECT p.product_id, p.document, d.quantity, d.variants
+            FROM commerce.catalog_products p LEFT JOIN commerce.demo_inventory d
+              ON %s AND d.import_id=p.import_id AND d.product_id=p.product_id
+            WHERE p.import_id=%s AND p.product_id=ANY(%s)""",
+            (scoped, pinned["import_id"], [item[0] for item in fused]),
         ).fetchall()
-    )
+    }
     bundle = bundle_request(request.product_goal)
     for product_id, ranking in fused:
-        record = records[product_id]
+        record, quantity, variants = records[product_id]
         if not category_allowed(record.get("category"), request.filters.storefront_id):
             raise CatalogError("Catalog category does not match the requested storefront")
         contents = bundle_evidence(record, bundle[2]) if bundle else None
@@ -260,6 +267,14 @@ def search_catalog(
                 "availability": record["availability"],
                 "image_urls": record["image_urls"][:3],
                 "selected_observation": record["selected_observation"],
+                **(
+                    {
+                        **listing_presentation(record),
+                        "demo_inventory": inventory_payload(quantity, variants),
+                    }
+                    if scoped
+                    else {}
+                ),
                 "ranking": ranking,
                 "listing_evidence": ([contents] if contents else [])
                 + listing_evidence(record, request.query),
@@ -348,6 +363,8 @@ class ProductSearch:
                     "rerank_device": os.getenv("RERANK_DEVICE", "auto"),
                     "rerank_path": os.getenv("RERANK_MODEL_PATH", "default"),
                 }
+                if request.filters.storefront_id:
+                    runtime["demo_inventory_version"] = DEMO_INVENTORY_VERSION
                 key = self.cache.key(request, pinned, runtime)
                 cached, cache_status = self.cache.get(key)
                 phases["setup_cache_seconds"] = time.perf_counter() - started

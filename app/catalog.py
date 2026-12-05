@@ -19,6 +19,8 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 
+from app.demo_inventory import seed_missing_inventory
+
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = ROOT / "schema/catalog-product-v1.schema.json"
 MIGRATIONS = ROOT / "migrations/catalog"
@@ -291,6 +293,7 @@ def apply_migrations(db):
                 "INSERT INTO commerce.schema_migrations(version, sha256) VALUES (%s, %s)",
                 (path.name, digest),
             )
+        return seed_missing_inventory(db)
 
 
 def _check_schema(db):
@@ -407,6 +410,7 @@ def import_catalog(db, source, *, activate=True):
             db.execute("""INSERT INTO commerce.catalog_products(import_id, ordinal, document, source_line_sha256)
                 SELECT import_id, ordinal, document, source_line_sha256 FROM catalog_stage""")
             verify_catalog(db, source, require_active=False)
+        seed_missing_inventory(db, source.import_id)
         active = db.execute(
             "SELECT import_id FROM commerce.catalog_active WHERE singleton"
         ).fetchone()

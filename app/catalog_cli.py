@@ -64,8 +64,13 @@ def main(command):
                 else False
             )
             with connect_database(database_url) as db:
-                apply_migrations(db)
-            result = {"status": "ready", "database_created": created, "schema": "commerce"}
+                seeded = apply_migrations(db)
+            result = {
+                "status": "ready",
+                "database_created": created,
+                "schema": "commerce",
+                "demo_inventory_seeded": seeded,
+            }
         else:
             output = Path(args.etl_output_dir).expanduser()
             if not output.is_absolute():

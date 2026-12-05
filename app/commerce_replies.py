@@ -169,7 +169,12 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="")
                 f" To narrow down ‘{ambiguous}’, you can name an ingredient or property to avoid."
             )
     if cards_in_ui:
-        return opening + "\nPrices are historical USD. Stock is unverified."
+        inventory = (
+            "Inventory is simulated."
+            if any(row.get("demo_inventory") for row in products)
+            else "Stock is unverified."
+        )
+        return opening + "\nPrices are historical USD. " + inventory
     return (
         opening
         + "\n"

@@ -59,6 +59,14 @@ def handle_turn(saved, plan, message, search):
                         "value": stripped,
                         "evidence": message,
                     }
+        elif field == "demo_in_stock":
+            if not state.storefront_id:
+                return state, question(
+                    state,
+                    "Availability filtering is available in the demo storefronts.",
+                    "unsupported",
+                )
+            filters[field] = change.value
         else:
             filters[field] = change.value.lstrip("$") if change.value else None
         task.filters = ProductFilters.model_validate(filters)

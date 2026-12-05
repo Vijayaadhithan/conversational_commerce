@@ -5,6 +5,7 @@ from typing import NamedTuple
 import psycopg
 
 from app.catalog import CatalogError
+from app.demo_inventory import inventory_payload, listing_presentation
 from app.storefronts import STOREFRONTS
 
 DEFAULT_PAGE_SIZE = 5
@@ -79,7 +80,13 @@ class CatalogChanged(Exception):
 
 
 def catalog_browse(
-    database_url, storefront, collection, max_price, cursor, page_size=DEFAULT_PAGE_SIZE
+    database_url,
+    storefront,
+    collection,
+    max_price,
+    cursor,
+    page_size=DEFAULT_PAGE_SIZE,
+    in_stock=False,
 ):
     family, pattern, exclude = COLLECTIONS[storefront][collection]
     domain = STOREFRONTS[storefront]["domain"]
@@ -115,10 +122,13 @@ def catalog_browse(
         if max_price is not None:
             filters.append("p.historical_price <= %s")
             params.append(max_price)
+        if in_stock:
+            filters.append("d.quantity > 0")
         rows = db.execute(
-            """SELECT p.product_id, p.title, p.brand, p.historical_price, p.currency,
-                       p.attributes, p.document->'image_urls'->>0
-                FROM commerce.catalog_products p WHERE """
+            """SELECT p.product_id, p.document, d.quantity, d.variants
+                FROM commerce.catalog_products p
+                LEFT JOIN commerce.demo_inventory d USING (import_id, product_id)
+                WHERE """
             + " AND ".join(filters)
             + " ORDER BY p.product_id LIMIT %s",
             [*params, page_size + 1],
@@ -128,13 +138,15 @@ def catalog_browse(
         "products": [
             {
                 "product_id": product_id,
-                "title": title,
-                "brand": {"value": brand} if brand else None,
-                "price": {"amount": str(price), "currency": currency},
-                "attributes": attributes,
-                "image_urls": [image] if image else [],
+                "title": document["title"],
+                "brand": {"value": document["brand"]["value"]} if document["brand"] else None,
+                "price": {key: document["price"][key] for key in ("amount", "currency")},
+                "attributes": document["attributes"],
+                "image_urls": document["image_urls"][:1],
+                "demo_inventory": inventory_payload(quantity, variants),
+                **listing_presentation(document),
             }
-            for product_id, title, brand, price, currency, attributes, image in rows[:page_size]
+            for product_id, document, quantity, variants in rows[:page_size]
         ],
         "next_cursor": f"{import_id}.{rows[page_size - 1][0]}" if len(rows) > page_size else None,
     }

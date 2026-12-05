@@ -28,6 +28,7 @@ from app.commerce_prompts import (
     planner_examples,
 )
 from app.config import Settings
+from app.demo_inventory import inventory_question
 from app.providers import hosted_chat
 from app.request_runtime import check_deadline
 from app.text_budget import byte_size, chunks, clip
@@ -113,6 +114,9 @@ class ChatService:
         return content, result
 
     async def shopping_plan(self, state, user, repair_reason="", *, dialogue=()):
+        task = state.active()
+        if state.storefront_id and task and task.shown and inventory_question(user):
+            return IntentPlan(intent="answer", scope="shopping", evidence=user), {}
         deterministic = (
             direct_plan(user)
             or budget_refinement_plan(state, user)
