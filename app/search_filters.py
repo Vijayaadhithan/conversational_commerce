@@ -6,6 +6,19 @@ from app.commerce_text import bundle_request
 from app.demo_inventory import normalize_demo_size
 from app.storefronts import STOREFRONTS
 
+DEPARTMENT_CONFLICTS = {
+    "men": r"\m(women|womens|women['’]s|ladies|boys?|boy['’]s|girls?|girl['’]s)\M",
+    "women": r"\m(men|mens|men['’]s|boys?|boy['’]s|girls?|girl['’]s)\M",
+    "boy": r"\m(girls?|girl['’]s|women|womens|women['’]s|ladies)\M",
+    "girl": r"\m(boys?|boy['’]s|men|mens|men['’]s)\M",
+}
+DEPARTMENT_TITLE = {
+    "men": r"\m(men|mens|men['’]s)\M",
+    "women": r"\m(women|womens|women['’]s|ladies)\M",
+    "boy": r"\m(boys?|boy['’]s)\M",
+    "girl": r"\m(girls?|girl['’]s)\M",
+}
+
 
 def filter_sql(filters):
     clauses, values = [], []
@@ -47,6 +60,11 @@ def filter_sql(filters):
                 "regexp_replace(lower(p.attributes #>> ARRAY[%s,'value']), '[^a-z]', '', 'g') = ANY(%s)"
             )
             values.extend((key, [canonical, canonical + "s"]))
+            if filters.storefront_id in {"clothing", "footwear"}:
+                # A title can explicitly contradict the listing's department tag.
+                # Titles naming both audiences still support the requested one.
+                clauses.append("(p.title !~* %s OR p.title ~* %s)")
+                values.extend((DEPARTMENT_CONFLICTS[canonical], DEPARTMENT_TITLE[canonical]))
         elif key == "material_type_free" and (
             ingredient := re.fullmatch(r"(paraben|sul(?:ph|f)ate)s?[ -]free", value, re.I)
         ):
@@ -107,7 +125,10 @@ def product_goal_sql(goal):
     rules = [
         (r"\brazor blades?\b", r"\m(blades?|cartridges?|refills?)\M"),
         (r"\blipsticks?\b", r"\mlipsticks?\M"),
-        (r"\b(?:handbag|bag|crossbody|purse)s?\b", r"\m(handbags?|bags?|crossbody|purses?)\M"),
+        (
+            r"\b(?:handbag|bag|cross[ -]?body|purse)s?\b",
+            r"\m(handbags?|bags?|cross[ -]?body|purses?)\M",
+        ),
         (r"\bshampoos?\b", r"\mshampoos?\M"),
         (r"\bconditioners?\b", r"\mconditioners?\M"),
         (r"\bsunglasses?\b", r"\m(sunglasses?|sun glasses|shades)\M"),
@@ -147,11 +168,19 @@ def product_goal_sql(goal):
         clauses.append(full_text + " ~* %s")
         values.append(r"\mcharcoal\M")
     if re.search(r"\bshampoos?\b", goal, re.I) and re.search(r"\bdandruff\b", goal, re.I):
-        clauses.extend([full_text + " ~* %s", "p.title !~* %s"])
+        clauses.extend(
+            ["(p.title ~* %s OR " + full_text + " ~* %s)", "p.title !~* %s", full_text + " !~* %s"]
+        )
         values.extend(
             [
                 r"\mdandruff\M",
-                r"\m(shampoo|scalp) ((toning|cleansing|massage) )?(brush(es)?|massagers?|scrubbers?|exfoliators?)\M",
+                r"\m(dandruff shampoos?|anti[- ]?dandruff|"
+                r"(for|against|fights?|controls?|treats?|reduces?|relieves?|alleviates?|targets?|helps with) "
+                r"((mild|severe|scalp|stubborn|visible) )?dandruff|"
+                r"dandruff (relief|control|treatment|prevention))\M",
+                r"\m(brush(es)?|massagers?|scrubbers?|applicators?|"
+                r"hair (colou?ring|darkening|dye)|colou?r (depositing|restor(e|ing)))\M",
+                r"\m(not (for|intended (for|to treat))|does not (treat|help with|control)) dandruff\M",
             ]
         )
     # Product names can describe a container/accessory or a different use entirely.
@@ -206,7 +235,7 @@ def product_goal_sql(goal):
                     r"\m(slides?|sandals?)\M(?![- ]resistant)",
                 ]
             )
-    if re.search(r"\b(?:handbag|purse|crossbody)s?\b", goal, re.I) and not re.search(
+    if re.search(r"\b(?:handbag|purse|cross[ -]?body)s?\b", goal, re.I) and not re.search(
         r"\b(?:cosmetic|makeup|toiletry)\b", goal, re.I
     ):
         clauses.append("(p.title) !~* %s")
@@ -220,9 +249,17 @@ def product_goal_sql(goal):
             values.append(
                 r"\m((handbag|purse|bag) (holders?|hooks?)|purse hooks?|strap replacement|replacement [a-z ]*straps?)\M"
             )
-    if re.search(r"\bcrossbody\b", goal, re.I):
-        clauses.append("(p.title) ~* %s")
-        values.append(r"\mcross[ -]?body\M")
+    crossbody = re.search(r"\bcross[ -]?body\b", goal, re.I)
+    if crossbody:
+        clauses.extend(["p.title ~* %s", "p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\mcross[ -]?body\M",
+                r"\m(bags?|handbags?|purses?|satchels?|totes?)\M",
+                r"\m(phone cases?|wallet cases?|cross[ -]?body (leather |shoulder |bag )*straps?|"
+                r"straps? for (small |shoulder |cross[ -]?body )*(bags?|purses?|handbags?))\M",
+            ]
+        )
     if re.search(r"\bnecklaces?\b", goal, re.I) and not re.search(
         r"\b(?:holder|organizer|display|extender|clasp)\b", goal, re.I
     ):
@@ -242,9 +279,32 @@ def product_goal_sql(goal):
             "(coalesce(p.attributes #>> '{color,value}', '') !~* %s OR (p.attributes #>> '{color,value}') ~* %s)"
         )
         values.extend([r"\m(" + colors + r")\M", r"\m" + color + r"\M"])
+        if crossbody and not re.search(r"\b(?:clear|transparent)\b", goal, re.I):
+            # A color in a transparent bag title usually names its trim.
+            clauses.append("p.title !~* %s")
+            values.append(
+                r"\m(clear|transparent) ((pvc|vinyl|plastic|cross[ -]?body|lunch|stadium[ -]approved) )*"
+                r"(bags?|beg|handbags?|purses?|totes?)\M"
+            )
     if re.search(r"\bcotton\b", goal, re.I):
         clauses.append(full_text + " ~* %s AND " + full_text + " !~* %s")
         values.extend([r"\mcotton\M", r"\m(no|without|not) cotton\M"])
+        if not re.search(r"\b(?:lining|lined)\b", goal, re.I):
+            # A title mentioning cotton cannot override an explicit, contrary
+            # composition. Mixed cotton fabrics and unknown material remain eligible.
+            clauses.extend(
+                [
+                    "NOT coalesce((p.document #> '{quality,warnings}') ? %s, false)",
+                    "coalesce(p.attributes #>> '{material,value}', '') !~* %s",
+                ]
+            )
+            values.extend(
+                (
+                    "conflicting_material_composition",
+                    r"\m100[[:space:]]*%[[:space:]]*(polyester|spandex|nylon|acrylic|"
+                    r"wool|silk|linen|viscose|rayon|elastane)\M",
+                )
+            )
     if re.search(r"\bpockets?\b", goal, re.I):
         clauses.append(full_text + " ~* %s AND " + full_text + " !~* %s")
         values.extend([r"\mpockets?\M", r"\m(no|without|fake|faux) (chest |side )?pockets?\M"])

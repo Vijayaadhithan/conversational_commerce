@@ -402,23 +402,111 @@ def test_product_identity_gates_both_retrieval_paths_and_department_aliases(
         ("dandruff shampoo", "Sensitive Scalp Shampoo", "", False),
         ("dandruff shampoo", "Shampoo for dry scalp", "Formulated for dandruff", True),
         ("dandruff shampoo", "Shampoo and Scalp Toning Brush", "For dandruff", False),
+        (
+            "dandruff shampoo",
+            "Scalp Oil Applicator, Head Scrubber Brush, Shower Shampoo Comb",
+            "For dandruff",
+            False,
+        ),
+        ("dandruff shampoo", "Hair Darkening Shampoo Bar", "Helps with dandruff", False),
+        ("dandruff shampoo", "Daily Shampoo", "This formula is not for dandruff", False),
+        ("dandruff shampoo", "Organic Nettle Shampoo ( Dandruff)", "", True),
+        ("black crossbody bag", "Black Crossbody Phone Case and Wallet", "", False),
+        ("black crossbody bag", "Black Crossbody Leather Shoulder Strap for Small Bags", "", False),
+        ("black crossbody bag", "Black Cross-Body Handbag with Adjustable Strap", "", True),
+        (
+            "black cross-body bag",
+            "Clear Stadium Approved Crossbody Purse With Black Trim",
+            "",
+            False,
+        ),
         ("moisturizer", "Moisturizing Clay Mask", "", False),
         ("shirt with pockets", "Cotton shirt", "No pockets", False),
         ("shirt with pockets", "Cotton shirt", "Two chest pockets", True),
     ],
 )
-def test_misleading_product_name_gate(pg, goal, title, content, expected):
+def test_misleading_product_name_gate(scratch_database, goal, title, content, expected):
     from psycopg.types.json import Jsonb
 
     from app.product_search import product_goal_sql
 
     suffix, values = product_goal_sql(goal)
     document = {"title": title, "content": {"features": [content], "description": []}}
-    result = pg.execute(
-        "SELECT count(*) FROM (SELECT %s::text AS title, %s::jsonb AS document, '{}'::jsonb AS attributes) p WHERE true"
-        + suffix,
-        [title, Jsonb(document), *values],
-    ).fetchone()[0]
+    with connect_database(scratch_database) as db:
+        result = db.execute(
+            "SELECT count(*) FROM (SELECT %s::text AS title, %s::jsonb AS document, '{}'::jsonb AS attributes) p WHERE true"
+            + suffix,
+            [title, Jsonb(document), *values],
+        ).fetchone()[0]
+    assert bool(result) == expected
+
+
+@pytest.mark.parametrize(
+    "storefront,family,goal,title,attributes,expected",
+    [
+        (
+            "footwear",
+            "footwear",
+            "running shoes for boys",
+            "Nike Girl's Star Runner Running Shoes",
+            {"department": "Boys"},
+            False,
+        ),
+        (
+            "footwear",
+            "footwear",
+            "running shoes for boys",
+            "Running Shoes for Boys and Girls",
+            {"department": "Boys"},
+            True,
+        ),
+        (
+            "clothing",
+            "apparel",
+            "cotton shirt",
+            "Men's Cotton Workout Shirt",
+            {"material": "100% Spandex"},
+            False,
+        ),
+        (
+            "clothing",
+            "apparel",
+            "cotton shirt",
+            "Men's Cotton Blend Shirt",
+            {"material": "95% cotton, 5% spandex"},
+            True,
+        ),
+    ],
+)
+def test_search_rejects_explicit_listing_conflicts(
+    scratch_database, storefront, family, goal, title, attributes, expected
+):
+    from psycopg.types.json import Jsonb
+
+    from app.search_filters import filter_sql, product_goal_sql
+
+    filters = ProductFilters(
+        storefront_id=storefront,
+        attributes={"department": "boys"} if storefront == "footwear" else {},
+    )
+    scope, scope_params = filter_sql(filters)
+    identity, identity_params = product_goal_sql(goal)
+    with connect_database(scratch_database) as db:
+        result = db.execute(
+            """SELECT count(*) FROM (
+                SELECT %s::text AS title, %s::text AS family, 'fashion' AS domain,
+                       '{}'::jsonb AS document, %s::jsonb AS attributes
+            ) p WHERE true"""
+            + scope
+            + identity,
+            [
+                title,
+                family,
+                Jsonb({k: {"value": v} for k, v in attributes.items()}),
+                *scope_params,
+                *identity_params,
+            ],
+        ).fetchone()[0]
     assert bool(result) == expected
 
 
