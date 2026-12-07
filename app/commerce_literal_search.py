@@ -2,8 +2,11 @@
 
 import re
 
+from app.clothing_sizes import WAIST_SIZE, waist_size
 from app.commerce_models import Change, IntentPlan
-from app.commerce_text import budget_overrides, product_mentions
+from app.commerce_ratings import rating_requirements
+from app.commerce_recipients import recipient_evidence
+from app.commerce_text import budget_overrides, normalized, product_mentions
 
 COLORS = "black|white|navy|blue|red|green|brown|beige|grey|gray|pink|purple|orange|yellow"
 IDENTITY_MODIFIERS = {
@@ -13,13 +16,14 @@ IDENTITY_MODIFIERS = {
     "jewelry": {"silver", "gold"},
 }
 PREFIX = re.compile(
-    r"\s*(?:please )?(?:show(?: me)?|find(?: me)?|recommend|suggest|give me|i want|i need)\s+"
-    r"(?:(?:a|an|some|[1-9]\d{0,3})\s+)?",
+    r"\s*(?:please )?(?:show(?: me)?|find(?: me)?|recommend|suggest|give me|i want|i need|only|just)\s+"
+    r"(?:(?:only|just)\s+)?(?:(?:a|an|some|[1-9]\d{0,3})\s+)?",
     re.I,
 )
 FILTER = re.compile(
     rf"(?P<price>(?:under|below|less than|up to|at most)\s+\$\d{{1,7}}(?:\.\d{{1,2}})?)"
     rf"|(?P<size>in (?P<system>US|UK|EU) (?:size )?(?P<number>\d{{1,3}}(?:\.\d{{1,2}})?))"
+    rf"|(?P<waist>(?:in (?:size )?|with (?:a )?|size )?{WAIST_SIZE.pattern})"
     rf"|(?P<color>in (?P<shade>{COLORS}))",
     re.I,
 )
@@ -41,7 +45,10 @@ def literal_search_plan(state, message):
     apparel = family in {"apparel", "footwear"}
     color_allowed = apparel or family in {"bags", "jewelry", "accessories", "watches"}
     fields = set()
-    if modifier and modifier.casefold() not in IDENTITY_MODIFIERS.get(family, ()):
+    recipient = recipient_evidence(modifier) if apparel else None
+    if recipient and recipient[0] == modifier:
+        changes.append(Change(field="attribute.department", value=recipient[1], evidence=modifier))
+    elif modifier and modifier.casefold() not in IDENTITY_MODIFIERS.get(family, ()):
         if not color_allowed or not re.fullmatch(COLORS, modifier, re.I):
             return None
         fields.add("color")
@@ -67,6 +74,20 @@ def literal_search_plan(state, message):
                     evidence=match["size"],
                 )
             )
+        elif match["waist"]:
+            if family != "apparel" or not re.search(
+                r"\b(?:pants|jeans|trousers|shorts)\b", body[:end], re.I
+            ):
+                return None
+            evidence = WAIST_SIZE.search(match["waist"])[0]
+            width, length = waist_size(evidence)
+            changes.append(
+                Change(
+                    field="attribute.size",
+                    value=f"W{width}" + (f" L{length}" if length else ""),
+                    evidence=evidence,
+                )
+            )
         else:
             if not color_allowed:
                 return None
@@ -84,3 +105,32 @@ def literal_search_plan(state, message):
         changes=changes,
         recommendation_requested=True,
     )
+
+
+def explicit_catalog_filter_plan(state, message):
+    """Take the model out of complete recipient, waist and rating requests."""
+    if not state.storefront_id or len(message) > 500:
+        return None
+    literal = literal_search_plan(state, message)
+    if literal and any(
+        change.field == "attribute.department"
+        or change.field == "attribute.size"
+        and waist_size(change.value)
+        for change in literal.changes
+    ):
+        return literal
+    _, evidence, _ = rating_requirements(message)
+    if not evidence:
+        return None
+    # Only bypass the model when the entire request consists of the rating criteria
+    # and a generic shopping lead. Keep any other instructions for intent validation.
+    remaining = normalized(message).rstrip(".!?")
+    for quote in evidence:
+        remaining = remaining.replace(quote, "", 1)
+    if not re.fullmatch(
+        r"(?:(?:please )?(?:find|show|give)(?: me)? (?:products?|items?|options?) (?:with (?:a )?)?)?"
+        r"\s*(?:and)?\s*",
+        remaining,
+    ):
+        return None
+    return IntentPlan(intent="refine", evidence=message, recommendation_requested=True)

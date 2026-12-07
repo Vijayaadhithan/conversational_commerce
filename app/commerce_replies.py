@@ -116,6 +116,10 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="")
         opening = change + (f" and kept size {size}. " if size else ". ") + opening
     elif task.filters.max_price is not None:
         opening += f" Budget: up to ${task.filters.max_price:.2f}."
+    if task.filters.min_rating is not None:
+        opening += f" Minimum rating: {task.filters.min_rating:g} stars."
+    if task.filters.min_rating_count is not None:
+        opening += f" At least {task.filters.min_rating_count:,} customer ratings."
     department = task.filters.attributes.get("department")
     recipient = {
         "mens": "adult men",

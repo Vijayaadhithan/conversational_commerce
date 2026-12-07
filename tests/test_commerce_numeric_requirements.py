@@ -49,24 +49,26 @@ def test_model_cannot_relabel_review_count_as_a_minimum_price():
 def test_rating_followup_keeps_budget_and_requires_explicit_relaxation(goal):
     task = ShoppingTask(id=1, query=goal)
     task.filters.max_price = Decimal("29.99")
-    task.unsupported = ["rating above 4"]
     state = ShoppingState(tasks=[task], active_task_id=1, pending_kind="unsupported")
-    message = "Find products with at least 20 customer ratings."
+    message = "Find products with a rating of 4.5 or higher and at least 20 reviews."
     proposal = IntentPlan(intent="clarify", evidence=message, recommendation_requested=True)
     search = Search()
     state, result = handle_turn(state.model_dump(), proposal, message, search.search)
     assert result["action"] == "clarify"
-    assert "at least 20 customer ratings" in result["reply"]
-    assert "rating above 4" in result["reply"]
+    assert "including ratings without written reviews" in result["reply"]
+    assert "at least 20 ratings" in result["reply"]
     assert state.active().filters.min_price is None
     assert state.active().filters.max_price == Decimal("29.99")
     assert not search.calls
+    confirmed = "at least 20 customer ratings"
     state, result = handle_turn(
         state.model_dump(),
-        IntentPlan(intent="refine", evidence="yes", recommendation_requested=True),
-        "yes",
+        IntentPlan(intent="refine", evidence=confirmed, recommendation_requested=True),
+        confirmed,
         search.search,
     )
     assert state.active().unsupported == []
     assert search.calls[-1].filters.min_price is None
     assert search.calls[-1].filters.max_price == Decimal("29.99")
+    assert search.calls[-1].filters.min_rating == Decimal("4.5")
+    assert search.calls[-1].filters.min_rating_count == 20

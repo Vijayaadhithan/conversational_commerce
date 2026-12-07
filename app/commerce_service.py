@@ -16,9 +16,11 @@ from app.commerce_answer import natural_answer
 from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
 from app.commerce_intent import direct_plan
+from app.commerce_literal_search import explicit_catalog_filter_plan
 from app.commerce_models import IntentPlan, preference_view, shopping_state_for
 from app.commerce_performance import StageTimer, accumulate_search_stages, response_route
 from app.commerce_policy import scope_reply
+from app.commerce_shared_refinement import shared_refinement_plan
 from app.commerce_storefront import TurnHandler, handle_storefront_turn
 from app.commerce_summary import add_summary
 from app.config import Settings
@@ -52,7 +54,10 @@ class CommerceTurnService:
             dialogue = await self.state.db_call(self.state.store.shopping_dialogue, key)
         repair_reason, inference, result = "", [], {}
         planner_budget = self.settings.commerce_planner_budget
-        attempts = 1 if direct_plan(message) else 2
+        catalog_plan = explicit_catalog_filter_plan(state, message) or shared_refinement_plan(
+            state, message
+        )
+        attempts = 1 if direct_plan(message) or catalog_plan else 2
         for attempt in range(attempts):
             if attempt:
                 self.state.metrics.increment("intent_repairs_total")
@@ -147,11 +152,12 @@ class CommerceTurnService:
             intent_attempts=len(inference),
         )
         products_ready = timings.elapsed() if commerce.get("products") else None
-        route = (
-            {"mode": "fast", "reason": "planner_deadline"}
-            if commerce.get("planner_outcome") == "deadline"
-            else response_route(self.settings, message, commerce)
-        )
+        if commerce.get("planner_outcome") == "deadline":
+            route = {"mode": "fast", "reason": "planner_deadline"}
+        elif catalog_plan and not result and not commerce.get("validation_recovered"):
+            route = {"mode": "fast", "reason": "validated_catalog_request"}
+        else:
+            route = response_route(self.settings, message, commerce)
         commerce["response_route"] = route
         if route["mode"] == "fast" or commerce.get("planner_outcome") == "deadline":
             commerce["answer_generation"] = {

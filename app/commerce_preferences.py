@@ -4,12 +4,14 @@ import re
 from decimal import Decimal
 from difflib import SequenceMatcher
 
+from app.clothing_sizes import WAIST_BY_INSEAM, WAIST_SIZE, waist_size
 from app.commerce_errors import IntentError, PreferenceConflict
 from app.commerce_goals import semantic_product_family, semantic_product_scope
 from app.commerce_models import (
     Change,
     Concern,
 )
+from app.commerce_ratings import rating_requirements
 from app.commerce_recipients import recipient_evidence
 from app.commerce_taxonomy import FAMILIES
 from app.commerce_text import (
@@ -31,6 +33,12 @@ from app.search_normalization import normalize_search
 
 def explicit_size(value, evidence):
     """Match the same numeric size and system on either side of the word 'size'."""
+    if waist := waist_size(value):
+        for pattern in (WAIST_SIZE, WAIST_BY_INSEAM):
+            for quoted in pattern.finditer(evidence):
+                if waist_size(quoted[0]) == waist:
+                    return quoted[0]
+        raise IntentError("Waist or inseam was not stated in the evidence")
     number = r"\d{1,3}(?:\.\d{1,2})?"
     pattern = rf"(?<![\w.])(?:(US|UK|EU)\s+(?:size\s+)?({number})|(?:size\s+)?({number})\s+(US|UK|EU))(?!\w|[./-]\d)"
     proposed = re.fullmatch(pattern, value.strip(), re.I)
@@ -355,6 +363,11 @@ def apply_changes(task, plan, message, *, storefront_id=None):
             "evidence": message,
             "source": "user_numeric_comparator",
         }
+    if plan.recommendation_requested is not False:
+        rating_filters, _, _ = rating_requirements(message)
+        for key, value in rating_filters.items():
+            fields[key] = value
+            task.sources[key] = {"value": str(value), "evidence": message, "source": "user"}
     free_from = re.findall(rf"\b{MATERIAL_FREE_TERM}\b", message, re.I)
     if (
         len(free_from) == 1
@@ -394,17 +407,24 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         recipient = recipient_evidence(message)
         if recipient:
             literal, department = recipient
+            only = re.search(r"\b(?:only|just|exclusively)\b", message, re.I)
             task.recipient = literal
             task.sources["recipient"] = {"value": literal, "evidence": literal, "source": "user"}
             if department and not any(
                 c.field == "attribute.department" and c.value is None for c in plan.changes
             ):
                 fields["attributes"]["department"] = department
+                if only:
+                    fields["department_exclusive"] = True
+                elif task.filters.attributes.get("department") != department:
+                    fields["department_exclusive"] = None
                 task.sources["attribute.department"] = {
                     "value": department,
                     "evidence": literal,
                     "source": "explicit_recipient_mapping",
                 }
+    if "department" not in fields["attributes"]:
+        fields["department_exclusive"] = None
     if fields.get("min_price") is not None and fields.get("max_price") is not None:
         low, high = Decimal(fields["min_price"]), Decimal(fields["max_price"])
         if low.is_finite() and high.is_finite() and low >= 0 and high >= 0 and low > high:

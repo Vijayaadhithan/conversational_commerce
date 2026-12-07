@@ -127,6 +127,8 @@ def no_results_reply(task, more=False, *, message=""):
         choices.append("budget")
     if task.filters.brand or task.filters.exclude_brands:
         choices.append("brand")
+    if task.filters.min_rating is not None or task.filters.min_rating_count is not None:
+        choices.append("ratings")
     choices.extend(name.replace("_", " ") for name in task.filters.attributes)
     followup = (
         "Which requirement would you like to change: " + ", ".join(choices[:3]) + "?"

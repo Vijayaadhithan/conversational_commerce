@@ -6,6 +6,11 @@ from app.listing_quality import keyword_heavy
 
 # These are text-topic aliases, not ingredient -> benefit or medical inference rules.
 TOPICS = (
+    (
+        r"^natural(?:ly derived)?$|\bnatural(?:ly derived)? (?:ingredients?|incredients?|formula)\b",
+        r"\b(?:natural(?:ly derived)? ingredients?|formulated with natural ingredients?)\b",
+        "natural ingredient wording",
+    ),
     (r"\b(?:comfy|comfort\w*)\b", r"\b(?:comfy|comfort\w*)\b", "comfort wording"),
     (r"\bsoft\w*\b", r"\bsoft(?:ness)?\b", "soft fabric wording"),
     (r"\b(?:warm|warmth)\b", r"\b(?:warm|warmth|insulated|thermal)\b", "warmth wording"),

@@ -16,7 +16,7 @@ from app.commerce_intent import (
     product_evaluation_plan,
     recipient_plan,
 )
-from app.commerce_literal_search import literal_search_plan
+from app.commerce_literal_search import explicit_catalog_filter_plan, literal_search_plan
 from app.commerce_models import IntentPlan
 from app.commerce_policy import handoff_plan
 from app.commerce_prompts import (
@@ -28,6 +28,7 @@ from app.commerce_prompts import (
     planner_context,
     planner_examples,
 )
+from app.commerce_shared_refinement import shared_refinement_plan
 from app.config import Settings
 from app.demo_inventory import inventory_question
 from app.providers import hosted_chat
@@ -120,6 +121,8 @@ class ChatService:
             return IntentPlan(intent="answer", scope="shopping", evidence=user), {}
         deterministic = (
             direct_plan(user)
+            or (explicit_catalog_filter_plan(state, user) if not repair_reason else None)
+            or (shared_refinement_plan(state, user) if not repair_reason else None)
             or product_evaluation_plan(state, user)
             or budget_refinement_plan(state, user)
             or recipient_plan(state, user)

@@ -7,6 +7,12 @@ from app.commerce_errors import IntentError, PreferenceConflict, ScopeConflict
 from app.commerce_intent import filter_edit_plan
 from app.commerce_models import IntentPlan, ShoppingState
 from app.commerce_requests import multi_requests
+from app.commerce_shared_refinement import (
+    pending_target,
+    scope_confirmation,
+    shareable_changes,
+    shared_targets,
+)
 from app.commerce_text import bundle_request, evidence_ok, negated, product_mentions
 from app.search_models import ProductSearchRequest
 from app.search_normalization import normalize_search
@@ -41,6 +47,12 @@ def route_request(
     if not evidence_ok(plan.evidence, message):
         raise IntentError("Intent lacks current-message evidence")
     if filter_edit_plan(message):
+        return None
+    if (
+        pending_target(state, message)
+        or shared_targets(state, message)
+        and (scope_confirmation(state, message) or shareable_changes(plan, message))
+    ):
         return None
     if plan.intent in {
         "details",

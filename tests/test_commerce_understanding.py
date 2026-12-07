@@ -24,6 +24,36 @@ class ClothingSearch(Search):
         }
 
 
+def test_reported_clothing_and_rating_turns_do_not_call_the_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMERCE_NATURAL_REPLIES", "1")
+    _, app, calls = harness(tmp_path, {})
+    search = ClothingSearch()
+    with TestClient(app) as client:
+        app.state.product_search = search
+        session = client.post(
+            "/conversations", json={"mode": "commerce", "storefront_id": "clothing"}
+        ).json()["id"]
+        result = commerce(client, session, "Show me only men’s shirts.")
+        assert result["action"] == "recommend"
+        assert search.calls[-1].filters.attributes == {"department": "mens"}
+        assert search.calls[-1].filters.department_exclusive
+        assert "shirts" in search.calls[-1].product_goal
+        result = commerce(client, session, "Find men's pants in size W34.")
+        assert result["action"] == "recommend"
+        assert search.calls[-1].filters.attributes == {"department": "mens", "size": "W34"}
+        result = commerce(
+            client, session, "Find products with a rating of 4.5 or higher and at least 10 reviews."
+        )
+        assert result["action"] == "clarify"
+        assert "at least 10 ratings" in result["reply"]
+        assert len(search.calls) == 2
+        commerce(client, session, "at least 10 ratings")
+        assert search.calls[-1].filters.min_rating == Decimal("4.5")
+        assert search.calls[-1].filters.min_rating_count == 10
+        assert search.calls[-1].filters.attributes == {"department": "mens", "size": "W34"}
+    assert not calls
+
+
 def proposal(message, query, *changes, section="clothing"):
     return IntentPlan.model_validate(
         plan(

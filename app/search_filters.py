@@ -2,6 +2,7 @@
 
 import re
 
+from app.clothing_sizes import waist_size, waist_size_pattern
 from app.commerce_text import bundle_request
 from app.demo_inventory import normalize_demo_size
 from app.storefronts import STOREFRONTS
@@ -37,6 +38,15 @@ def filter_sql(filters):
         if value is not None:
             clauses.append(f"p.historical_price {op} %s")
             values.append(value)
+    for field, metric in (("min_rating", "average"), ("min_rating_count", "count")):
+        value = getattr(filters, field)
+        if value is not None:
+            # Missing or invalid source metrics cannot satisfy a required threshold.
+            rating = f"p.document #> '{{rating,{metric}}}'"
+            clauses.append(
+                f"(CASE WHEN jsonb_typeof({rating}) = 'number' THEN ({rating})::numeric END) >= %s"
+            )
+            values.append(value)
     for key, value in sorted(filters.attributes.items()):
         if filters.storefront_id and key in {"size", "color", "volume"}:
             demo_variants.append((key, normalize_demo_size(value) if key == "size" else value))
@@ -60,7 +70,10 @@ def filter_sql(filters):
                 "regexp_replace(lower(p.attributes #>> ARRAY[%s,'value']), '[^a-z]', '', 'g') = ANY(%s)"
             )
             values.extend((key, [canonical, canonical + "s"]))
-            if filters.storefront_id in {"clothing", "footwear"}:
+            if filters.department_exclusive:
+                clauses.append("p.title !~* %s")
+                values.append(DEPARTMENT_CONFLICTS[canonical])
+            elif filters.storefront_id in {"clothing", "footwear"}:
                 # A title can explicitly contradict the listing's department tag.
                 # Titles naming both audiences still support the requested one.
                 clauses.append("(p.title !~* %s OR p.title ~* %s)")
@@ -80,9 +93,22 @@ def filter_sql(filters):
     if filters.storefront_id and (demo_variants or filters.demo_in_stock):
         stock = " AND d.quantity > 0" if filters.demo_in_stock else ""
         if demo_variants:
-            conditions = [
-                "lower(v.option #>> ARRAY['options', %s]) = lower(%s)" for _ in demo_variants
-            ]
+            conditions = []
+            for key, value in demo_variants:
+                waist = (
+                    waist_size(value)
+                    if key == "size" and filters.storefront_id == "clothing"
+                    else None
+                )
+                if waist:
+                    conditions.append(
+                        "coalesce(nullif(v.option #>> '{options,size}', ''), "
+                        "CASE WHEN jsonb_array_length(d.variants) = 1 THEN p.title END) ~* %s"
+                    )
+                    values.append(waist_size_pattern(*waist))
+                else:
+                    conditions.append("lower(v.option #>> ARRAY['options', %s]) = lower(%s)")
+                    values.extend((key, value))
             if filters.demo_in_stock:
                 conditions.append("(v.option->>'quantity')::int > 0")
             stock += (
@@ -90,7 +116,6 @@ def filter_sql(filters):
                 + " AND ".join(conditions)
                 + ")"
             )
-            values.extend(part for item in demo_variants for part in item)
         clauses.append(
             "EXISTS (SELECT 1 FROM commerce.demo_inventory d "
             "WHERE d.import_id=p.import_id AND d.product_id=p.product_id" + stock + ")"
@@ -135,6 +160,8 @@ def product_goal_sql(goal):
         (r"\bmoisturi\w*|\bface cream\b", r"\m(moisturi[sz][a-z]*|emulsions?|creams?)\M"),
         (r"\bcleanser\b", r"\mcleansers?\M"),
         (r"\bshirts?\b", r"\mshirts?\M"),
+        (r"\bjeans\b", r"\mjeans\M"),
+        (r"\b(?:pants|trousers)\b", r"\m(pants|trousers|jeans|chinos)\M"),
         (r"\bjackets?\b", r"\m(jackets?|coats?|outerwear)\M"),
         (r"\bsneakers?\b", r"\msneakers?\M"),
         (r"\bshoes?\b", r"\m(shoes?|sneakers?)\M"),

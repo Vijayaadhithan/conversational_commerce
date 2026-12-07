@@ -15,6 +15,7 @@ ALIASES = {
     "comfy": "comfortable",
     "scruber": "scrub",
     "scrubber": "scrub",
+    "incredients": "ingredients",
 }
 
 

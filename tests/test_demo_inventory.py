@@ -7,7 +7,7 @@ from app.commerce_flow import handle_turn
 from app.commerce_intent import filter_edit_plan
 from app.commerce_models import IntentPlan
 from app.demo_inventory import inventory_payload, inventory_question, seeded_inventory
-from app.search_filters import filter_sql
+from app.search_filters import filter_sql, product_goal_sql
 from app.search_models import ProductFilters
 
 
@@ -66,6 +66,65 @@ def test_availability_filter_is_an_explicit_scoped_edit():
     state = {"active_task_id": 1, "tasks": [{"id": 1, "query": "moisturizer"}]}
     _, response = handle_turn(state, edit, message, None)
     assert response["action"] == "clarify"
+
+
+def test_catalog_eligibility_requires_department_waist_and_both_rating_minimums(
+    scratch_database, tmp_path
+):
+    specs = [
+        ("Men's jeans W34/L32", "Mens", 4.5, 10),
+        ("Women's jeans 34W x 32L", "Mens", 4.8, 20),
+        ("Jeans for Men and Women 34W x 32L", "Mens", 4.5, 10),
+        ("Men's jeans W36/L32", "Men's", 4.6, 12),
+        ("Men's jeans 34x32", "Men's", 4.49, 15),
+        ("Men's jeans 34-inch waist", "Mens", 4.6, 9),
+        ("Men's jeans W34 L32", "Mens", None, 100),
+        ("Men's jeans W34 L32", "Mens", 4.6, None),
+        ("Men's jeans 34W x 30L", "Men", 4.7, 11),
+        ("Men's shirt W34", "Mens", 4.8, 20),
+    ]
+    records = []
+    for index, (title, department, average, count) in enumerate(specs, 1):
+        row = product(f"B{index:09d}")
+        row.update(
+            title=title,
+            category={**row["category"], "domain": "fashion", "family": "apparel"},
+            attributes={
+                "department": {"value": department, "field": "/title", "status": "listing_claim"}
+            },
+            rating={"average": average, "count": count},
+        )
+        records.append(row)
+    make_source(tmp_path, records)
+    with (
+        catalog.connect_database(scratch_database) as db,
+        catalog.validated_source(tmp_path) as source,
+    ):
+        with db.transaction(force_rollback=True):
+            catalog.apply_migrations(db)
+            catalog.import_catalog(db, source)
+            for size, expected in (
+                ("W34", ["amazon:B000000001", "amazon:B000000009"]),
+                ("W34 L32", ["amazon:B000000001"]),
+                ("W35", []),
+            ):
+                filters = ProductFilters(
+                    storefront_id="clothing",
+                    department_exclusive=True,
+                    attributes={"department": "mens", "size": size},
+                    min_rating="4.5",
+                    min_rating_count=10,
+                )
+                clause, params = filter_sql(filters)
+                goal, goal_params = product_goal_sql("men's pants")
+                matches = db.execute(
+                    "SELECT p.product_id FROM commerce.catalog_products p WHERE p.import_id=%s"
+                    + clause
+                    + goal
+                    + " ORDER BY p.product_id",
+                    [source.import_id, *params, *goal_params],
+                ).fetchall()
+                assert [row[0] for row in matches] == expected
 
 
 def test_catalog_import_and_backfill_share_inventory_with_browse_and_filters(

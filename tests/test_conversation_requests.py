@@ -1095,6 +1095,45 @@ def test_shared_concern_preserves_existing_budgets_and_scoped_followups(tmp_path
         assert client.get(f"/conversations/{session}/messages").json()["messages"] == history
 
 
+@pytest.mark.parametrize(
+    "messages,expected",
+    [
+        (
+            [
+                "i need that is natural for the both products",
+                "both shampoo and moisturizer",
+                "that shoudl have natural incredients",
+            ],
+            ["natural incredients", "natural incredients"],
+        ),
+        (["I want natural ingredients", "both"], ["natural ingredients", "natural ingredients"]),
+        (["I want natural ingredients", "just the moisturizer"], ["", "natural ingredients"]),
+    ],
+)
+def test_shared_followups_keep_saved_tasks_budgets_and_evidence(tmp_path, messages, expected):
+    _, app, calls = harness(tmp_path, {})
+    search = Search()
+    with TestClient(app) as client:
+        app.state.product_search = search
+        session = client.post(
+            "/conversations", json={"mode": "commerce", "storefront_id": "beauty"}
+        ).json()["id"]
+        first = commerce(client, session, "Shampoo under $15 and moisturizer under $25")
+        assert first["action"] == "multi"
+        for message in messages[:-1]:
+            commerce(client, session, message)
+    # Reopen a persisted chat between the scope and the preference or confirmation.
+    with TestClient(app) as client:
+        client.app.state.product_search = search
+        result = commerce(client, session, messages[-1])
+    assert result["action"] == ("multi" if all(expected) else "recommend")
+    tasks = result["preferences"]["tasks"]
+    assert [task["id"] for task in tasks] == [1, 2]
+    assert [task["filters"]["max_price"] for task in tasks] == ["14.99", "24.99"]
+    assert [task["need"] for task in tasks] == expected
+    assert not calls
+
+
 def test_shared_compound_concern_is_saved_once_per_product():
     message = "shampoo and conditioner for dry hair and frizz"
     proposal = IntentPlan.model_validate(

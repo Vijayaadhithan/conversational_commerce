@@ -14,6 +14,7 @@ from app.commerce_preferences import (
     apply_changes,
     vague_preference,
 )
+from app.commerce_ratings import rating_requirements
 from app.commerce_text import (
     FOREIGN_CURRENCY,
     bundle_request,
@@ -116,6 +117,24 @@ def update_task(state, plan, message, old_pending):
             "preference_detail",
         )
     # Requirements not represented by this historical catalog never become implicit matches.
+    ratings, rating_evidence, reviews = rating_requirements(message)
+    if "min_rating_count" in ratings and not reviews:
+        task.unsupported = [text for text in task.unsupported if not any(rating_requirements(text))]
+    if not reviews:
+        reviews = next(
+            (needed for text in task.unsupported if (needed := rating_requirements(text)[2])),
+            None,
+        )
+    if reviews:
+        if reviews[0] not in task.unsupported:
+            task.unsupported.append(reviews[0])
+        return state, question(
+            state,
+            "The catalog counts customer ratings, including ratings without written reviews. "
+            f"I can use at least {reviews['count']} ratings instead. Say “at least "
+            f"{reviews['count']} ratings” to apply that requirement.",
+            "review_count",
+        )
     unsupported_patterns = [
         FOREIGN_CURRENCY,
         r"\bin stock\b|deliver(?:ed|y)? by|arrive by|current price|live price",
@@ -126,7 +145,11 @@ def update_task(state, plan, message, old_pending):
     ]
     for pattern in unsupported_patterns:
         match = re.search(pattern, message, re.I)
-        if match and not any(evidence_ok(match.group(), saved) for saved in task.unsupported):
+        if (
+            match
+            and not any(evidence_ok(match[0], evidence) for evidence in rating_evidence)
+            and not any(evidence_ok(match[0], saved) for saved in task.unsupported)
+        ):
             task.unsupported.append(match.group())
     if old_pending == "unsupported" and re.fullmatch(
         r"yes(?: please)?|okay|ok|proceed without (?:that|those)(?: requirements)?",

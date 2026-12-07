@@ -21,6 +21,7 @@ from app.text_budget import byte_size, clip
 
 PROTECTED_QUESTIONS = {
     "unsupported",
+    "review_count",
     "budget_conflict",
     "intent_repair",
     "evidence_limit",

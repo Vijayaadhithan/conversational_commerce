@@ -176,6 +176,9 @@ class ShoppingState(BaseModel):
     pending_request: PendingSearch | None = Field(
         default=None, exclude_if=lambda pending: pending is None
     )
+    pending_shared_refinement: PendingSearch | None = Field(
+        default=None, exclude_if=lambda pending: pending is None
+    )
     active_task_id: int | None = None
     pending_question: str = ""
     pending_kind: str = ""
@@ -193,7 +196,10 @@ class ShoppingState(BaseModel):
 
 
 def preference_view(state):
-    value = state.model_dump(mode="json", exclude={"tasks", "archived_tasks", "pending_request"})
+    value = state.model_dump(
+        mode="json",
+        exclude={"tasks", "archived_tasks", "pending_request", "pending_shared_refinement"},
+    )
     if state.archived_tasks:
         value["archived_tasks"] = [
             {"id": task.id, "query": task.query} for task in state.archived_tasks

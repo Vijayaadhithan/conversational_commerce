@@ -6,13 +6,114 @@ from app.commerce_discovery import question
 from app.commerce_errors import IntentError, PreferenceConflict
 from app.commerce_feedback import named_product_ids, products_by_id
 from app.commerce_intent import archive_task_number, filter_edit_plan, return_task_name
-from app.commerce_models import ACTIVE_TASK_LIMIT, IntentPlan, ShoppingState
+from app.commerce_models import ACTIVE_TASK_LIMIT, IntentPlan, PendingSearch, ShoppingState
 from app.commerce_recommendations import recommend_or_inspect
 from app.commerce_requests import EACH_BUDGET, multi_requests
+from app.commerce_shared_refinement import (
+    pending_target,
+    scope_confirmation,
+    shareable_changes,
+    shared_targets,
+)
 from app.commerce_single_turn import _handle_single_turn
 from app.commerce_task_history import archive_task, restore_archived_task, task_limit_reply
+from app.commerce_task_updates import update_task
 from app.commerce_text import evidence_ok, product_mentions, referenced_product_ids, task_matches
 from app.search_models import ProductFilters
+
+
+def grouped_results(state, groups):
+    state.displayed_task_ids = [group["task_id"] for group in groups]
+    reply = "\n\n".join(
+        f"Task {group['task_id']} — {group['query'] or 'Product request'}\n{group['reply']}"
+        for group in groups
+    )
+    reply += "\n\nName the product or task number when asking for changes, more options, or product details."
+    return state, {
+        "action": "multi",
+        "reply": reply,
+        "products": [row for group in groups for row in group["products"]],
+        "groups": groups,
+        "search": None,
+    }
+
+
+def refine_shared_searches(state, plan, message, search):
+    pending = state.pending_shared_refinement
+    single_target = pending_target(state, message)
+    state.pending_shared_refinement = None
+    targets = [single_target] if single_target else shared_targets(state, message)
+    confirmation = scope_confirmation(state, message)
+    changes = shareable_changes(plan, message)
+    if (confirmation or single_target) and pending:
+        message = pending.message
+        changes = shareable_changes(pending.plan, message)
+    if targets and changes:
+        active_id = state.active_task_id
+        state.turns += 1
+        groups = []
+        for task in targets:
+            state.active_task_id = task.id
+            old_pending = task.pending_kind
+            state.pending_kind = state.pending_question = ""
+            subplan = IntentPlan(
+                intent="refine",
+                evidence=message[:500],
+                changes=[change.model_copy() for change in changes],
+                recommendation_requested=True,
+            )
+            updated = update_task(state, subplan, message, old_pending)
+            state, result = updated or recommend_or_inspect(
+                state, subplan, message, old_pending, search
+            )
+            active = state.active()
+            active.pending_kind, active.pending_question = (
+                state.pending_kind,
+                state.pending_question,
+            )
+            groups.append(
+                dict(
+                    result,
+                    task_id=active.id,
+                    query=active.query,
+                    products=[dict(row, task_id=active.id) for row in result["products"]],
+                )
+            )
+        state.active_task_id = (
+            active_id if active_id in [task.id for task in targets] else targets[-1].id
+        )
+        if single_target:
+            state.displayed_task_ids = [single_target.id]
+            return state, result
+        state.pending_kind, state.pending_question = "shared_scope", ""
+        return grouped_results(state, groups)
+    if confirmation:
+        state.turns += 1
+        state.displayed_task_ids = [task.id for task in targets]
+        names = " and ".join(task.query for task in targets)
+        state.pending_kind, state.pending_question = "shared_scope", ""
+        return state, {
+            "action": "preferences",
+            "reply": f"I’ll apply your next preference to {names}.",
+            "products": [],
+            "search": None,
+        }
+    if (
+        changes
+        and not targets
+        and not product_mentions(message)
+        and len(state.displayed_task_ids) > 1
+    ):
+        state.turns += 1
+        state.pending_shared_refinement = PendingSearch(
+            message=message, plan=plan.model_copy(update={"changes": changes})
+        )
+        return state, question(
+            state,
+            "Should I apply that preference to all shown searches, or to one product? You can say “both” or name the product.",
+            "task_selection",
+        )
+    return None
 
 
 def handle_turn(saved, plan, message, search):
@@ -90,6 +191,8 @@ def handle_turn(saved, plan, message, search):
             "These listings cannot guarantee allergy safety. Fragrance-free or sensitive-skin wording does not establish that a product is safe for your allergies. Ingredient lists may be incomplete or outdated. Which ingredient are you concerned about? I can show what the listings explicitly state and flag missing information; your saved requirements are unchanged.",
             "evidence_limit",
         )
+    if shared := refine_shared_searches(state, plan, message, search):
+        return shared
     try:
         if plan.intent in {"answer", "feedback", "details", "compare"}:
             if plan.requests:
@@ -154,23 +257,11 @@ def handle_turn(saved, plan, message, search):
             products = [dict(row, task_id=active.id) for row in result["products"]]
             groups.append(dict(result, products=products, task_id=active.id, query=active.query))
         state.turns = ShoppingState.model_validate(saved or {}).turns + 1
-        state.displayed_task_ids = [group["task_id"] for group in groups]
         state.pending_question, state.pending_kind = (
             "Name the product you want to refine or inspect.",
             "task_selection",
         )
-        reply = "\n\n".join(
-            f"Task {group['task_id']} — {group['query'] or 'Product request'}\n{group['reply']}"
-            for group in groups
-        )
-        reply += "\n\nName the product or task number when asking for changes, more options, or product details."
-        return state, {
-            "action": "multi",
-            "reply": reply,
-            "products": [row for group in groups for row in group["products"]],
-            "groups": groups,
-            "search": None,
-        }
+        return grouped_results(state, groups)
     mentions = product_mentions(message)
     targets = [task for task in state.tasks if task_matches(task, message)]
     explicit_task = re.search(r"\btask\s+([1-9]\d{0,2})\b", message, re.I)
