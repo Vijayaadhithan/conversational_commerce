@@ -12,6 +12,7 @@ from app.commerce_discovery import (
 )
 from app.commerce_errors import IntentError
 from app.commerce_feedback import (
+    asks_what_is_better,
     focus_products,
     has_product_reference,
     rejected_ids,
@@ -25,6 +26,7 @@ from app.commerce_replies import (
     explain_products,
     fragrance_reply,
     recommendation_reply,
+    single_product_evaluation,
     task_concerns,
 )
 from app.commerce_retrieval import search_with_recovery
@@ -47,7 +49,10 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
     task = state.active()
     if plan.intent in {"details", "compare", "similar", "answer"}:
         selected = resolved_products(task, message)
-        if plan.intent == "answer" and not selected and not has_product_reference(message):
+        evaluation = len(selected) == 1 and asks_what_is_better(message)
+        if plan.intent == "compare" and evaluation:
+            plan.intent = "answer"
+        if plan.intent == "answer" and not selected and not has_product_reference(message, task):
             selected = task.shown
         if not selected or (plan.intent == "compare" and len(selected) < 2):
             return state, question(
@@ -56,6 +61,8 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
                 if plan.intent == "similar" and plan.cheaper_than_reference
                 else "Which product should I match? You can say ‘Find products similar to’ followed by its name."
                 if plan.intent == "similar"
+                else "Which other product should I compare it with?"
+                if plan.intent == "compare" and selected
                 else "Which of the products you've seen do you mean?",
                 "reference",
             )
@@ -87,6 +94,8 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
                     selected, [row.get("display_position", i) for i, row in enumerate(selected, 1)]
                 )
                 if state.storefront_id and plan.intent == "compare"
+                else single_product_evaluation(selected[0])
+                if plan.intent == "answer" and evaluation
                 else card_reply(
                     selected, compare=plan.intent == "compare", compact=plan.intent == "compare"
                 )

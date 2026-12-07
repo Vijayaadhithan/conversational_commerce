@@ -1,15 +1,19 @@
 """Stateful product reactions, reference resolution and combined follow-ups."""
 
+import asyncio
 from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.datastructures import State
 from test_commerce import Search, commerce, harness, new, plan
 
+from app.chat_service import ChatService
 from app.commerce import handle_turn
 from app.commerce_errors import IntentError
 from app.commerce_feedback import rejected_ids
 from app.commerce_models import IntentPlan, ShoppingState, ShoppingTask
+from app.config import Settings
 from app.main import create_app
 from app.search_models import ProductFilters
 
@@ -41,6 +45,76 @@ def test_answer_uses_inspected_reference_without_search_or_new_preferences():
     assert result["action"] == "answer" and result["products"][0]["display_position"] == 2
     assert len(search.calls) == 1 and state.active().need == ""
     assert state.active().filters.model_dump() == filters
+
+
+JACKET_TITLE = (
+    "Keevoom Men's Waterproof Ski Jacket Winter Warm Snow Coat Windproof Mountain Raincoat "
+    "Snowboarding Hooded Jackets for Mens"
+)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "how it is better  (referring to amazon:B000000001 in task 1)",
+        f"About {JACKET_TITLE}: how it is better",
+        f"How is {JACKET_TITLE.replace(chr(39), '’')} better?",
+    ],
+)
+def test_comparative_question_about_one_displayed_product_uses_its_listing(message):
+    state, search = seeded()
+    task = state.active()
+    task.shown[0]["title"] = JACKET_TITLE
+    task.shown[0]["why_recommended"] = ["The listing explicitly states waterproof construction."]
+    task.filters.max_price = Decimal("50")
+    previous_filters = task.filters.model_dump()
+    # Recognize the question without a planning model, while supporting a saved
+    # compare proposal from the older routing path.
+    proposal, usage = asyncio.run(ChatService(State(), Settings()).shopping_plan(state, message))
+    assert proposal.intent == "answer" and usage == {}
+    for intent in (proposal.intent, "compare"):
+        updated, result = turn(state, search, message, intent)
+        assert result["action"] == "answer"
+        assert [row["product_id"] for row in result["products"]] == ["amazon:B000000001"]
+        assert "waterproof construction" in result["reply"]
+        assert "depends on what matters" in result["reply"]
+        assert updated.active().focused_product_ids == ["amazon:B000000001"]
+        assert updated.active().filters.model_dump() == previous_filters
+    assert len(search.calls) == 1
+
+
+def test_exact_title_can_reopen_an_earlier_batch_from_another_task():
+    state, search = seeded()
+    saved = state.active().shown[0]
+    saved["title"] = JACKET_TITLE
+    task = state.active()
+    task.recently_shown = [task.shown.pop(0)]
+    other = state.add_task()
+    other.query = "winter clothes"
+    state.active_task_id = other.id
+    state.displayed_task_ids = [other.id, task.id]
+    state, result = turn(state, search, f"About {JACKET_TITLE}: how is it better?", "answer")
+    assert result["action"] == "answer"
+    assert state.active_task_id == task.id
+    assert [row["product_id"] for row in result["products"]] == [saved["product_id"]]
+    assert result["snapshot_changed"] is True
+    assert len(search.calls) == 1
+
+
+@pytest.mark.parametrize("title", [JACKET_TITLE, "An unfamiliar mountain jacket"])
+def test_ambiguous_and_unknown_titles_do_not_fall_back_to_other_products(title):
+    state, search = seeded()
+    state.active().shown[0]["title"] = JACKET_TITLE
+    state.active().shown[1]["title"] = JACKET_TITLE
+    _, result = turn(state, search, f"About {title}: how is it better?", "answer")
+    assert result["action"] == "clarify" and not result["products"]
+    assert len(search.calls) == 1
+
+
+def test_explicit_comparison_of_two_options_still_compares_both():
+    state, search = seeded()
+    _, result = turn(state, search, "Compare option 1 and option 2", "compare")
+    assert result["action"] == "compare" and len(result["products"]) == 2
 
 
 @pytest.mark.parametrize("scent", ["Unscented", "Lavender and bergamot"])

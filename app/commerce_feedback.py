@@ -9,8 +9,18 @@ from app.commerce_text import (
     ORDINAL_POSITION,
     REFERENCE_LABEL,
     evidence_ok,
+    normalized,
     reference_positions,
     referenced_product_ids,
+)
+
+ABOUT_PRODUCT = re.compile(
+    r"^\s*about\s+(.+?):\s*((?:how|why|what|which|is|are|can|could|do|does|would|tell|explain)\b.*)$",
+    re.I | re.S,
+)
+PINNED_PRODUCTS = re.compile(
+    r"\s+\(referring to amazon:[a-z0-9]{10}(?: and amazon:[a-z0-9]{10})* in task [1-9]\d{0,2}\)\s*$",
+    re.I,
 )
 
 
@@ -47,12 +57,16 @@ def recover_reaction(state, plan, message):
             ]
 
 
-def products_by_id(task, ids):
-    cards = {
+def _displayed_cards(task):
+    return {
         row["product_id"]: row
         for row in [*task.recently_shown, *task.shown]
         if row.get("product_id")
     }
+
+
+def products_by_id(task, ids):
+    cards = _displayed_cards(task)
     return (
         [cards[product_id] for product_id in ids]
         if all(product_id in cards for product_id in ids)
@@ -60,9 +74,41 @@ def products_by_id(task, ids):
     )
 
 
-def has_product_reference(message):
+def named_product_ids(task, message):
+    """Match complete displayed titles, ignoring case and punctuation."""
+    about = ABOUT_PRODUCT.match(message)
+    text = about[1] if about else message
+    words = " " + " ".join(re.findall(r"\w+", normalized(text))) + " "
+    matches = {}
+    for key, row in _displayed_cards(task).items():
+        title = re.findall(r"\w+", normalized(row.get("title") or ""))
+        name = " " + " ".join(title) + " "
+        if (about and title and name == words) or (not about and len(title) > 1 and name in words):
+            matches[key] = name
+    return [
+        key
+        for key, name in matches.items()
+        if not any(name != other and name in other for other in matches.values())
+    ]
+
+
+def asks_what_is_better(message):
+    """A comparative question about one product can ask for its strengths."""
+    text = PINNED_PRODUCTS.sub("", message)
+    about = ABOUT_PRODUCT.match(text)
+    text = about[2] if about else text
     return bool(
-        re.search(
+        re.match(r"\s*(?:how|why|what|is|would|does|explain)\b", text, re.I)
+        and re.search(r"\b(?:better|advantages?|stand(?:s)? out)\b", text, re.I)
+        and not re.search(r"\b(?:than|versus|vs|compared (?:with|to)|instead of)\b", text, re.I)
+    )
+
+
+def has_product_reference(message, task=None):
+    return bool(
+        ABOUT_PRODUCT.match(message)
+        or (task is not None and named_product_ids(task, message))
+        or re.search(
             rf"\b(?:it|its|this|that|one|last|{'|'.join(ORDINAL_POSITION)})\b"
             rf"|\b{REFERENCE_LABEL}\s*#?\s*\d+\b|#\d+|\bamazon:|\b\d+(?:st|nd|rd|th)\b",
             message,
@@ -82,6 +128,10 @@ def resolved_products(task, message):
     literal_ids = referenced_product_ids(message)
     if literal_ids:
         return products_by_id(task, literal_ids)
+    names = named_product_ids(task, message)
+    if names or ABOUT_PRODUCT.match(message):
+        # Identical titles on two distinct catalog items need an explicit choice.
+        return products_by_id(task, names) if len(names) == 1 else []
     positions = reference_positions(message, len(task.shown))
     if positions:
         return (
@@ -148,14 +198,14 @@ def record_feedback(state, plan, message, old_pending=""):
         not products
         and old_pending == "feedback"
         and task.feedback
-        and not has_product_reference(message)
+        and not has_product_reference(message, task)
         and not re.search(r"\d", message)
     ):
         # A literal reason answering our feedback question belongs to that
         # reaction's products, not whichever product the model guesses.
         previous = task.feedback[-1].product_ids
         products = products_by_id(task, previous)
-    if not products and not has_product_reference(message) and not re.search(r"\d", message):
+    if not products and not has_product_reference(message, task) and not re.search(r"\d", message):
         # A bare reaction ('meh', 'too flashy') concerns the current selection.
         # Explicit singular/invalid references still require resolution above.
         products = task.shown

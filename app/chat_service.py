@@ -13,6 +13,7 @@ from app.commerce_intent import (
     direct_plan,
     displayed_choice_plan,
     preserve_literal_metal_goal,
+    product_evaluation_plan,
     recipient_plan,
 )
 from app.commerce_literal_search import literal_search_plan
@@ -119,6 +120,7 @@ class ChatService:
             return IntentPlan(intent="answer", scope="shopping", evidence=user), {}
         deterministic = (
             direct_plan(user)
+            or product_evaluation_plan(state, user)
             or budget_refinement_plan(state, user)
             or recipient_plan(state, user)
             or handoff_plan(state, user)

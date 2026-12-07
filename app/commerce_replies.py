@@ -227,6 +227,22 @@ def card_reply(products, compare=False, compact=False):
     return "\n".join(lines)
 
 
+def single_product_evaluation(row):
+    highlight = recommendation_highlight([row])
+    if not highlight:
+        reasons = concise_reasons(row)
+        highlight = reasons[0] if reasons else ""
+    return "\n\n".join(
+        part
+        for part in (
+            highlight,
+            "Which option is better depends on what matters most to you, such as price, material, or intended use.",
+            card_reply([row], compact=True),
+        )
+        if part
+    )
+
+
 def fragrance_reply(products, message):
     """Answer a narrow ingredient question without equating scent with ingredients."""
     if (

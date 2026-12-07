@@ -2,6 +2,7 @@
 
 import re
 
+from app.commerce_feedback import asks_what_is_better, named_product_ids
 from app.commerce_models import FAMILIES, TASK_LIMIT, Change, IntentPlan
 from app.commerce_recipients import recipient_evidence
 from app.commerce_requests import EACH_BUDGET, split_product_requests
@@ -16,6 +17,7 @@ from app.commerce_text import (
     normalized,
     number_text,
     product_mentions,
+    referenced_product_ids,
 )
 
 
@@ -93,6 +95,19 @@ def displayed_choice_plan(state, message):
         scope="shopping",
         evidence=message,
         recommendation_requested=False,
+    )
+
+
+def product_evaluation_plan(state, message):
+    if len(message) > 500 or not asks_what_is_better(message):
+        return None
+    if not (
+        referenced_product_ids(message)
+        or any(named_product_ids(task, message) for task in state.tasks)
+    ):
+        return None
+    return IntentPlan(
+        intent="answer", scope="shopping", evidence=message, recommendation_requested=False
     )
 
 

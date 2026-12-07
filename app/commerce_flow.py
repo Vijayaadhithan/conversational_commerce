@@ -4,13 +4,14 @@ import re
 
 from app.commerce_discovery import question
 from app.commerce_errors import IntentError, PreferenceConflict
+from app.commerce_feedback import named_product_ids, products_by_id
 from app.commerce_intent import archive_task_number, filter_edit_plan, return_task_name
 from app.commerce_models import ACTIVE_TASK_LIMIT, IntentPlan, ShoppingState
 from app.commerce_recommendations import recommend_or_inspect
 from app.commerce_requests import EACH_BUDGET, multi_requests
 from app.commerce_single_turn import _handle_single_turn
 from app.commerce_task_history import archive_task, restore_archived_task, task_limit_reply
-from app.commerce_text import evidence_ok, product_mentions, task_matches
+from app.commerce_text import evidence_ok, product_mentions, referenced_product_ids, task_matches
 from app.search_models import ProductFilters
 
 
@@ -175,6 +176,14 @@ def handle_turn(saved, plan, message, search):
     explicit_task = re.search(r"\btask\s+([1-9]\d{0,2})\b", message, re.I)
     if explicit_task:
         targets = [task for task in state.tasks if task.id == int(explicit_task.group(1))]
+    elif plan.intent in {"answer", "compare", "details", "feedback", "similar"}:
+        ids = referenced_product_ids(message)
+        identified = [
+            task
+            for task in state.tasks
+            if (products_by_id(task, ids) if ids else named_product_ids(task, message))
+        ]
+        targets = identified or targets
     fresh = (
         not explicit_task
         and plan.intent in {"search", "refine", "new_task", "clarify"}
