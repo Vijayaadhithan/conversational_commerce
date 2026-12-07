@@ -228,10 +228,30 @@ def card_reply(products, compare=False, compact=False):
 
 
 def single_product_evaluation(row):
-    highlight = recommendation_highlight([row])
+    # Prefer a complete feature claim over restating a long product name.
+    details = (
+        phrase.strip()
+        for concern in row.get("concern_evidence", [])
+        if concern.get("support") == "positive"
+        for item in concern.get("evidence", [])
+        if item.get("support") == "positive"
+        and item.get("field", "").startswith(("/features/", "/description/"))
+        for phrase in re.split(r"(?<=[.!?])\s+", item.get("text", ""))
+    )
+    excerpt = next(
+        (
+            phrase
+            for phrase in details
+            if 20 <= len(phrase) <= 180
+            and phrase[0].isupper()
+            and phrase.endswith((".", "!"))
+            and not re.search(r"[<>\x00-\x1f]|https?://", phrase, re.I)
+        ),
+        "",
+    )
+    highlight = f"The listing highlights this feature: “{excerpt}”" if excerpt else ""
     if not highlight:
-        reasons = concise_reasons(row)
-        highlight = reasons[0] if reasons else ""
+        highlight = recommendation_highlight([row]) or next(iter(concise_reasons(row)), "")
     return "\n\n".join(
         part
         for part in (

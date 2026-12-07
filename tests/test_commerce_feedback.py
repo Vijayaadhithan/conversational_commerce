@@ -13,6 +13,7 @@ from app.commerce import handle_turn
 from app.commerce_errors import IntentError
 from app.commerce_feedback import rejected_ids
 from app.commerce_models import IntentPlan, ShoppingState, ShoppingTask
+from app.commerce_replies import single_product_evaluation
 from app.config import Settings
 from app.main import create_app
 from app.search_models import ProductFilters
@@ -115,6 +116,30 @@ def test_explicit_comparison_of_two_options_still_compares_both():
     state, search = seeded()
     _, result = turn(state, search, "Compare option 1 and option 2", "compare")
     assert result["action"] == "compare" and len(result["products"]) == 2
+
+
+def test_product_evaluation_fallback_quotes_a_complete_feature_over_the_title():
+    state, _ = seeded()
+    row = state.active().shown[0]
+    row["title"] = JACKET_TITLE
+    row["concern_evidence"] = [
+        {
+            "concern": "winter",
+            "support": "positive",
+            "status": "explicit",
+            "evidence": [
+                {"field": "/title", "support": "positive", "text": JACKET_TITLE},
+                {
+                    "field": "/features/5",
+                    "support": "positive",
+                    "text": "and seal in warmth. Outer shell fabric is described as warm and breathable. The stitching",
+                },
+            ],
+        }
+    ]
+    reply = single_product_evaluation(row).split("\n\n")[0]
+    assert "Outer shell fabric is described as warm and breathable." in reply
+    assert "and seal in warmth" not in reply and JACKET_TITLE not in reply
 
 
 @pytest.mark.parametrize("scent", ["Unscented", "Lavender and bergamot"])
