@@ -54,6 +54,12 @@ class PortalStore:
                 CREATE INDEX IF NOT EXISTS portal_sessions_user ON portal_sessions(user_id);
                 CREATE TABLE IF NOT EXISTS portal_login_attempts (
                     name TEXT PRIMARY KEY, attempts INTEGER NOT NULL, started_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS portal_shop_items (
+                    user_id TEXT NOT NULL REFERENCES portal_accounts(user_id),
+                    product_id TEXT NOT NULL, sku TEXT NOT NULL, storefront TEXT NOT NULL,
+                    title TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 50),
+                    options TEXT NOT NULL, added_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                    PRIMARY KEY(user_id,product_id,sku));
                 CREATE TABLE IF NOT EXISTS portal_audit (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL,
                     subject TEXT NOT NULL, details TEXT NOT NULL, created_at REAL NOT NULL);
@@ -274,6 +280,7 @@ class PortalStore:
             if not enabled or delete or role != old["role"]:
                 db.execute("DELETE FROM portal_sessions WHERE user_id=?", (uid,))
             if delete:
+                db.execute("DELETE FROM portal_shop_items WHERE user_id=?", (uid,))
                 db.execute("UPDATE portal_accounts SET password_hash='' WHERE user_id=?", (uid,))
             if delete and purge:
                 db.execute("UPDATE api_requests SET response=NULL,expired=1 WHERE owner=?", (uid,))

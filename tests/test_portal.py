@@ -198,3 +198,80 @@ def test_password_accounts_cannot_bypass_revocation_with_legacy_tokens(portal):
     _, legacy = store.issue_token("alice")
     assert store.authenticate(legacy) is None
     assert client.get("/portal/me", headers=user).status_code == 200
+
+
+def test_portal_shop_persists_and_validates_account_cart(portal, monkeypatch):
+    client, _, service, _ = portal
+    _, alice = make_tester(portal, grants=["beauty", "clothing"])
+    _, bob = make_tester(portal, "bob", ["beauty"])
+    product_id = "amazon:B000000001"
+    sku = "DEMO-B000000001-0123456789ABCDEF"
+    sold_out = "DEMO-B000000001-0000000000000000"
+    qty = 2
+    product = {
+        "title": "Fixture shirt",
+        "product_id": product_id,
+        "price": {"amount": "15.50", "currency": "USD"},
+        "attributes": {},
+        "demo_inventory": {
+            "variants": [
+                {"sku": sku, "options": {"size": "M"}, "quantity": qty},
+                {"sku": sold_out, "options": {"size": "L"}, "quantity": 0},
+            ]
+        },
+    }
+    monkeypatch.setattr(
+        "app.portal_shop.load_shop_products",
+        lambda _, ids: {product_id: ("clothing", product)} if product_id in ids else {},
+    )
+
+    def change(action, headers=alice, operation_id=None, **fields):
+        return client.post(
+            "/portal/shop",
+            headers=headers,
+            json={
+                "product_id": product_id,
+                "action": action,
+                "operation_id": operation_id or str(uuid4()),
+                **fields,
+            },
+        )
+
+    assert client.get("/portal/shop", headers=service).status_code == 403
+    assert (
+        client.get(
+            "/portal/shop/product", headers=bob, params={"product_id": product_id}
+        ).status_code
+        == 404
+    )
+    assert change("save", headers=bob).status_code == 404
+    assert change("save").json()["wishlist"][0]["product"]["title"] == "Fixture shirt"
+    assert change("move").status_code == 409
+    assert change("move", sku=sold_out).status_code == 409
+    assert len(client.get("/portal/shop", headers=alice).json()["wishlist"]) == 1
+    moved = change("move", sku=sku).json()
+    assert moved["wishlist"] == []
+    assert moved["subtotal"] == "15.50"
+    key = str(uuid4())
+    assert change("add", operation_id=key, sku=sku).json()["cart_count"] == 2
+    assert change("add", operation_id=key, sku=sku).json()["cart_count"] == 2
+    assert change("add", operation_id=key, sku=sold_out).status_code == 409
+    assert change("add", sku=sku).status_code == 409
+    assert change("quantity", sku=sku, quantity=3).status_code == 409
+
+    alice = sign_in(client, service, "alice")
+    restored = client.get("/portal/shop", headers=alice).json()
+    assert restored["cart_count"] == 2
+    assert restored["cart"][0]["options"] == {"size": "M"}
+    assert restored["subtotal"] == "31.00"
+    assert client.get("/portal/shop", headers=bob).json()["cart"] == []
+    assert change("remove", headers=bob, sku=sku).json()["cart"] == []
+    assert client.get("/portal/shop", headers=alice).json()["cart_count"] == 2
+
+    product["demo_inventory"]["variants"][0]["quantity"] = 1
+    stale = client.get("/portal/shop", headers=alice).json()
+    assert stale["cart"][0]["line_total"] is None
+    assert stale["subtotal"] == "0.00"
+    changed = change("quantity", headers=alice, sku=sku, quantity=1).json()
+    assert changed["cart"][0]["line_total"] == "15.50"
+    assert change("remove", headers=alice, sku=sku).json()["cart"] == []

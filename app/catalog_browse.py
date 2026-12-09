@@ -79,6 +79,19 @@ class CatalogChanged(Exception):
     pass
 
 
+def catalog_product(product_id, document, quantity, variants):
+    return {
+        "product_id": product_id,
+        "title": document["title"],
+        "brand": {"value": document["brand"]["value"]} if document["brand"] else None,
+        "price": {key: document["price"][key] for key in ("amount", "currency")},
+        "attributes": document["attributes"],
+        "image_urls": document["image_urls"][:1],
+        "demo_inventory": inventory_payload(quantity, variants),
+        **listing_presentation(document),
+    }
+
+
 def catalog_browse(
     database_url,
     storefront,
@@ -136,16 +149,7 @@ def catalog_browse(
 
     return {
         "products": [
-            {
-                "product_id": product_id,
-                "title": document["title"],
-                "brand": {"value": document["brand"]["value"]} if document["brand"] else None,
-                "price": {key: document["price"][key] for key in ("amount", "currency")},
-                "attributes": document["attributes"],
-                "image_urls": document["image_urls"][:1],
-                "demo_inventory": inventory_payload(quantity, variants),
-                **listing_presentation(document),
-            }
+            catalog_product(product_id, document, quantity, variants)
             for product_id, document, quantity, variants in rows[:page_size]
         ],
         "next_cursor": f"{import_id}.{rows[page_size - 1][0]}" if len(rows) > page_size else None,

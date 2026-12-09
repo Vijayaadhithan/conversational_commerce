@@ -4,9 +4,12 @@ import asyncio
 from typing import Literal
 from uuid import UUID
 
-from fastapi import HTTPException, Request
+import psycopg
+from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from app.catalog import CatalogError
+from app.portal_shop import PRODUCT_ID, ShopChange, change_shop, get_shop, shop_product
 from app.storefronts import StorefrontID
 
 
@@ -67,6 +70,27 @@ def register_routes(app, access):
     @app.get("/portal/me")
     async def me(request: Request):
         return {"user": await app.state.db_call(app.state.store.portal_me, portal(request))}
+
+    async def shop_work(request, operation, *args):
+        owner = portal(request)
+        try:
+            return await asyncio.to_thread(
+                operation, app.state.store, app.state.product_search.database_url, owner, *args
+            )
+        except (CatalogError, psycopg.Error, OSError):
+            raise HTTPException(503, "The catalog is unavailable. Try again shortly.") from None
+
+    @app.get("/portal/shop")
+    async def basket(request: Request):
+        return await shop_work(request, get_shop)
+
+    @app.post("/portal/shop")
+    async def update_basket(body: ShopChange, request: Request):
+        return await shop_work(request, change_shop, body)
+
+    @app.get("/portal/shop/product")
+    async def basket_product(request: Request, product_id: str = Query(pattern=PRODUCT_ID)):
+        return await shop_work(request, shop_product, product_id)
 
     @app.post("/portal/logout")
     async def logout(request: Request):

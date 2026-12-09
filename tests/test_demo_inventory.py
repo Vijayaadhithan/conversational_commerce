@@ -7,6 +7,7 @@ from app.commerce_flow import handle_turn
 from app.commerce_intent import filter_edit_plan
 from app.commerce_models import IntentPlan
 from app.demo_inventory import inventory_payload, inventory_question, seeded_inventory
+from app.portal_shop import load_shop_products
 from app.search_filters import filter_sql, product_goal_sql
 from app.search_models import ProductFilters
 
@@ -163,6 +164,8 @@ def test_catalog_import_and_backfill_share_inventory_with_browse_and_filters(
         ).fetchone()
         assert document["availability"] is None
         assert first["demo_inventory"] == inventory_payload(quantity, variants)
+        hydrated = load_shop_products(scratch_database, {first["product_id"], "amazon:MISSING000"})
+        assert hydrated == {first["product_id"]: ("beauty", first)}
 
         db.execute(
             """UPDATE commerce.demo_inventory SET quantity=3, variants='[
