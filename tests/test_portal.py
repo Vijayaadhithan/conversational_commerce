@@ -362,6 +362,8 @@ def test_cart_chat_pins_results_and_recalls_previous_chat_actions(portal, monkey
     reply = turn(key=key, result_id=latest, changes=updates).json()
     assert "Fixture listing 1" in reply["reply"] and "Fixture listing 2 (size M)" in reply["reply"]
     assert turn(key=key, result_id=latest, changes=updates).json() == reply
+    compare_added = turn(source="cart", source_turn_id=reply["message_id"], compare=True).json()
+    assert len(compare_added["commerce"]["basket_comparison"]) == 2
     assert client.get("/portal/shop", headers=alice).json()["cart_count"] == 2
     assert store.get(first)["state_version"] == 1
     direct = client.post(

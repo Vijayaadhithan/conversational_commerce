@@ -345,7 +345,11 @@ def shop_chat(store, database_url, owner, request):
                     if len(updated) == 1 and action in ("add", "move", "quantity")
                     else None
                 )
-                extra = {"basket_target": target}
+                extra = {
+                    "basket_target": target,
+                    "basket_source": "wishlist" if action in ("save", "unsave") else "cart",
+                    "basket_items": updated,
+                }
             return store_reply(store, db, record, request, identity, reply, extra)
     except Exception:
         store.release_request(identity)
