@@ -230,7 +230,7 @@ def test_portal_shop_persists_and_validates_account_cart(portal, monkeypatch):
             "/portal/shop",
             headers=headers,
             json={
-                "product_id": product_id,
+                **({"product_id": product_id} if action != "empty_cart" else {}),
                 "action": action,
                 "operation_id": operation_id or str(uuid4()),
                 **fields,
@@ -275,6 +275,21 @@ def test_portal_shop_persists_and_validates_account_cart(portal, monkeypatch):
     changed = change("quantity", headers=alice, sku=sku, quantity=1).json()
     assert changed["cart"][0]["line_total"] == "15.50"
     assert change("remove", headers=alice, sku=sku).json()["cart"] == []
+
+    assert change("save").status_code == 200
+    product["demo_inventory"]["variants"][1]["quantity"] = 2
+    assert change("add", sku=sku).status_code == 200
+    assert change("add", sku=sold_out).json()["cart_count"] == 2
+    assert change("empty_cart", headers=bob).status_code == 200
+    assert client.get("/portal/shop", headers=alice).json()["cart_count"] == 2
+    clear_key = str(uuid4())
+    cleared = change("empty_cart", operation_id=clear_key).json()
+    assert cleared["cart"] == []
+    assert cleared["cart_count"] == 0
+    assert cleared["subtotal"] == "0.00"
+    assert [item["product_id"] for item in cleared["wishlist"]] == [product_id]
+    assert change("add", sku=sku).json()["cart_count"] == 1
+    assert change("empty_cart", operation_id=clear_key).json()["cart_count"] == 1
 
 
 def test_cart_chat_pins_results_and_recalls_previous_chat_actions(portal, monkeypatch):
@@ -411,3 +426,12 @@ def test_cart_chat_pins_results_and_recalls_previous_chat_actions(portal, monkey
         == 409
     )
     assert client.get("/portal/shop", headers=bob).json()["cart"] == []
+    assert turn(cid=first, headers=bob, empty_cart=True).status_code == 404
+    assert turn(cid=next_chat, empty_cart=True, source="cart").status_code == 422
+    clear_key = str(uuid4())
+    cleared = turn(cid=next_chat, key=clear_key, empty_cart=True).json()
+    assert cleared["reply"] == "Your cart is empty."
+    assert client.get("/portal/shop", headers=alice).json()["cart"] == []
+    assert turn(cid=next_chat, changes=[add(a)]).status_code == 200
+    assert turn(cid=next_chat, key=clear_key, empty_cart=True).json() == cleared
+    assert client.get("/portal/shop", headers=alice).json()["cart_count"] == 1

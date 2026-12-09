@@ -44,6 +44,13 @@ class ShopChange(ShopItemChange):
     conversation_id: UUID | None = None
 
 
+class ShopClear(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["empty_cart"]
+    operation_id: UUID
+    conversation_id: UUID | None = None
+
+
 def load_shop_products(database_url, product_ids):
     if not product_ids:
         return {}
@@ -303,6 +310,19 @@ def record_shop_event(db, owner, conversation_id, action, item):
         )
 
 
+def empty_cart(db, owner, conversation_id, allowed):
+    removed = db.execute(
+        """DELETE FROM portal_shop_items WHERE user_id=? AND sku<>''
+           RETURNING storefront, product_id, sku, title, options, quantity""",
+        (owner,),
+    ).fetchall()
+    for row in removed:
+        if row["storefront"] in allowed:
+            item = dict(row)
+            item["options"] = json.loads(row["options"])
+            record_shop_event(db, owner, conversation_id, "remove", item)
+
+
 def change_shop(store, database_url, owner, change):
     with store.connect() as db:
         allowed_sections(store, db, owner)
@@ -316,7 +336,7 @@ def change_shop(store, database_url, owner, change):
         try:
             products = (
                 {}
-                if change.action in ("remove", "unsave")
+                if change.action in ("remove", "unsave", "empty_cart")
                 else load_shop_products(database_url, (change.product_id,))
             )
             with store.connect() as db:
@@ -324,8 +344,11 @@ def change_shop(store, database_url, owner, change):
                 allowed = allowed_sections(store, db, owner)
                 if change.conversation_id:
                     owned_shop_chat(db, owner, change.conversation_id, allowed)
-                item = apply_change(store, db, owner, change, products)
-                record_shop_event(db, owner, change.conversation_id, change.action, item)
+                if isinstance(change, ShopClear):
+                    empty_cart(db, owner, change.conversation_id, allowed)
+                else:
+                    item = apply_change(store, db, owner, change, products)
+                    record_shop_event(db, owner, change.conversation_id, change.action, item)
                 store.complete_request(db, identity, {"updated": True})
         except Exception:
             store.release_request(identity)

@@ -9,7 +9,7 @@ from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.catalog import CatalogError
-from app.portal_shop import PRODUCT_ID, ShopChange, change_shop, get_shop, shop_product
+from app.portal_shop import PRODUCT_ID, ShopChange, ShopClear, change_shop, get_shop, shop_product
 from app.portal_shop_chat import ShopChatRequest, shop_chat
 from app.storefronts import StorefrontID
 
@@ -86,7 +86,7 @@ def register_routes(app, access):
         return await shop_work(request, get_shop)
 
     @app.post("/portal/shop")
-    async def update_basket(body: ShopChange, request: Request):
+    async def update_basket(body: ShopChange | ShopClear, request: Request):
         return await shop_work(request, change_shop, body)
 
     @app.post("/portal/shop/chat")

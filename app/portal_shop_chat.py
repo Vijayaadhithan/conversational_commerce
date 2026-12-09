@@ -15,6 +15,7 @@ from app.portal_shop import (
     allowed_sections,
     apply_change,
     available_product,
+    empty_cart,
     load_shop_products,
     owned_shop_chat,
     price_in_usd,
@@ -30,6 +31,7 @@ class ShopChatRequest(ChatRequest):
     conversation_id: UUID
     operation_id: UUID
     changes: list[ShopItemChange] = Field(default_factory=list, max_length=MAX_TURN_ITEMS)
+    empty_cart: bool = Field(default=False, strict=True)
     result_id: int | None = Field(default=None, strict=True, ge=1)
     source: Literal["cart", "wishlist"] | None = None
     when: Literal["current", "previous_chat", "yesterday"] = "current"
@@ -41,11 +43,11 @@ class ShopChatRequest(ChatRequest):
 
     @model_validator(mode="after")
     def validate_intent(self):
-        if bool(self.changes) == bool(self.source):
-            raise ValueError("Choose a list to read or items to change")
-        if self.source and self.result_id is not None:
-            raise ValueError("A list request cannot update a search result")
-        if self.changes and (
+        if sum((bool(self.changes), bool(self.source), self.empty_cart)) != 1:
+            raise ValueError("Choose one shopping action")
+        if not self.changes and self.result_id is not None:
+            raise ValueError("Only item changes can reference a search result")
+        if not self.source and (
             self.compare
             or self.when != "current"
             or self.source_turn_id is not None
@@ -277,7 +279,10 @@ def shop_chat(store, database_url, owner, request):
         owner,
         "portal-shop-chat",
         str(request.operation_id),
-        request.model_dump(mode="json", exclude={"operation_id"}),
+        request.model_dump(
+            mode="json",
+            exclude={"operation_id"} if request.empty_cart else {"operation_id", "empty_cart"},
+        ),
     )
     if replay is not None:
         return replay[0]
@@ -312,6 +317,10 @@ def shop_chat(store, database_url, owner, request):
                     "basket_items": items,
                     "basket_comparison": comparison if len(comparison) > 1 else [],
                 }
+            elif request.empty_cart:
+                empty_cart(db, owner, cid, allowed)
+                reply = "Your cart is empty."
+                extra = {"basket_source": "cart", "basket_items": []}
             else:
                 validate_pinned_products(db, cid, request)
                 choices = required_variants(request.changes, products, allowed)
