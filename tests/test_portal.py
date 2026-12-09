@@ -275,3 +275,137 @@ def test_portal_shop_persists_and_validates_account_cart(portal, monkeypatch):
     changed = change("quantity", headers=alice, sku=sku, quantity=1).json()
     assert changed["cart"][0]["line_total"] == "15.50"
     assert change("remove", headers=alice, sku=sku).json()["cart"] == []
+
+
+def test_cart_chat_pins_results_and_recalls_previous_chat_actions(portal, monkeypatch):
+    from app.commerce_models import ShoppingState
+
+    client, store, service, _ = portal
+    _, alice = make_tester(portal)
+    _, bob = make_tester(portal, "bob")
+    first = conversation(client, alice).json()["id"]
+    other = conversation(client, bob).json()["id"]
+
+    def listing(number, quantities):
+        asin = f"B{number:09d}"
+        return {
+            "product_id": f"amazon:{asin}",
+            "title": f"Fixture listing {number}",
+            "attributes": {"material": {"value": "Cotton"}},
+            "price": {"amount": "20.00", "currency": "USD"},
+            "demo_inventory": {
+                "variants": [
+                    {
+                        "sku": f"DEMO-{asin}-{i + 1:016X}",
+                        "options": {"size": size},
+                        "quantity": quantity,
+                        "status": "in_stock" if quantity else "sold_out",
+                    }
+                    for i, (size, quantity) in enumerate(quantities)
+                ],
+            },
+        }
+
+    a, b, blocked = listing(1, [("S", 4)]), listing(2, [("S", 3), ("M", 2)]), listing(3, [("M", 0)])
+    catalog = {product["product_id"]: ("beauty", product) for product in (a, b, blocked)}
+    monkeypatch.setattr(
+        "app.portal_shop.load_shop_products",
+        lambda _, ids: {key: catalog[key] for key in ids if key in catalog},
+    )
+    from app import portal_shop_chat
+
+    monkeypatch.setattr(
+        portal_shop_chat,
+        "load_shop_products",
+        lambda _, ids: {key: catalog[key] for key in ids if key in catalog},
+    )
+    latest = store.commit_commerce_turn(
+        first,
+        "Show me options",
+        ShoppingState(),
+        {
+            "action": "recommend",
+            "products": [a, b, blocked],
+            "reply": "Three products.",
+        },
+        0,
+    )
+
+    def turn(cid=first, headers=alice, key=None, **body):
+        return client.post(
+            "/portal/shop/chat",
+            headers=headers,
+            json={
+                "message": "Shopping command",
+                "conversation_id": cid,
+                "operation_id": key or str(uuid4()),
+                **body,
+            },
+        )
+
+    def add(product, **fields):
+        return {"action": "add", "product_id": product["product_id"], **fields}
+
+    assert turn(cid=other, changes=[add(a)]).status_code == 404
+    assert turn(headers=bob, changes=[add(a)]).status_code == 404
+    assert turn(result_id=latest + 1000, changes=[add(a)]).status_code == 409
+    assert turn(result_id=latest, changes=[add(a), add(blocked)]).status_code == 409
+    assert client.get("/portal/shop", headers=alice).json()["cart"] == []
+    selected = b["demo_inventory"]["variants"][1]["sku"]
+    key = str(uuid4())
+    picker = turn(key=key, result_id=latest, changes=[add(a), add(b)]).json()
+    assert [choice["product"]["product_id"] for choice in picker["needs_variants"]] == [
+        b["product_id"]
+    ]
+    assert client.get("/portal/shop", headers=alice).json()["cart"] == []
+    updates = [add(a), add(b, sku=selected)]
+    reply = turn(key=key, result_id=latest, changes=updates).json()
+    assert "Fixture listing 1" in reply["reply"] and "Fixture listing 2 (size M)" in reply["reply"]
+    assert turn(key=key, result_id=latest, changes=updates).json() == reply
+    assert client.get("/portal/shop", headers=alice).json()["cart_count"] == 2
+    assert store.get(first)["state_version"] == 1
+    direct = client.post(
+        "/portal/shop",
+        headers=alice,
+        json={
+            "conversation_id": first,
+            "operation_id": str(uuid4()),
+            "action": "add",
+            "product_id": a["product_id"],
+        },
+    )
+    assert direct.json()["cart_count"] == 3
+    assert (
+        client.post(
+            "/portal/shop",
+            headers=alice,
+            json={
+                "conversation_id": first,
+                "operation_id": str(uuid4()),
+                "action": "remove",
+                "product_id": b["product_id"],
+                "sku": selected,
+            },
+        ).json()["cart_count"]
+        == 2
+    )
+    next_chat = conversation(client, alice).json()["id"]
+    previous = turn(cid=next_chat, source="cart", when="previous_chat", compare=True).json()
+    assert "previous chat" in previous["reply"] and "Fixture listing 2" in previous["reply"]
+    assert [p["title"] for p in previous["commerce"]["basket_comparison"]] == [
+        "Fixture listing 1 (size S) × 2",
+        "Fixture listing 2 (size M)",
+    ]
+    current = turn(cid=next_chat, source="cart").json()
+    assert "Fixture listing 2" not in current["reply"]
+    repeated = turn(
+        cid=next_chat, source="cart", source_turn_id=previous["message_id"], compare=True
+    ).json()
+    assert repeated["commerce"]["basket_items"] == previous["commerce"]["basket_items"]
+    assert (
+        turn(
+            cid=other, headers=bob, source="cart", source_turn_id=previous["message_id"]
+        ).status_code
+        == 409
+    )
+    assert client.get("/portal/shop", headers=bob).json()["cart"] == []

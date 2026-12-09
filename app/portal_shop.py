@@ -18,13 +18,13 @@ MAX_QUANTITY = 50
 MAX_LINES = 100
 
 
-class ShopChange(BaseModel):
+class ShopItemChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["save", "unsave", "add", "move", "quantity", "remove"]
     product_id: str = Field(pattern=PRODUCT_ID)
     sku: str | None = Field(default=None, pattern=SKU)
     quantity: int | None = Field(default=None, strict=True, ge=1, le=MAX_QUANTITY)
-    operation_id: UUID
+    units: int = Field(default=1, strict=True, ge=1, le=MAX_QUANTITY)
 
     @model_validator(mode="after")
     def validate_fields(self):
@@ -34,7 +34,14 @@ class ShopChange(BaseModel):
             raise ValueError("Save the product to your wishlist, without a variant")
         if (self.action == "quantity") != (self.quantity is not None):
             raise ValueError("Provide a quantity only when changing an existing cart line")
+        if self.units != 1 and self.action not in ("add", "move"):
+            raise ValueError("Units can be specified only when adding items")
         return self
+
+
+class ShopChange(ShopItemChange):
+    operation_id: UUID
+    conversation_id: UUID | None = None
 
 
 def load_shop_products(database_url, product_ids):
@@ -191,13 +198,34 @@ def apply_change(store, db, owner, change, products):
     allowed = allowed_sections(store, db, owner)
     action, product_id, sku = change.action, change.product_id, change.sku
     if action in ("remove", "unsave"):
+        row = db.execute(
+            "SELECT storefront,title,options,quantity FROM portal_shop_items "
+            "WHERE user_id=? AND product_id=? AND sku=?",
+            (owner, product_id, sku or ""),
+        ).fetchone()
         delete_item(db, owner, product_id, sku or "")
-        return
+        if row and row["storefront"] in allowed:
+            return {
+                "product_id": product_id,
+                "sku": sku or "",
+                "storefront": row["storefront"],
+                "title": row["title"],
+                "options": json.loads(row["options"]),
+                "quantity": row["quantity"],
+            }
+        return None
 
     storefront, product = available_product(products, product_id, allowed)
     if action == "save":
         put_item(db, owner, product_id, storefront, product["title"])
-        return
+        return {
+            "product_id": product_id,
+            "sku": "",
+            "storefront": storefront,
+            "title": product["title"],
+            "options": {},
+            "quantity": 1,
+        }
 
     if price_in_usd(product) is None:
         raise HTTPException(409, "This listing does not have a usable USD price")
@@ -217,7 +245,9 @@ def apply_change(store, db, owner, change, products):
     if action == "quantity" and not current:
         raise HTTPException(404, "This item is no longer in your cart")
     quantity = (
-        change.quantity if action == "quantity" else (current["quantity"] if current else 0) + 1
+        change.quantity
+        if action == "quantity"
+        else (current["quantity"] if current else 0) + change.units
     )
     if quantity > min(MAX_QUANTITY, variant["quantity"]):
         raise HTTPException(409, "There are not enough units available for that quantity")
@@ -231,12 +261,56 @@ def apply_change(store, db, owner, change, products):
         delete_item(db, owner, product_id, "")
     put_item(db, owner, product_id, storefront, product["title"], sku, quantity, variant["options"])
 
+    return {
+        "product_id": product_id,
+        "sku": sku,
+        "storefront": storefront,
+        "title": product["title"],
+        "options": variant["options"],
+        "quantity": quantity if action == "quantity" else change.units,
+    }
+
+
+def owned_shop_chat(db, owner, conversation_id, allowed):
+    record = db.execute(
+        "SELECT * FROM conversations WHERE id=? AND owner_id=? AND mode='commerce'",
+        (str(conversation_id), owner),
+    ).fetchone()
+    if not record or record["storefront_id"] not in allowed:
+        raise HTTPException(404, "Shopping chat not found")
+    record = dict(record)
+    record["shopping_state"] = json.loads(record["shopping_state"])
+    return record
+
+
+def record_shop_event(db, owner, conversation_id, action, item):
+    if item:
+        db.execute(
+            """INSERT INTO portal_shop_events
+               (user_id, conversation_id, storefront, action, product_id, sku, title, options, quantity)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (
+                owner,
+                str(conversation_id) if conversation_id else None,
+                item["storefront"],
+                action,
+                item["product_id"],
+                item["sku"],
+                item["title"],
+                json.dumps(item["options"]),
+                item["quantity"],
+            ),
+        )
+
 
 def change_shop(store, database_url, owner, change):
     with store.connect() as db:
         allowed_sections(store, db, owner)
     identity, replay = store.claim_request(
-        owner, "portal-shop", str(change.operation_id), change.model_dump(exclude={"operation_id"})
+        owner,
+        "portal-shop",
+        str(change.operation_id),
+        change.model_dump(mode="json", exclude={"operation_id"}),
     )
     if replay is None:
         try:
@@ -247,7 +321,11 @@ def change_shop(store, database_url, owner, change):
             )
             with store.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
-                apply_change(store, db, owner, change, products)
+                allowed = allowed_sections(store, db, owner)
+                if change.conversation_id:
+                    owned_shop_chat(db, owner, change.conversation_id, allowed)
+                item = apply_change(store, db, owner, change, products)
+                record_shop_event(db, owner, change.conversation_id, change.action, item)
                 store.complete_request(db, identity, {"updated": True})
         except Exception:
             store.release_request(identity)

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.catalog import CatalogError
 from app.portal_shop import PRODUCT_ID, ShopChange, change_shop, get_shop, shop_product
+from app.portal_shop_chat import ShopChatRequest, shop_chat
 from app.storefronts import StorefrontID
 
 
@@ -87,6 +88,10 @@ def register_routes(app, access):
     @app.post("/portal/shop")
     async def update_basket(body: ShopChange, request: Request):
         return await shop_work(request, change_shop, body)
+
+    @app.post("/portal/shop/chat")
+    async def basket_chat(body: ShopChatRequest, request: Request):
+        return await shop_work(request, shop_chat, body)
 
     @app.get("/portal/shop/product")
     async def basket_product(request: Request, product_id: str = Query(pattern=PRODUCT_ID)):
