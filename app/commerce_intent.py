@@ -481,6 +481,12 @@ def style_refinement_plan(state, message):
         return None
     literal = style["preference"]
     query, avoid = STYLE_REFINEMENTS[literal.casefold()]
+    if state.storefront_id == "fashion" and literal.casefold() in {
+        "less flashy",
+        "more understated",
+        "simpler",
+    }:
+        avoid = [*avoid, "statement", "oversized", "chunky"]
     return IntentPlan(
         intent="refine",
         scope="shopping",

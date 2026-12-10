@@ -63,6 +63,12 @@ UNQUALIFIED_STOCK = re.compile(
 LIVE_QUALIFIER = re.compile(
     r"\b(?:real|really|live|actual|actually|seller|amazon|right now)\b", re.I
 )
+FRAGRANCE_DEFINITION = re.compile(
+    r"^(?:what\s+(?:do you mean by|does|is)|can you explain)\s+[‘’'\"“”]?"
+    r"(?:fragrance[ -]free|unscented)\b[‘’'\"“”]?(?:\s+mean)?\s*[?!.]?"
+    r"(?:\s*(?:please\s+)?(?:don't|don’t|do not)\s+(?:suggest|recommend|show)\b[^.!?]*[.!?]?)?$",
+    re.I,
+)
 
 
 def is_stock_search(text):
@@ -77,6 +83,8 @@ def store_question(message):
     text = PINNED_PRODUCTS.sub("", message).strip()
     if not SERVICE_REQUEST.match(text):
         return ()
+    if FRAGRANCE_DEFINITION.fullmatch(text):
+        return ("fragrance_definition",)
     topics = [topic for topic, pattern in POLICIES.items() if pattern.search(text)]
     if re.search(r"\b(?:stock|sold out|demo inventory)\b", text, re.I):
         if (
@@ -100,6 +108,12 @@ def service_reply(topics):
     stock = "real seller stock" if "live_stock" in topics else ""
     missing = [detail for detail in (shipping, returns, refunds, stock) if detail]
     lines = []
+    if "fragrance_definition" in topics:
+        lines.append(
+            "Fragrance-free means the product is described as having no added fragrance. "
+            "Unscented means it has no noticeable scent and may still contain masking ingredients. "
+            "I can check what the listing says about a specific option."
+        )
     if "orders" in topics:
         lines.append(
             "Querix is a shopping demo. It has a cart and wishlist, and purchases and order tracking are handled outside the demo."

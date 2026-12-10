@@ -969,4 +969,8 @@ def test_store_service_matches_verified_demo_capabilities_and_refreshes_stock(po
     assert "Simulated demo inventory" in demo["reply"] and "2 available" in demo["reply"]
     assert "15 available" not in demo["reply"]
     assert reads == [{saved["product_id"]}]
+    definition = turn("What do you mean by fragrance-free? Don't suggest more products yet.")
+    assert definition["commerce"]["action"] == "answer"
+    assert "no added fragrance" in definition["reply"]
+    assert not definition["commerce"]["products"]
     assert store.get(cid)["state_version"] == 1

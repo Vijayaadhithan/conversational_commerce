@@ -64,7 +64,7 @@
     "expectations": [
       {"action": "recommend", "products": true},
       {"action": "compare", "reply_contains": ["verify", "gentler", "which option should I save"]},
-      {"search": false}
+      {"action": "answer", "search": false, "reply_contains": ["no added fragrance", "masking ingredients"]}
     ]
   }
 ]
