@@ -71,7 +71,10 @@ catalog isolation, which remains separate work.
 The frontend browses catalog collections before creating a conversation. Shopping
 search opens an optional assistant beside the grid or in a mobile sheet. Comparison
 and details can use returned browse fields. The shortlist lasts for the current
-page visit; account wishlists and checkout are outside the demo.
+page visit. Signed-in accounts have persistent demo carts and wishlists. Checkout
+and real orders are outside the demo. Chat reads simulated stock from the active
+catalog and identifies it as demo inventory. Live stock, delivery estimates, and
+returns or refunds require a seller or fulfillment system of record.
 
 ## Catalog and enrichment
 

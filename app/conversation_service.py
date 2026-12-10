@@ -5,12 +5,19 @@ from collections.abc import Callable
 from fastapi import HTTPException
 from starlette.datastructures import State
 
+from app.cart_correction import cart_correction_turn
 from app.chat_service import ChatService
 from app.commerce_service import CommerceTurnService
+from app.commerce_store_help import store_help_turn, store_question
 from app.commerce_storefront import TurnHandler
 from app.config import Settings
 from app.inference_usage import aggregate_usage
 from app.sales_assistant import SalesMessage, sales_turn
+
+
+def portal_shopping_turn(store, database_url, user, record, body, identity, search, handler):
+    args = (store, database_url, user, record, body, identity, search, handler)
+    return cart_correction_turn(*args) or sales_turn(*args)
 
 
 class ConversationService:
@@ -35,9 +42,19 @@ class ConversationService:
     ) -> dict:
         record = await self.state.db_call(self.state.store.check_owner, key, user_id)
         if record["mode"] == "commerce":
+            if body.cart_variants is None and (topics := store_question(body.message)):
+                return await self.state.db_call(
+                    store_help_turn,
+                    self.state.store,
+                    self.state.product_search.database_url,
+                    record,
+                    body,
+                    identity,
+                    topics,
+                )
             if portal and self.settings.commerce_sales_shortlists:
                 result = await self.state.db_call(
-                    sales_turn,
+                    portal_shopping_turn,
                     self.state.store,
                     self.state.product_search.database_url,
                     user_id,

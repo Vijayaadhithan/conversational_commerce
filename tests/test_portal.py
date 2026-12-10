@@ -634,3 +634,206 @@ def test_sales_shortlist_comparison_cart_and_idempotent_variant_resume(
     assert "Saved to your wishlist" in saved["reply"]
     assert saved["commerce"]["basket_items"][0]["product_id"] == candidate["product_id"]
     assert len(client.get("/portal/shop", headers=shopper).json()["wishlist"]) == 2
+
+
+def test_remove_and_find_lighter_uses_one_cart_line_and_replays_atomically(request, monkeypatch):
+    from decimal import Decimal
+
+    from app.catalog import CatalogError
+    from app.commerce_models import ShoppingState, ShoppingTask, preference_view
+    from app.portal_shop import put_item
+    from app.product_search import ProductSearch
+    from app.search_models import ProductFilters
+
+    monkeypatch.setenv("COMMERCE_SALES_SHORTLISTS", "1")
+    portal = request.getfixturevalue("portal")
+    client, store, _, _ = portal
+    owner, shopper = make_tester(portal)
+    cid = conversation(client, shopper).json()["id"]
+
+    def listing(number, title):
+        asin = f"B{number:09d}"
+        return {
+            "product_id": f"amazon:{asin}",
+            "title": title,
+            "category": {"domain": "beauty", "family": "skin_care"},
+            "attributes": {},
+            "price": {"amount": "18.00", "currency": "USD"},
+            "fixture_sku": f"DEMO-{asin}-{'A' * 16}",
+        }
+
+    first = listing(1, "Rich cream moisturizer")
+    second = listing(2, "Daily cream moisturizer")
+    light = listing(3, "Lightweight gel moisturizer")
+    misleading = listing(4, "Moisturizer in a lightweight bottle")
+    negated = listing(5, "Moisturizer with a finish that is not lightweight")
+    state = ShoppingState(
+        storefront_id="beauty",
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="moisturizer",
+                filters=ProductFilters(max_price=25),
+                shown=[first, second],
+            )
+        ],
+        active_task_id=1,
+    )
+    store.commit_commerce_turn(
+        cid,
+        "Find moisturizers under $25",
+        state,
+        {
+            "action": "recommend",
+            "products": [first, second],
+            "reply": "Two moisturizers.",
+            "preferences": preference_view(state),
+        },
+        0,
+    )
+    with store.connect() as db:
+        for product in [first, second]:
+            put_item(
+                db, owner, product["product_id"], "beauty", product["title"], product["fixture_sku"]
+            )
+
+    fail = True
+    change_during_search = False
+    searches = []
+
+    def search(self, query):
+        searches.append(query)
+        if fail:
+            raise CatalogError("Temporary failure")
+        if change_during_search:
+            with store.connect() as db:
+                put_item(
+                    db, owner, light["product_id"], "beauty", light["title"], light["fixture_sku"]
+                )
+        return {
+            "results": [first, second, light, misleading, negated],
+            "filters_applied": query.filters.model_dump(mode="json"),
+        }
+
+    monkeypatch.setattr(ProductSearch, "search", search)
+
+    def turn(message, key=None):
+        return client.post(
+            f"/conversations/{cid}/messages",
+            headers=shopper | {"Idempotency-Key": key or str(uuid4())},
+            json={"message": message},
+        )
+
+    def cart():
+        with store.connect() as db:
+            return db.execute(
+                "SELECT product_id FROM portal_shop_items WHERE user_id=? AND sku != ''",
+                (owner,),
+            ).fetchall()
+
+    pending = turn("Actually, remove it and show me something lighter.").json()
+    assert "Which cart item" in pending["reply"]
+    assert pending["commerce"]["sales_cart_correction"]
+    assert len(cart()) == 2
+    assert not searches
+
+    key = str(uuid4())
+    assert turn("Cart item 2", key).status_code == 503
+    assert len(cart()) == 2
+    assert store.get(cid)["state_version"] == 1
+
+    fail = False
+    corrected = turn("Cart item 2", key)
+    assert corrected.status_code == 200, corrected.text
+    result = corrected.json()
+    assert turn("Cart item 2", key).json() == result
+    assert "Removed from your cart" in result["reply"]
+    assert result["commerce"]["cart_updated"]
+    assert result["commerce"]["action"] == "recommend"
+    assert [item["product_id"] for item in result["commerce"]["products"]] == [light["product_id"]]
+    assert len(cart()) == 1
+    assert searches[-1].filters.max_price == Decimal("25")
+    assert (
+        store.get(cid)["shopping_state"]["tasks"][0]["shown"][0]["product_id"]
+        == light["product_id"]
+    )
+
+    change_during_search = True
+    blocked = turn("Remove item 1 from my cart and find a lightweight option.")
+    assert blocked.status_code == 409
+    assert len(cart()) == 2
+    assert store.get(cid)["state_version"] == 2
+
+
+def test_store_service_matches_verified_demo_capabilities_and_refreshes_stock(portal, monkeypatch):
+    from app.commerce_models import ShoppingState, ShoppingTask
+    from app.commerce_store_help import store_question
+
+    client, store, _, _ = portal
+    _, shopper = make_tester(portal)
+    cid = conversation(client, shopper).json()["id"]
+    assert not store_question("Show me waterproof boots and return five options.")
+    assert not store_question("Return to my last shopping search")
+    assert not store_question("Show me size 7 running shoes in stock")
+    assert not store_question("Which moisturizers are in stock under $25?")
+    assert not store_question("What are the best sandals to wear for a delivery job?")
+    saved = {
+        "product_id": "amazon:B000000001",
+        "title": "Sun cream",
+        "demo_inventory": {"quantity": 15, "variants": []},
+    }
+    store.commit_commerce_turn(
+        cid,
+        "Find sun cream",
+        ShoppingState(
+            storefront_id="beauty",
+            active_task_id=1,
+            tasks=[ShoppingTask(id=1, query="sun cream", shown=[saved])],
+        ),
+        {"action": "recommend", "reply": "Sun cream.", "products": [saved]},
+        0,
+    )
+    reads = []
+
+    def stock(_, ids):
+        reads.append(ids)
+        return {
+            saved["product_id"]: (
+                "beauty",
+                {
+                    **saved,
+                    "demo_inventory": {
+                        "quantity": 2,
+                        "variants": [{"options": {"size": "M"}, "quantity": 2}],
+                    },
+                },
+            ),
+        }
+
+    monkeypatch.setattr("app.commerce_store_help.load_shop_products", stock)
+
+    def turn(message):
+        response = client.post(
+            f"/conversations/{cid}/messages",
+            headers=shopper | {"Idempotency-Key": str(uuid4())},
+            json={"message": message},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    policy = turn("Can you track my order and tell me about delivery, returns, and refunds?")
+    assert set(policy["commerce"]["service_topics"]) == {"orders", "shipping", "returns", "refunds"}
+    assert "outside the demo" in policy["reply"]
+    assert "Check with the seller" in policy["reply"]
+    live = turn("Is it actually in stock right now?")
+    assert live["commerce"]["service_topics"] == ["live_stock"]
+    assert "real seller stock" in live["reply"]
+    unknown = turn("Is Golden Radiance Sunscreen in stock?")
+    assert "Which listing" in unknown["reply"]
+    assert not reads
+    demo = turn("Is option 1 in stock in the demo?")
+    assert demo["commerce"]["answer_source"] == "active_demo_inventory"
+    assert "Simulated demo inventory" in demo["reply"] and "2 available" in demo["reply"]
+    assert "15 available" not in demo["reply"]
+    assert reads == [{saved["product_id"]}]
+    assert store.get(cid)["state_version"] == 1

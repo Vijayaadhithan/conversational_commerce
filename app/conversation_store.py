@@ -159,7 +159,16 @@ class Store(SecurityStore):
         return list(reversed(recent))
 
     def commit_commerce_turn(
-        self, conversation_id, user, state, metadata, expected_version, identity=None, response=None
+        self,
+        conversation_id,
+        user,
+        state,
+        metadata,
+        expected_version,
+        identity=None,
+        response=None,
+        *,
+        before_persist=None,
     ):
         with self.connect() as db:
             check_deadline()
@@ -175,6 +184,8 @@ class Store(SecurityStore):
                 raise HTTPException(
                     409, "Conversation changed during this request; reload before retrying"
                 )
+            if before_persist is not None:
+                before_persist(db)
             db.execute(
                 "UPDATE conversations SET title=? WHERE id=? AND state_version=1 AND mode='commerce'",
                 (user[:80], conversation_id),

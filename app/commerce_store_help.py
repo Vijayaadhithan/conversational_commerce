@@ -1,0 +1,160 @@
+"""Answer store service questions using the demo's actual capabilities and catalog."""
+
+import re
+
+import psycopg
+from fastapi import HTTPException
+
+from app.catalog import CatalogError
+from app.commerce_feedback import PINNED_PRODUCTS, has_product_reference, resolved_products
+from app.commerce_models import shopping_state_for
+from app.commerce_text import product_mentions
+from app.demo_inventory import inventory_question, inventory_reply
+from app.portal_shop import load_shop_products
+from app.portal_shop_chat import store_reply
+from app.request_runtime import check_deadline
+from app.sales_assistant import displayed_products
+
+SERVICE_REQUEST = re.compile(
+    r"^(?:(?:please|hey|hi)[, ]+)*(?:(?:i (?:want|need|would like) to) |"
+    r"what|when|where|how|which|can|could|would|will|do|does|is|are|has|have"
+    r"|track|check|show|tell|cancel|return|refund|deliver|ship|buy|checkout|place|my order"
+    r"|(?:delivery|shipping|return|refund|stock|order)\s+(?:policy|status|time|cost|tracking|options)"
+    r")\b",
+    re.I,
+)
+POLICIES = {
+    "shipping": re.compile(
+        r"\b(?:shipping\s+(?:costs?|rates?|fees?|time|policy|options|address|to|status)"
+        r"|delivery\s+(?:time|estimate|fees?|policy|options|cost|charges|address|date|to|status)"
+        r"|(?:about|offer|check|confirm|free|estimate)\s+(?:shipping|delivery)(?=[,?.!]|$)"
+        r"|(?:do|can|could|will|you)\s+(?:you\s+)?(?:ship|deliver)"
+        r"|(?:ship|deliver)\s+(?:it|this|to|by)|arrive|reach me)\b",
+        re.I,
+    ),
+    "returns": re.compile(
+        r"\b(?:return (?:policy|window|period|label|process|fees?|shipping|this|these|it|(?:an?|the) item|my order)"
+        r"|returns(?: policy)?|returnable|exchange (?:it|this|policy|window)|exchanges)\b",
+        re.I,
+    ),
+    "refunds": re.compile(r"\b(?:refund(?:s|ed|able)?|money back)\b", re.I),
+    "orders": re.compile(
+        r"\b(?:my orders?|my package|order (?:status|tracking|history|number|confirmation)"
+        r"|track(?:ing)? (?:it|this|order|(?:my |the |a )?(?:package|shipment))|checkout|check out|place an order"
+        r"|place (?:my|the|this) order|buy (?:this|it))\b",
+        re.I,
+    ),
+}
+LIVE_STOCK = re.compile(
+    r"\b(?:in stock|(?:live|real|actual|demo|seller) stock|stock (?:left|level|status|check|availability)|sold out|available to (?:buy|ship|order))\b",
+    re.I,
+)
+UNQUALIFIED_STOCK = re.compile(
+    r"^(?:what|which|how many)\s+(?:(?:is|are)\s+)?(?:the\s+)?"
+    r"(?:stock(?: level| status)?|(?:available )?(?:sizes?|colou?rs?|variants?|units?))\b",
+    re.I,
+)
+LIVE_QUALIFIER = re.compile(
+    r"\b(?:real|really|live|actual|actually|seller|amazon|right now)\b", re.I
+)
+
+
+def is_stock_search(text):
+    return (
+        re.match(r"^(?:show|find|suggest|recommend|what|which|do you have)\b", text, re.I)
+        and not re.match(r"^(?:what|which)\s+(?:sizes?|colou?rs?|variants?|stock)\b", text, re.I)
+        and bool(product_mentions(text))
+    )
+
+
+def store_question(message):
+    text = PINNED_PRODUCTS.sub("", message).strip()
+    if not SERVICE_REQUEST.match(text):
+        return ()
+    topics = [topic for topic, pattern in POLICIES.items() if pattern.search(text)]
+    if re.search(r"\b(?:stock|sold out|demo inventory)\b", text, re.I):
+        if (
+            LIVE_STOCK.search(text)
+            and LIVE_QUALIFIER.search(text)
+            and not re.search(r"\bdemo\b", text, re.I)
+        ):
+            topics.append("live_stock")
+        elif not topics and (inventory_question(text) or LIVE_STOCK.search(text)):
+            if not is_stock_search(text):
+                topics.append("demo_stock")
+    elif not topics and inventory_question(text) and not is_stock_search(text):
+        topics.append("demo_stock")
+    return tuple(topics)
+
+
+def service_reply(topics):
+    shipping = "shipping rates or delivery dates" if "shipping" in topics else ""
+    returns = "return and exchange policies" if "returns" in topics else ""
+    refunds = "refund eligibility or status" if "refunds" in topics else ""
+    stock = "real seller stock" if "live_stock" in topics else ""
+    missing = [detail for detail in (shipping, returns, refunds, stock) if detail]
+    lines = []
+    if "orders" in topics:
+        lines.append(
+            "Querix is a shopping demo. It has a cart and wishlist, and purchases and order tracking are handled outside the demo."
+        )
+    if missing:
+        fields = ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
+        lines.append(
+            f"Check with the seller for {fields}. Querix has no connected seller data for this."
+        )
+    return " ".join(lines)
+
+
+def store_help_turn(store, database_url, record, body, identity, topics):
+    check_deadline()
+    source = "querix_demo_capabilities"
+    if topics == ("demo_stock",):
+        state = shopping_state_for(record)
+        task = state.active()
+        products = []
+        if task:
+            shown = displayed_products(task.shown, body.sales_result_sort)
+            if has_product_reference(body.message, task):
+                products = resolved_products(task.model_copy(update={"shown": shown}), body.message)
+            elif len(shown) == 1 and UNQUALIFIED_STOCK.match(body.message.strip()):
+                products = shown
+        if products:
+            try:
+                fresh = load_shop_products(
+                    database_url, {product["product_id"] for product in products}
+                )
+            except (CatalogError, psycopg.Error, OSError):
+                raise HTTPException(
+                    503, "Demo stock is temporarily unavailable. Try again shortly."
+                ) from None
+            current = [
+                entry[1]
+                for product in products
+                if (entry := fresh.get(product["product_id"])) and entry[0] == state.storefront_id
+            ]
+            reply = (
+                inventory_reply(current)
+                if current
+                else "That listing is unavailable in the current demo catalog."
+            )
+            source = "active_demo_inventory"
+        else:
+            reply = (
+                "Which listing should I check for demo stock? Give me its name or option number."
+            )
+    else:
+        reply = service_reply(topics)
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        store.check_commit_access(db, record["id"])
+        check_deadline()
+        return store_reply(
+            store,
+            db,
+            record,
+            body,
+            identity,
+            reply,
+            {"action": "clarify", "service_topics": list(topics), "answer_source": source},
+        )
