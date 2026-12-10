@@ -319,6 +319,17 @@ def test_scenario_expectations_check_behaviour_without_scoring_relevance():
     assert check_turn_expectations(response, {"products": True, "search": True})["passed"]
     assert not check_turn_expectations(response, {"search": False})["passed"]
     assert not check_turn_expectations({"detail": "failed"}, {})["passed"]
+    decision = {
+        "action": "basket",
+        "when_fewer_prior_products": {"count": 2, "expect": {"action": "clarify"}},
+    }
+    clarification = {"commerce": {"action": "clarify"}}
+    assert check_turn_expectations(clarification, decision, {"commerce": {"products": [{}]}})[
+        "passed"
+    ]
+    assert not check_turn_expectations(
+        clarification, decision, {"commerce": {"products": [{}, {}]}}
+    )["passed"]
 
 
 def test_demo_expectations_detect_lost_budget_and_criticism_saved_as_need():

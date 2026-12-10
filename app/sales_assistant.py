@@ -852,18 +852,28 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     body.sales_result_sort if not explicit else None,
                     focus=focus,
                 )
-                if action.kind == "compare" and not selected and not explicit:
+                visible_count = len(snapshot.get("products", []))
+                if (
+                    action.kind == "compare"
+                    and not selected
+                    and not explicit
+                    and visible_count != 1
+                ):
                     return None
                 if not 2 <= len(selected) <= 5 or any(
                     price_in_usd(item) is None for item in selected
                 ):
+                    if visible_count == 1:
+                        prompt = "There’s one option in these results. Ask me to look for another within your budget."
+                    else:
+                        prompt = "Which options should I compare? If option numbers repeat, include the product group."
                     return shopping_response(
                         store,
                         db,
                         record,
                         body,
                         identity,
-                        "Which options should I compare? If option numbers repeat, include the product group.",
+                        prompt,
                     )
                 compared = [item["product_id"] for item in selected]
                 comparison = {

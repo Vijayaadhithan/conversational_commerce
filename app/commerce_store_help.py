@@ -103,7 +103,7 @@ def store_question(message):
 
 def split_policy_and_search(message):
     """Separate an independently answerable policy question from an explicit search."""
-    for match in re.finditer(r"[,;?!.]?\s+(?:and(?: also)?|also|then)\s+", message, re.I):
+    for match in re.finditer(r"[,;?!.]?\s+(?:and(?: also)?|also|then)\s+|[?!.]\s+", message, re.I):
         first, second = message[: match.start()].strip(), message[match.end() :].strip()
         for policy, search in ((first, second), (second, first)):
             topics = store_question(policy)
@@ -114,7 +114,8 @@ def split_policy_and_search(message):
                 search,
                 re.I,
             ) and not set(store_question(search)) - {"demo_stock", "live_stock"}:
-                return topics, search
+                query = re.sub(r"^(?:(?:can|could|would) you |please )+", "", search, flags=re.I)
+                return topics, query
     return (), message
 
 

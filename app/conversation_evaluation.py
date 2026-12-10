@@ -109,6 +109,13 @@ def dialogue_metrics(cases):
 
 def check_turn_expectations(response, expected, previous=None):
     """Scenario assertions are observable behaviour, never a relevance judgment."""
+    old = (previous or {}).get("commerce", {})
+    if alternate := expected.get("when_fewer_prior_products"):
+        expected = {
+            key: value for key, value in expected.items() if key != "when_fewer_prior_products"
+        }
+        if len(old.get("products", [])) < alternate["count"]:
+            expected.update(alternate["expect"])
     unknown = set(expected) - {
         "action",
         "products",
@@ -185,7 +192,6 @@ def check_turn_expectations(response, expected, previous=None):
         checks["no_validation_recovery"] = (
             not bool(commerce.get("validation_recovered"))
         ) == expected["no_validation_recovery"]
-    old = (previous or {}).get("commerce", {})
     if "products_changed" in expected:
         before = {row["product_id"] for row in old.get("products", [])}
         after = {row["product_id"] for row in commerce.get("products", [])}

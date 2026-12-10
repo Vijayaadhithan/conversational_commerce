@@ -50,7 +50,7 @@
     "expectations": [
       {"action": "recommend", "active_filters": {"max_price": "34.99"}},
       {"action": "recommend", "constraints_preserved": ["max_price"]},
-      {"action": "basket", "reply_contains": ["Saved to your wishlist"]}
+      {"action": "basket", "reply_contains": ["Saved to your wishlist"], "when_fewer_prior_products": {"count": 2, "expect": {"action": "clarify", "reply_contains": ["one option", "within your budget"]}}}
     ]
   },
   {
