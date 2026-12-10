@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 import pytest
-from test_commerce import Search
+from support.commerce import Search
 
 from app.commerce_errors import IntentError
 from app.commerce_flow import handle_turn

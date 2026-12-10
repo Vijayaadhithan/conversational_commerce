@@ -45,6 +45,55 @@ def summarize(rows):
     }
 
 
+async def run_conversation_phases(args, request, tokens, rows, report, output):
+    completed = []
+    for concurrency in args.concurrency:
+        phase = f"concurrency_{concurrency}"
+        before = time.perf_counter()
+
+        async def conversation(index):
+            token = tokens[index]
+            code, created = await request(
+                "POST", "/conversations", token, {"mode": "commerce"}, phase=phase
+            )
+            if code != 201:
+                return
+            cid = created["id"]
+            path = f"/conversations/{cid}/messages"
+            # Some users repeat a popular request; others vary category and budget.
+            prompts = [
+                "Show me moisturizers under $30",
+                "Show me handbags under $50",
+                "Show me lipstick under $20",
+            ]
+            for text in (prompts[index % len(prompts)], "show me cheaper options"):
+                key = str(uuid4())
+                code, payload = await request("POST", path, token, {"message": text}, key, phase)
+                if code != 200:
+                    break
+                completed.append((cid, token, key, text, payload["message_id"]))
+
+        for _ in range(args.rounds):
+            await asyncio.gather(*(conversation(i) for i in range(concurrency)))
+        elapsed = time.perf_counter() - before
+        phase_rows = [r for r in rows if r["phase"] == phase and r["operation"] == "message"]
+        summary = summarize(phase_rows)
+        report["phases"].append(
+            {
+                "phase": phase,
+                "concurrency": concurrency,
+                "elapsed_seconds": elapsed,
+                "message_throughput_per_second": sum(r["status"] == 200 for r in phase_rows)
+                / elapsed,
+                **summary,
+            }
+        )
+        report["requests"] = rows
+        output.write_text(json.dumps(report, indent=2))
+        print(f"{phase}: {summary}", flush=True)
+    return completed
+
+
 async def benchmark(args, report, output):
     with TemporaryDirectory(prefix="commerce-load-") as temporary:
         dbpath = Path(temporary) / "conversations.sqlite3"
@@ -180,56 +229,9 @@ async def benchmark(args, report, output):
                             rows.append(row)
                         return status, payload
 
-                    completed = []
-                    for concurrency in args.concurrency:
-                        phase = f"concurrency_{concurrency}"
-                        before = time.perf_counter()
-
-                        async def conversation(index):
-                            token = tokens[index]
-                            code, created = await request(
-                                "POST", "/conversations", token, {"mode": "commerce"}, phase=phase
-                            )
-                            if code != 201:
-                                return
-                            cid = created["id"]
-                            path = f"/conversations/{cid}/messages"
-                            # Some users repeat a popular request; others vary category and budget.
-                            prompts = [
-                                "Show me moisturizers under $30",
-                                "Show me handbags under $50",
-                                "Show me lipstick under $20",
-                            ]
-                            for text in (prompts[index % len(prompts)], "show me cheaper options"):
-                                key = str(uuid4())
-                                code, payload = await request(
-                                    "POST", path, token, {"message": text}, key, phase
-                                )
-                                if code != 200:
-                                    break
-                                completed.append((cid, token, key, text, payload["message_id"]))
-
-                        for _ in range(args.rounds):
-                            await asyncio.gather(*(conversation(i) for i in range(concurrency)))
-                        elapsed = time.perf_counter() - before
-                        phase_rows = [
-                            r for r in rows if r["phase"] == phase and r["operation"] == "message"
-                        ]
-                        report["phases"].append(
-                            {
-                                "phase": phase,
-                                "concurrency": concurrency,
-                                "elapsed_seconds": elapsed,
-                                "message_throughput_per_second": sum(
-                                    r["status"] == 200 for r in phase_rows
-                                )
-                                / elapsed,
-                                **summarize(phase_rows),
-                            }
-                        )
-                        report["requests"] = rows
-                        output.write_text(json.dumps(report, indent=2))
-                        print(f"{phase}: {summarize(phase_rows)}", flush=True)
+                    completed = await run_conversation_phases(
+                        args, request, tokens, rows, report, output
+                    )
 
                     if completed:
                         cid, token, key, text, message_id = completed[-1]

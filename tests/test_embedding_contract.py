@@ -1,6 +1,6 @@
 """Compatibility with the embedding contract used by existing search generations."""
 
-from test_catalog import product
+from support.catalog import product
 
 from app.embedding_text import contract, document_text
 

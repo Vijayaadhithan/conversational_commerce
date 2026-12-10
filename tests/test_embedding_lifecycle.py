@@ -3,41 +3,14 @@
 from copy import deepcopy
 
 import pytest
-from test_catalog import make_source, product
-from test_search import FakeEmbedder
+from support.catalog import product
+from support.search import QUIET, FakeEmbedder, publish, records, retire
 
 from app import search_index
-from app.catalog import CatalogError, connect_database, import_catalog, validated_source
+from app.catalog import CatalogError, connect_database
 from app.product_search import ProductSearchRequest, pin_search_build, search_catalog
-from app.qdrant_client import QdrantClient, QdrantSettings
 from app.search_index import BUILD_LOCK, build_index, verify_build
 from app.search_maintenance import maintain_indexes, remove_builds, remove_imports
-
-
-def retire(db, **kwargs):
-    with QdrantClient(QdrantSettings.from_env()) as client:
-        return remove_builds(db, qdrant=client, **kwargs)
-
-
-def QUIET(*args, **kwargs):
-    pass
-
-
-def records(count=3):
-    rows = []
-    for number in range(1, count + 1):
-        row = product(f"B{number:09d}")
-        row["title"] = f"Distinct listing {number} moisturizer"
-        rows.append(row)
-    return rows
-
-
-def publish(pg, root, rows):
-    make_source(root, rows)
-    with validated_source(root) as source:
-        result = import_catalog(pg, source)
-    pg.commit()
-    return result
 
 
 def test_incremental_add_change_price_only_lexical_only_and_delete(pg, scratch_database, tmp_path):

@@ -11,7 +11,7 @@ from app.catalog import CatalogError
 from app.commerce_errors import IntentError
 from app.commerce_models import Change, IntentPlan, preference_view, shopping_state_for
 from app.commerce_storefront import handle_storefront_turn
-from app.commerce_text import product_mentions, referenced_product_ids
+from app.commerce_text import normalized, product_mentions, referenced_product_ids
 from app.listing_explanations import evidence_fields, support_for
 from app.portal_shop import (
     ShopItemChange,
@@ -22,7 +22,8 @@ from app.portal_shop import (
 )
 from app.portal_shop_chat import ShopChatRequest, apply_chat_item_changes, names, select_items
 from app.request_runtime import check_deadline
-from app.sales_assistant import latest_saved, normalized, shopping_response
+from app.sales_cart import shopping_response
+from app.sales_results import latest_saved
 from app.storefronts import FAMILY_STOREFRONT
 
 CART = r"(?:(?:my|the)\s+)?(?:shopping\s+)?cart"

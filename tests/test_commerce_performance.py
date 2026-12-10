@@ -5,12 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from test_commerce import Search, harness, new, plan
-from test_commerce_feedback import seeded
-from test_commerce_stream import frames
+from support.commerce import Search, frames, harness, new, plan, seeded
 
 from app.chat_service import ChatService
-from app.commerce_intent import direct_plan
 from app.commerce_literal_search import literal_search_plan
 from app.commerce_models import ShoppingState
 from app.commerce_performance import StageTimer, accumulate_search_stages, response_route
@@ -76,21 +73,6 @@ def test_validated_results_and_required_questions_do_not_need_a_rewrite(action):
         assert response_route(settings, "Explain the tradeoffs", value)["mode"] == "reviewed"
     for field in ("validation_recovered", "policy_redirect"):
         assert response_route(settings, "moisturizer", {**value, field: True})["mode"] == "reviewed"
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        "shampoo and moisturizer under $25",
-        "shampoo under $15 and moisturizer under $25 total",
-        "shampoo under $15 and fragrance-free moisturizer under $25",
-        "shampoo under $15 and moisturizer under $25; explain why",
-        "shampoo under $15 and moisturizer under €25",
-        "shampoo under $15 and moisturizer under $25 for dry skin",
-    ],
-)
-def test_budget_shortcut_leaves_qualified_or_ambiguous_requests_to_the_planner(message):
-    assert direct_plan(message) is None
 
 
 def test_reported_multi_request_skips_models_preserves_filters_and_replays(tmp_path, monkeypatch):

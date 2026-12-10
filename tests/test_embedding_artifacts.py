@@ -1,8 +1,7 @@
 """Durable embedding snapshots, integrity checks, and protected artifact retention."""
 
 import pytest
-from test_embedding_lifecycle import QUIET, publish, records, retire
-from test_search import FakeEmbedder
+from support.search import QUIET, FakeEmbedder, publish, records, retire
 
 from app.catalog import CatalogError, connect_database
 from app.embedding_artifacts import build_directory, read_batch, resolve_vectors, write_batch

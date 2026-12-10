@@ -12,7 +12,7 @@ from app.commerce_models import preference_view, shopping_state_for
 from app.commerce_stream import ProgressQueue, StreamObservation, stream_turn
 from app.operations import finish_on_disconnect
 from app.request_runtime import check_deadline
-from app.sales_assistant import SalesMessage
+from app.sales_requests import SalesMessage
 from app.storefronts import StorefrontID
 
 

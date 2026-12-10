@@ -45,6 +45,53 @@ from app.search_models import (
 from app.search_normalization import normalize_search
 
 
+def _inspection_reply(state, task, plan, message, selected, evaluation):
+    previous = ProductFilters.model_validate(task.last_search.get("filters_applied", {}))
+    changed = previous.model_dump(exclude={"exclude_product_ids"}) != task.filters.model_dump(
+        exclude={"exclude_product_ids"}
+    ) or any(row not in task.shown for row in selected)
+    note = (
+        "These are earlier displayed options, not confirmed to match your current requirements.\n"
+        if changed
+        else ""
+    )
+    demo_answer = plan.intent == "answer" and state.storefront_id and inventory_question(message)
+    direct_answer = (
+        inventory_reply(selected)
+        if demo_answer
+        else fragrance_reply(selected, message)
+        if plan.intent == "answer"
+        else None
+    )
+    display = (
+        compare_prices(
+            selected, [row.get("display_position", i) for i, row in enumerate(selected, 1)]
+        )
+        if state.storefront_id and plan.intent == "compare"
+        else single_product_evaluation(selected[0])
+        if plan.intent == "answer" and evaluation
+        else card_reply(
+            selected, compare=plan.intent == "compare", compact=plan.intent == "compare"
+        )
+    )
+    return state, {
+        "action": plan.intent,
+        "reply": note + (direct_answer + "\n\n" if direct_answer else "") + display,
+        "products": selected,
+        "search": task.last_search,
+        "snapshot_changed": changed,
+        **(
+            {
+                "answer_source": "simulated_demo_inventory"
+                if demo_answer
+                else "explicit_fragrance_metadata"
+            }
+            if direct_answer
+            else {}
+        ),
+    }
+
+
 def recommend_or_inspect(state, plan, message, old_pending, search):
     task = state.active()
     if plan.intent in {"details", "compare", "similar", "answer"}:
@@ -68,54 +115,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
             )
         focus_products(task, selected)
         if plan.intent != "similar":
-            previous = ProductFilters.model_validate(task.last_search.get("filters_applied", {}))
-            changed = previous.model_dump(
-                exclude={"exclude_product_ids"}
-            ) != task.filters.model_dump(exclude={"exclude_product_ids"}) or any(
-                row not in task.shown for row in selected
-            )
-            note = (
-                "These are earlier displayed options, not confirmed to match your current requirements.\n"
-                if changed
-                else ""
-            )
-            demo_answer = (
-                plan.intent == "answer" and state.storefront_id and inventory_question(message)
-            )
-            direct_answer = (
-                inventory_reply(selected)
-                if demo_answer
-                else fragrance_reply(selected, message)
-                if plan.intent == "answer"
-                else None
-            )
-            display = (
-                compare_prices(
-                    selected, [row.get("display_position", i) for i, row in enumerate(selected, 1)]
-                )
-                if state.storefront_id and plan.intent == "compare"
-                else single_product_evaluation(selected[0])
-                if plan.intent == "answer" and evaluation
-                else card_reply(
-                    selected, compare=plan.intent == "compare", compact=plan.intent == "compare"
-                )
-            )
-            return state, {
-                "action": plan.intent,
-                "reply": note + (direct_answer + "\n\n" if direct_answer else "") + display,
-                "products": selected,
-                "search": task.last_search,
-                "snapshot_changed": changed,
-                **(
-                    {
-                        "answer_source": "simulated_demo_inventory"
-                        if demo_answer
-                        else "explicit_fragrance_metadata"
-                    }
-                    if direct_answer
-                    else {}
-                ),
-            }
+            return _inspection_reply(state, task, plan, message, selected, evaluation)
         if len(selected) != 1:
             return state, question(
                 state, "Which single product should I use for similar options?", "reference"

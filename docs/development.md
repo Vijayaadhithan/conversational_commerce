@@ -46,6 +46,9 @@ CI covers Python 3.11 and isolated PostgreSQL, Qdrant and Redis. Local integrati
 tests need `CATALOG_TEST_ADMIN_URL`, `QDRANT_TEST_URL` and `CATALOG_TEST_REDIS_URL`;
 otherwise they skip. Use dedicated test services, never production credentials.
 Provider unit tests use mock transports; they do not prove live inference or quota.
+Shared catalog records, API clients and model fakes live in `tests/support/`.
+Conversation and portal suites are grouped by responsibility so a focused run can
+target routing, preferences, account access, cart operations or sales behavior.
 
 | Responsibility | Main modules under `app/` |
 | --- | --- |
@@ -53,6 +56,7 @@ Provider unit tests use mock transports; they do not prove live inference or quo
 | State and security | `conversation_store.py`, `api_security.py` |
 | Conversation orchestration | `conversation_service.py`, `commerce_service.py`, `commerce_flow.py` |
 | Planning and preferences | `commerce_models.py`, `commerce_prompts.py`, `commerce_intent.py`, `commerce_task_*.py` |
+| Sales requests and basket actions | `sales_requests.py`, `sales_results.py`, `sales_assistant.py`, `sales_cart.py`, `sales_sequence.py` |
 | Replies and feedback | `commerce_answer.py`, `commerce_answer_context.py`, `commerce_feedback.py` |
 | Retrieval | `product_search.py`, `search_filters.py`, `listing_quality.py` |
 | Provider budgets and monitoring | `inference_usage.py`, `operations.py`, `metrics.py` |
@@ -154,15 +158,24 @@ The old anonymous sample walkthrough is not the hosted access contract.
 ## Conversation evaluation
 
 ```sh
-.venv/bin/python scripts/evaluate_conversations.py \
-  --cases evals/conversations_storefront_demo.json \
-  --output data/evaluation/storefront-demo/capture.json
+make eval-sales
 ```
 
-This four-department replay uses isolated conversation storage but real configured
-models/catalogs and may consume quota. `evals/conversations_demo.json` is the broader
-40-journey suite; `evals/storefront_latency.json` covers latency comparisons.
-`scripts/check_shopping_journeys.py` is another live check; inspect `--help` first.
+The sales smoke suite uses a temporary portal account and conversation database.
+It calls the configured catalog and models and may consume provider quota.
+The capture goes to `data/evaluation/sales/capture.json`.
+Set `EVAL_OUTPUT` to write a separate capture.
+
+Pass `--cases` and `--output` to `scripts/evaluate_conversations.py` for a different replay.
+Use `--portal` when those cases need cart or wishlist actions.
+
+| Fixture | Coverage |
+| --- | --- |
+| `conversations_sales.json` | Portal shopping smoke test across four storefronts |
+| `conversations_demo.json` | 44 journeys covering preference changes, retrieval and conversation flow |
+| `storefront_conversations.json` | Storefront scope and handoff matrix |
+| `storefront_latency.json` | Latency comparisons |
+| `listing_quality.json` | Search evidence and candidate checks through `scripts/evaluate_listing_quality.py` |
 
 Review actual replies and the first five cards, including identity, budgets, rejected
 items, recipient retention, ingredient uncertainty and references. Vary wording and

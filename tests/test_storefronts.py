@@ -4,8 +4,8 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
-from test_commerce import Search, change, commerce, harness, plan
-from test_search_cache import MemoryClient
+from support.commerce import Search, change, commerce, harness, plan
+from support.search import MemoryClient
 
 from app.catalog import CatalogError
 from app.commerce import handle_turn, matching_families
@@ -268,8 +268,8 @@ def test_corrupted_saved_products_cannot_leak_through_details():
 def test_postgres_both_retrieval_branches_hydration_and_empty_conflicts(
     pg, scratch_database, tmp_path
 ):
-    from test_catalog import make_source, product
-    from test_search import FakeEmbedder
+    from support.catalog import make_source, product
+    from support.search import FakeEmbedder
 
     from app.catalog import connect_database, import_catalog, validated_source
     from app.product_search import search_catalog

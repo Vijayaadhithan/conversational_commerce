@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import replace
+from time import perf_counter
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -16,6 +17,11 @@ class EvaluationClient(TestClient):
         if method.upper() == "POST":
             kwargs["headers"] = {"Idempotency-Key": str(uuid4()), **(kwargs.get("headers") or {})}
         return super().request(method, url, **kwargs)
+
+    def timed_turn(self, session, message):
+        started = perf_counter()
+        response = self.post(f"/conversations/{session}/messages", json={"message": message})
+        return response, perf_counter() - started
 
 
 @contextmanager

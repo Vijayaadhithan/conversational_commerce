@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
-from test_commerce import Search, change, commerce, harness, plan
+from support.commerce import Search, change, commerce, harness, plan
 
 from app.commerce import IntentError, handle_turn
 from app.commerce_models import IntentPlan, ShoppingState, ShoppingTask

@@ -5,8 +5,9 @@ stores accounts and conversations; PostgreSQL owns the catalog; Qdrant retrieves
 products; local or hosted models plan, explain and rerank results.
 
 The Querix demo supports clothing, beauty, footwear and fashion accessories with
-separate permissions and shopping state. Prices are historical; stock and purchase
-availability are unknown. Checkout and persistent account wishlists are not included.
+storefront permissions and saved shopping state. The cart and wishlist persist for
+portal accounts. Prices are historical, inventory is simulated, and checkout takes
+place outside the demo.
 
 ## Start here
 
@@ -28,8 +29,8 @@ an imported catalog, a verified search index, model access and an API identity.
 
 Configuration templates: [.env.example](.env.example) and
 [.env.production.example](.env.production.example). Deployment rules: [AGENTS.md](AGENTS.md).
-Update these guides instead of adding release notes, plans or diagnostic Markdown.
-Generated captures belong under ignored `data/` and may be removed after review.
+Run `make check` for local validation and `make eval-sales` for the catalog-backed
+sales replay. Generated captures go under ignored `data/evaluation/`.
 
 ## API entry points
 

@@ -1,6 +1,7 @@
 PYTHON ?= .venv/bin/python
+EVAL_OUTPUT ?= data/evaluation/sales/capture.json
 
-.PHONY: check lint format format-check test
+.PHONY: check lint format format-check test eval-sales
 
 check: lint format-check test
 
@@ -15,3 +16,6 @@ format-check:
 
 test:
 	$(PYTHON) -m pytest -q
+
+eval-sales:
+	$(PYTHON) scripts/evaluate_conversations.py --output "$(EVAL_OUTPUT)"

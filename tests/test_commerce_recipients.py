@@ -2,7 +2,7 @@
 
 import pytest
 from fastapi.testclient import TestClient
-from test_commerce import Search, change, commerce, harness, new, plan
+from support.commerce import Search, change, commerce, harness, new, plan
 
 from app.commerce import handle_turn
 from app.commerce_intent import recipient_plan

@@ -3,14 +3,11 @@
 import asyncio
 import json
 from dataclasses import replace
-from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from test_commerce import Search, new, plan
-from test_commerce_feedback import seeded
-from test_commerce_stream import frames
+from support.commerce import APPROVED, Search, fake_chat, frames, new, plan, seeded, sentence
 
 from app.commerce_answer import natural_answer, select_listing_highlight
 from app.commerce_answer_context import GroundedAnswer, answer_facts, validate_answer
@@ -20,31 +17,6 @@ from app.commerce_performance import StageTimer
 from app.commerce_replies import recommendation_reply
 from app.config import Settings
 from app.main import create_app
-
-APPROVED = {"supported": True, "answers_request": True, "preserves_action": True}
-
-
-def sentence(text, *ids):
-    return {"sentences": [{"text": text, "evidence_ids": list(ids)}]}
-
-
-def fake_chat(responses, **settings):
-    calls = []
-
-    async def request(method, path, **kwargs):
-        calls.append(kwargs["json"])
-        value = responses[len(calls) - 1]
-        if isinstance(value, Exception):
-            raise value
-        return {
-            "done": True,
-            "done_reason": "stop",
-            "message": {"content": json.dumps(value)},
-            "prompt_eval_count": 10,
-            "eval_count": 5,
-        }
-
-    return SimpleNamespace(settings=replace(Settings(), **settings), model_request=request), calls
 
 
 def recommendation():

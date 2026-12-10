@@ -2,7 +2,6 @@
 
 import json
 import sys
-import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,10 +36,7 @@ def main():
             session = client.post("/conversations", json={"mode": "commerce"}).json()["id"]
 
             def send(message):
-                start = time.perf_counter()
-                response = client.post(
-                    f"/conversations/{session}/messages", json={"message": message}
-                )
+                response, seconds = client.timed_turn(session, message)
                 assert response.status_code == 200, (
                     f"{message}: {response.status_code} {response.text}"
                 )
@@ -48,7 +44,7 @@ def main():
                 observations.append(
                     {
                         "message": message,
-                        "seconds": round(time.perf_counter() - start, 3),
+                        "seconds": round(seconds, 3),
                         "result": result,
                     }
                 )

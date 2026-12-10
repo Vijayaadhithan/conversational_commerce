@@ -18,7 +18,8 @@ from app.commerce_store_help import (
 from app.commerce_storefront import TurnHandler
 from app.config import Settings
 from app.inference_usage import aggregate_usage
-from app.sales_assistant import SalesMessage, sales_turn
+from app.sales_assistant import sales_turn
+from app.sales_requests import SalesMessage
 from app.sales_sequence import (
     ask_comparison_reference,
     comparison_reference,

@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import sys
-import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -56,7 +55,9 @@ def provider_token_usage(store):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--cases", type=Path, default=ROOT / "evals/conversations.json")
+    parser.add_argument(
+        "--cases", type=Path, help="Replay fixture. Defaults to the storefront sales smoke suite."
+    )
     parser.add_argument("--repetitions", type=int, default=1, choices=range(1, 6))
     parser.add_argument(
         "--portal", action="store_true", help="Replay through an isolated portal account"
@@ -72,6 +73,8 @@ def main():
         help="Override compact planning for paired captures; otherwise use .env",
     )
     args = parser.parse_args()
+    cases_path = args.cases or ROOT / "evals/conversations_sales.json"
+    portal = args.portal or args.cases is None
     settings = Settings()
     if args.fast_path:
         settings = replace(settings, commerce_fast_path=args.fast_path == "on")
@@ -80,11 +83,11 @@ def main():
     planner_prompt = COMPACT_PLANNER_PROMPT if settings.commerce_compact_planner else PLANNER_PROMPT
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    cases = json.loads(args.cases.read_text())
+    cases = json.loads(cases_path.read_text())
     sections = sorted({case["storefront_id"] for case in cases if case.get("storefront_id")})
-    if args.portal and (not sections or any(not case.get("storefront_id") for case in cases)):
+    if portal and (not sections or any(not case.get("storefront_id") for case in cases)):
         parser.error("--portal requires a storefront_id for each case")
-    if args.portal:
+    if portal:
         settings = replace(settings, commerce_sales_shortlists=True)
     if args.repetitions > 1:
         cases = [
@@ -96,6 +99,7 @@ def main():
         "created_at": datetime.now(timezone.utc).isoformat(),
         "review_type": "unreviewed synthetic conversations",
         "human_reviewed": False,
+        "portal_replay": portal,
         "repetitions": args.repetitions,
         "chat_model": settings.model,
         "planner_model": settings.commerce_planner_model or settings.model,
@@ -131,16 +135,24 @@ def main():
                 "listing_explanations.py",
                 "listing_quality.py",
                 "commerce_task_selection.py",
+                "conversation_service.py",
+                "commerce_store_help.py",
+                "sales_requests.py",
+                "sales_decision.py",
+                "sales_results.py",
+                "sales_cart.py",
+                "sales_assistant.py",
+                "sales_sequence.py",
                 "conversation_evaluation.py",
             )
         },
-        "case_set_sha256": hashlib.sha256(args.cases.read_bytes()).hexdigest(),
+        "case_set_sha256": hashlib.sha256(cases_path.read_bytes()).hexdigest(),
         "cases": [],
     }
     with TemporaryDirectory(prefix="commerce-evaluation-") as tmp:
         with evaluation_client(
             replace(settings, database=str(Path(tmp) / "conversations.sqlite3")),
-            portal_sections=sections if args.portal else (),
+            portal_sections=sections if portal else (),
         ) as client:
             for case in cases:
                 body = {"mode": "commerce"}
@@ -152,24 +164,22 @@ def main():
                 observed = {**case, "observations": []}
                 previous = None
                 for turn_index, message in enumerate(case["turns"]):
-                    started = time.perf_counter()
-                    response = client.post(
-                        f"/conversations/{session}/messages", json={"message": message}
-                    )
+                    response, seconds = client.timed_turn(session, message)
+                    payload = response.json()
                     observed["observations"].append(
                         {
                             "message": message,
                             "http_status": response.status_code,
-                            "seconds": round(time.perf_counter() - started, 4),
-                            "response": response.json(),
+                            "seconds": round(seconds, 4),
+                            "response": payload,
                             "scenario_checks": check_turn_expectations(
-                                response.json(),
+                                payload,
                                 case.get("expectations", [{}] * len(case["turns"]))[turn_index],
                                 previous,
                             ),
                             "storefront_checks": check_storefront_response(
                                 case["storefront_id"],
-                                response.json(),
+                                payload,
                                 case.get("expected_destinations") if turn_index == 0 else None,
                             )
                             if case.get("storefront_id")
@@ -179,7 +189,7 @@ def main():
                             ).json(),
                         }
                     )
-                    previous = response.json()
+                    previous = payload
                     print(f"{case['id']}: HTTP {response.status_code}: {message}", flush=True)
                 report["cases"].append(observed)
                 report["mechanical_metrics"] = dialogue_metrics(report["cases"])

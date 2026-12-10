@@ -11,19 +11,16 @@ from app.catalog import CatalogError
 from app.commerce_models import IntentPlan, shopping_state_for
 from app.portal_shop import ShopItemChange, allowed_sections, load_shop_products, price_in_usd
 from app.portal_shop_chat import apply_chat_item_changes, required_variants
-from app.sales_assistant import (
-    CATALOG_RESULT,
-    CHEAPER,
-    NUMBERS,
-    SIZE,
+from app.sales_cart import shopping_response, size_variant_picker, size_variants
+from app.sales_decision import listing_rating
+from app.sales_requests import CHEAPER, NUMBERS, SIZE
+from app.sales_results import (
+    comparison_winners,
     decision_reply,
     displayed_products,
     latest_saved,
     select_from_results,
-    shopping_response,
-    size_variants,
 )
-from app.sales_decision import listing_rating
 
 
 @dataclass(frozen=True)
@@ -84,10 +81,8 @@ def comparison_reference(store, record, subject, sort):
     if not active:
         return None, None
     with store.connect() as db:
-        reset_id, _ = latest_saved(
-            db, record["id"], "json_extract(c.metadata,'$.intent.intent')='reset'"
-        )
-        _, snapshot = latest_saved(db, record["id"], CATALOG_RESULT, reset_id or 0)
+        reset_id, _ = latest_saved(db, record["id"], "reset")
+        _, snapshot = latest_saved(db, record["id"], "catalog", reset_id or 0)
     if match := re.fullmatch(r"(?:the )?option ([a-z]+)", subject):
         if match[1] in NUMBERS and NUMBERS[match[1]] > 0:
             subject = f"option {NUMBERS[match[1]]}"
@@ -142,14 +137,11 @@ def prepare_sequence_commit(
     commerce["reply"] += "\n\n" + decision_reply(compared, sequence.criterion)
     if sequence.operation == "compare":
         return None
-    scores = [
-        -price_in_usd(product) if sequence.criterion == "price" else listing_rating(product)
-        for product in compared
-    ]
-    if any(score is None for score in scores) or scores.count(max(scores)) != 1:
+    winners = comparison_winners(compared, sequence.criterion)
+    if not winners or len(winners) != 1:
         commerce["reply"] += "\n\nWhich option should I use?"
         return None
-    winner = compared[scores.index(max(scores))]
+    winner = winners[0]
     product_id = winner["product_id"]
     try:
         catalog = load_shop_products(database_url, {product_id})
@@ -171,9 +163,7 @@ def prepare_sequence_commit(
         return None
     available = []
     if sequence.size:
-        available = [
-            variant for variant in size_variants(current, sequence.size) if variant["quantity"] > 0
-        ]
+        available = size_variants(current, sequence.size, in_stock=True)
         if not available:
             commerce["reply"] += (
                 f"\n\nSize {sequence.size.upper()} is unavailable for the selected option."
@@ -190,12 +180,7 @@ def prepare_sequence_commit(
         try:
             if picker := required_variants([change], catalog, allowed):
                 if available:
-                    product = picker[0]["product"]
-                    inventory = product["demo_inventory"]
-                    picker[0]["product"] = {
-                        **product,
-                        "demo_inventory": {**inventory, "variants": available},
-                    }
+                    picker = size_variant_picker(picker, available)
                 commerce.update(
                     sales_variants=picker,
                     sales_pending={

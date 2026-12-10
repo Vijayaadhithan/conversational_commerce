@@ -54,6 +54,186 @@ def explicit_size(value, evidence):
     raise IntentError("Size or sizing system was not stated in the evidence")
 
 
+def _apply_text_preference(task, fields, change, message, scope, semantic_scope):
+    key, value = change.field, change.value
+    quote = normalized(change.evidence)
+    if value is not None and not isinstance(value, str):
+        raise IntentError("Text preference required")
+    if value and not evidence_ok(value, change.evidence):
+        raise IntentError("Text preference was not stated")
+    if value and negated(value, message):
+        raise IntentError("Negated preference cannot become a positive requirement")
+    if key == "query" and value:
+        proposed, supported = matching_families(value), matching_families(change.evidence)
+        if (not proposed or not set(proposed) & set(supported)) and not semantic_scope:
+            if not proposed and not supported:
+                raise IntentError(
+                    "Literal product needs a category classification: add a family change "
+                    "using a supported context family as value and the product quote as "
+                    "evidence. Keep the query literal; set requested_storefront. "
+                    "A concern alone is not a product."
+                )
+            raise IntentError("Product goal was not stated by the user")
+        if not task.query and len(supported) == 1:
+            family = supported[0]
+            fields.update(domain=FAMILIES[family][0], family=family)
+            for category, mapped in (("domain", FAMILIES[family][0]), ("family", family)):
+                task.sources[category] = {
+                    "value": mapped,
+                    "evidence": change.evidence,
+                    "source": "product_type_mapping",
+                }
+        elif semantic_scope:
+            for category, mapped in (
+                ("domain", semantic_scope["domain"]),
+                ("family", semantic_scope["family"]),
+            ):
+                task.sources[category] = {
+                    "value": mapped,
+                    "evidence": change.evidence,
+                    "source": "semantic_product_classification"
+                    if semantic_scope["family"]
+                    else "scoped_semantic_browsing",
+                    "storefront_id": scope,
+                }
+    if key == "need":
+        if value is None:
+            if len(task.needs) > 1 and re.search(r"\b(?:except|keep|but)\b", quote):
+                raise PreferenceConflict(
+                    "Please name the exact concern to remove so I can keep the others unchanged."
+                )
+            all_concerns = re.search(r"\ball\b|forget everything|start over", quote)
+            targets = [item for item in task.needs if normalized(item.value) in quote]
+            if len(task.needs) > 1 and not all_concerns and not targets:
+                raise PreferenceConflict(
+                    "Which saved concern should I remove? Quote that concern, or explicitly say 'clear all concerns'."
+                )
+            task.needs = (
+                [item for item in task.needs if item not in targets]
+                if targets and not all_concerns
+                else []
+            )
+        else:
+            if len(task.needs) >= 20:
+                raise PreferenceConflict(
+                    "There are 20 saved concerns. Which concerns should I remove before adding another?"
+                )
+            task.needs.append(Concern(value=value, evidence=change.evidence))
+        task.need = "; ".join(item.value for item in task.needs)
+    else:
+        setattr(task, key, value or "")
+
+
+def _apply_attribute_preference(fields, change, message, quote, size_evidence):
+    key, value = change.field, change.value
+    name = key.split(".", 1)[1]
+    if value is None:
+        fields["attributes"].pop(name, None)
+    else:
+        recipient = recipient_evidence(change.evidence) if name == "department" else None
+        if name == "fragrance_free":
+            if type(value) is not bool or (value and not re.search(r"fragrance[ -]free", quote)):
+                raise IntentError("Fragrance-free cannot be inferred from unscented")
+            if value and negated("fragrance free", message):
+                raise IntentError(
+                    "Negated fragrance-free claim cannot become a positive requirement"
+                )
+            if not value and not re.search(
+                r"not fragrance[ -]free|contains fragrance|with fragrance", quote
+            ):
+                raise IntentError("Negative fragrance claim was not stated")
+        elif not isinstance(value, str) or not (
+            (recipient and normalized(value) == recipient[1])
+            or size_evidence
+            or evidence_ok(value, quote)
+        ):
+            raise IntentError("Attribute value was not stated")
+        elif negated(value, message):
+            raise IntentError("Excluded attribute cannot become a positive requirement")
+        fields["attributes"][name] = value
+
+
+def _apply_literal_filters(task, fields, plan, message):
+    # Deterministic numeric bounds override any LLM interpretation of the comparator.
+    for key, value in budget_overrides(message).items():
+        if plan.recommendation_requested is False and not any(
+            change.field == key for change in plan.changes
+        ):
+            continue
+        if re.search(FOREIGN_CURRENCY, message, re.I) or any(
+            change.field == key and change.value is None for change in plan.changes
+        ):
+            continue
+        fields[key] = value
+        task.sources[key] = {
+            "value": value,
+            "evidence": message,
+            "source": "user_numeric_comparator",
+        }
+    if plan.recommendation_requested is not False:
+        rating_filters, _, _ = rating_requirements(message)
+        for key, value in rating_filters.items():
+            fields[key] = value
+            task.sources[key] = {"value": str(value), "evidence": message, "source": "user"}
+    free_from = re.findall(rf"\b{MATERIAL_FREE_TERM}\b", message, re.I)
+    if (
+        len(free_from) == 1
+        and plan.recommendation_requested is not False
+        and not negated(free_from[0], message)
+        and not any(change.field == "attribute.material_type_free" for change in plan.changes)
+    ):
+        literal = free_from[0]
+        fields["attributes"]["material_type_free"] = literal
+        task.sources["attribute.material_type_free"] = {
+            "value": literal,
+            "evidence": literal,
+            "source": "user",
+        }
+    if (
+        plan.recommendation_requested is not False
+        and re.search(r"fragrance[ -]free", normalized(message))
+        and not any(
+            change.field == "attribute.fragrance_free" and change.value is None
+            for change in plan.changes
+        )
+        and not re.search(
+            r"not fragrance[ -]free|don.t (?:need|require|want)|not required|remove|without (?:that|the) (?:requirement|filter)",
+            normalized(message),
+        )
+    ):
+        fields["attributes"]["fragrance_free"] = True
+        task.sources["attribute.fragrance_free"] = {
+            "value": True,
+            "evidence": message,
+            "source": "user_explicit_claim",
+        }
+    if (
+        fields.get("family") in {"footwear", "apparel"}
+        and plan.recommendation_requested is not False
+    ):
+        recipient = recipient_evidence(message)
+        if recipient:
+            literal, department = recipient
+            only = re.search(r"\b(?:only|just|exclusively)\b", message, re.I)
+            task.recipient = literal
+            task.sources["recipient"] = {"value": literal, "evidence": literal, "source": "user"}
+            if department and not any(
+                c.field == "attribute.department" and c.value is None for c in plan.changes
+            ):
+                fields["attributes"]["department"] = department
+                if only:
+                    fields["department_exclusive"] = True
+                elif task.filters.attributes.get("department") != department:
+                    fields["department_exclusive"] = None
+                task.sources["attribute.department"] = {
+                    "value": department,
+                    "evidence": literal,
+                    "source": "explicit_recipient_mapping",
+                }
+    if "department" not in fields["attributes"]:
+        fields["department_exclusive"] = None
+
+
 def apply_changes(task, plan, message, *, storefront_id=None):
     fields = task.filters.model_dump(mode="json")
     scope = plan.requested_storefront or storefront_id or task.filters.storefront_id
@@ -182,71 +362,7 @@ def apply_changes(task, plan, message, *, storefront_id=None):
             # These words do not select a product type. Keep the concern and clarify.
             continue
         if key in {"query", "need", "recipient"}:
-            if value is not None and not isinstance(value, str):
-                raise IntentError("Text preference required")
-            if value and not evidence_ok(value, change.evidence):
-                raise IntentError("Text preference was not stated")
-            if value and negated(value, message):
-                raise IntentError("Negated preference cannot become a positive requirement")
-            if key == "query" and value:
-                proposed, supported = matching_families(value), matching_families(change.evidence)
-                if (not proposed or not set(proposed) & set(supported)) and not semantic_scope:
-                    if not proposed and not supported:
-                        raise IntentError(
-                            "Literal product needs a category classification: add a family change "
-                            "using a supported context family as value and the product quote as "
-                            "evidence. Keep the query literal; set requested_storefront. "
-                            "A concern alone is not a product."
-                        )
-                    raise IntentError("Product goal was not stated by the user")
-                if not task.query and len(supported) == 1:
-                    family = supported[0]
-                    fields.update(domain=FAMILIES[family][0], family=family)
-                    for category, mapped in (("domain", FAMILIES[family][0]), ("family", family)):
-                        task.sources[category] = {
-                            "value": mapped,
-                            "evidence": change.evidence,
-                            "source": "product_type_mapping",
-                        }
-                elif semantic_scope:
-                    for category, mapped in (
-                        ("domain", semantic_scope["domain"]),
-                        ("family", semantic_scope["family"]),
-                    ):
-                        task.sources[category] = {
-                            "value": mapped,
-                            "evidence": change.evidence,
-                            "source": "semantic_product_classification"
-                            if semantic_scope["family"]
-                            else "scoped_semantic_browsing",
-                            "storefront_id": scope,
-                        }
-            if key == "need":
-                if value is None:
-                    if len(task.needs) > 1 and re.search(r"\b(?:except|keep|but)\b", quote):
-                        raise PreferenceConflict(
-                            "Please name the exact concern to remove so I can keep the others unchanged."
-                        )
-                    all_concerns = re.search(r"\ball\b|forget everything|start over", quote)
-                    targets = [item for item in task.needs if normalized(item.value) in quote]
-                    if len(task.needs) > 1 and not all_concerns and not targets:
-                        raise PreferenceConflict(
-                            "Which saved concern should I remove? Quote that concern, or explicitly say 'clear all concerns'."
-                        )
-                    task.needs = (
-                        [item for item in task.needs if item not in targets]
-                        if targets and not all_concerns
-                        else []
-                    )
-                else:
-                    if len(task.needs) >= 20:
-                        raise PreferenceConflict(
-                            "There are 20 saved concerns. Which concerns should I remove before adding another?"
-                        )
-                    task.needs.append(Concern(value=value, evidence=change.evidence))
-                task.need = "; ".join(item.value for item in task.needs)
-            else:
-                setattr(task, key, value or "")
+            _apply_text_preference(task, fields, change, message, scope, semantic_scope)
         elif key == "unsupported":
             if value is None:
                 task.unsupported = []
@@ -309,33 +425,7 @@ def apply_changes(task, plan, message, *, storefront_id=None):
             if value is None:
                 fields["exclude_brands"] = []
         else:
-            name = key.split(".", 1)[1]
-            if value is None:
-                fields["attributes"].pop(name, None)
-            else:
-                recipient = recipient_evidence(change.evidence) if name == "department" else None
-                if name == "fragrance_free":
-                    if type(value) is not bool or (
-                        value and not re.search(r"fragrance[ -]free", quote)
-                    ):
-                        raise IntentError("Fragrance-free cannot be inferred from unscented")
-                    if value and negated("fragrance free", message):
-                        raise IntentError(
-                            "Negated fragrance-free claim cannot become a positive requirement"
-                        )
-                    if not value and not re.search(
-                        r"not fragrance[ -]free|contains fragrance|with fragrance", quote
-                    ):
-                        raise IntentError("Negative fragrance claim was not stated")
-                elif not isinstance(value, str) or not (
-                    (recipient and normalized(value) == recipient[1])
-                    or size_evidence
-                    or evidence_ok(value, quote)
-                ):
-                    raise IntentError("Attribute value was not stated")
-                elif negated(value, message):
-                    raise IntentError("Excluded attribute cannot become a positive requirement")
-                fields["attributes"][name] = value
+            _apply_attribute_preference(fields, change, message, quote, size_evidence)
         task.sources[key] = (
             {
                 "value": task.need,
@@ -347,84 +437,7 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         )
         effective.append(change)
     plan.changes = effective
-    # Deterministic numeric bounds override any LLM interpretation of the comparator.
-    for key, value in budget_overrides(message).items():
-        if plan.recommendation_requested is False and not any(
-            change.field == key for change in plan.changes
-        ):
-            continue
-        if re.search(FOREIGN_CURRENCY, message, re.I) or any(
-            change.field == key and change.value is None for change in plan.changes
-        ):
-            continue
-        fields[key] = value
-        task.sources[key] = {
-            "value": value,
-            "evidence": message,
-            "source": "user_numeric_comparator",
-        }
-    if plan.recommendation_requested is not False:
-        rating_filters, _, _ = rating_requirements(message)
-        for key, value in rating_filters.items():
-            fields[key] = value
-            task.sources[key] = {"value": str(value), "evidence": message, "source": "user"}
-    free_from = re.findall(rf"\b{MATERIAL_FREE_TERM}\b", message, re.I)
-    if (
-        len(free_from) == 1
-        and plan.recommendation_requested is not False
-        and not negated(free_from[0], message)
-        and not any(change.field == "attribute.material_type_free" for change in plan.changes)
-    ):
-        literal = free_from[0]
-        fields["attributes"]["material_type_free"] = literal
-        task.sources["attribute.material_type_free"] = {
-            "value": literal,
-            "evidence": literal,
-            "source": "user",
-        }
-    if (
-        plan.recommendation_requested is not False
-        and re.search(r"fragrance[ -]free", normalized(message))
-        and not any(
-            change.field == "attribute.fragrance_free" and change.value is None
-            for change in plan.changes
-        )
-        and not re.search(
-            r"not fragrance[ -]free|don.t (?:need|require|want)|not required|remove|without (?:that|the) (?:requirement|filter)",
-            normalized(message),
-        )
-    ):
-        fields["attributes"]["fragrance_free"] = True
-        task.sources["attribute.fragrance_free"] = {
-            "value": True,
-            "evidence": message,
-            "source": "user_explicit_claim",
-        }
-    if (
-        fields.get("family") in {"footwear", "apparel"}
-        and plan.recommendation_requested is not False
-    ):
-        recipient = recipient_evidence(message)
-        if recipient:
-            literal, department = recipient
-            only = re.search(r"\b(?:only|just|exclusively)\b", message, re.I)
-            task.recipient = literal
-            task.sources["recipient"] = {"value": literal, "evidence": literal, "source": "user"}
-            if department and not any(
-                c.field == "attribute.department" and c.value is None for c in plan.changes
-            ):
-                fields["attributes"]["department"] = department
-                if only:
-                    fields["department_exclusive"] = True
-                elif task.filters.attributes.get("department") != department:
-                    fields["department_exclusive"] = None
-                task.sources["attribute.department"] = {
-                    "value": department,
-                    "evidence": literal,
-                    "source": "explicit_recipient_mapping",
-                }
-    if "department" not in fields["attributes"]:
-        fields["department_exclusive"] = None
+    _apply_literal_filters(task, fields, plan, message)
     if fields.get("min_price") is not None and fields.get("max_price") is not None:
         low, high = Decimal(fields["min_price"]), Decimal(fields["max_price"])
         if low.is_finite() and high.is_finite() and low >= 0 and high >= 0 and low > high:

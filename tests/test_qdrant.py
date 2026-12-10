@@ -12,9 +12,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from test_catalog import make_source, product
-from test_search import FakeEmbedder
-from test_search_cache import MemoryClient
+from support.catalog import make_source, product
+from support.search import FakeEmbedder, MemoryClient
 
 from app.catalog import CatalogError, connect_database, import_catalog, validated_source
 from app.dependencies import probe_dependencies

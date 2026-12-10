@@ -5,7 +5,7 @@ import hashlib
 import json
 
 import pytest
-from test_catalog import make_source, product
+from support.catalog import listing, make_source, product
 
 from app.catalog import CatalogError, validated_source
 from app.catalog_enrichment import enrich_record
@@ -13,13 +13,6 @@ from app.commerce import explain_products
 from app.commerce_models import Concern, ShoppingTask
 from app.enrichment_pipeline import publish_enrichment
 from app.listing_explanations import concern_evidence
-
-
-def listing(*features):
-    row = product()
-    row["content"]["features"] = list(features)
-    row["content_source_fields"]["features"] = [f"/features/{i}" for i in range(len(features))]
-    return row
 
 
 def test_metadata_keeps_provenance_and_does_not_invent_ingredients_or_variants():

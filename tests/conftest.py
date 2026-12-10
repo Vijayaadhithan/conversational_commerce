@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from support.portal import portal as portal
 
 from app import catalog
 

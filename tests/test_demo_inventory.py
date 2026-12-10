@@ -1,5 +1,5 @@
 import pytest
-from test_catalog import make_source, product
+from support.catalog import make_source, product
 
 from app import catalog
 from app.catalog_browse import catalog_browse

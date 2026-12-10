@@ -1,7 +1,7 @@
 """Regression checks for partial matches, source evidence, and metadata recovery."""
 
 import pytest
-from test_listing_enrichment import listing
+from support.catalog import listing
 
 from app.catalog_enrichment import enrich_record
 from app.listing_explanations import concern_evidence, concern_reasons

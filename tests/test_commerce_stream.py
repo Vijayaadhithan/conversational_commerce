@@ -1,21 +1,12 @@
 """Stream output uses committed data, preserves retries, and completes after disconnect."""
 
 import asyncio
-import json
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from test_commerce import Search, harness, new, plan
+from support.commerce import Search, frames, harness, new, plan
 
 from app.commerce_stream import StreamObservation, stream_turn
-
-
-def frames(text):
-    return [
-        (part.splitlines()[0][7:], json.loads(part.splitlines()[1][6:]))
-        for part in text.strip().split("\n\n")
-        if part.startswith("event:")
-    ]
 
 
 def test_streamed_turn_replay_matches_json_and_commits_once(tmp_path):

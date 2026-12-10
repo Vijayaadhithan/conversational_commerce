@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import State
-from test_commerce import Search, commerce, harness, new, plan
+from support.commerce import Search, commerce, harness, new, plan, seeded
 
 from app.chat_service import ChatService
 from app.commerce import handle_turn
@@ -17,14 +17,6 @@ from app.commerce_replies import single_product_evaluation
 from app.config import Settings
 from app.main import create_app
 from app.search_models import ProductFilters
-
-
-def seeded():
-    search = Search()
-    state, _ = handle_turn(
-        {}, IntentPlan(intent="search", evidence="moisturizer"), "moisturizer", search.search
-    )
-    return state, search
 
 
 def turn(state, search, message, intent, **kwargs):

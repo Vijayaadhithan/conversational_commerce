@@ -13,13 +13,9 @@ from app.demo_inventory import inventory_question, inventory_reply
 from app.portal_shop import load_shop_products
 from app.portal_shop_chat import store_reply
 from app.request_runtime import check_deadline
-from app.sales_assistant import (
-    CATALOG_RESULT,
-    SIZE,
-    displayed_products,
-    latest_saved,
-    size_variants,
-)
+from app.sales_cart import size_variants
+from app.sales_requests import SIZE
+from app.sales_results import displayed_products, latest_saved
 
 SERVICE_REQUEST = re.compile(
     r"^(?:(?:please|hey|hi)[, ]+)*(?:(?:i (?:want|need|would like) to) |"
@@ -153,7 +149,7 @@ def store_help_turn(store, database_url, record, body, identity, topics):
         task = state.active()
         products = []
         with store.connect() as db:
-            result_id, snapshot = latest_saved(db, record["id"], CATALOG_RESULT)
+            result_id, snapshot = latest_saved(db, record["id"], "catalog")
         if task:
             shown = displayed_products(task.shown, body.sales_result_sort)
             if has_product_reference(body.message, task):

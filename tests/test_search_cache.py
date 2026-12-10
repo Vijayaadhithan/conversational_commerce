@@ -3,25 +3,10 @@ from uuid import uuid4
 
 import pytest
 import redis
+from support.search import MemoryClient
 
 from app.product_search import ProductSearchRequest
 from app.search_cache import SearchCache
-
-
-class MemoryClient:
-    def __init__(self):
-        self.values = {}
-        self.writes = 0
-
-    def get(self, key):
-        return self.values.get(key)
-
-    def eval(self, script, count, index, key, now, payload, ttl, limit):
-        self.writes += 1
-        self.values[key] = payload
-
-    def close(self):
-        pass
 
 
 def test_cache_key_covers_generation_query_filters_concerns_limit_reranker_and_code():

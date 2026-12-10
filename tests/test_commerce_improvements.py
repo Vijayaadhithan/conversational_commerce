@@ -8,8 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from test_commerce import Search, change, harness, new, plan, send
-from test_commerce_stream import frames
+from support.commerce import Search, change, frames, harness, new, plan, send
 
 from app.commerce_stream import ProgressQueue, stream_turn
 from app.commerce_summary import add_summary
