@@ -101,6 +101,23 @@ def store_question(message):
     return tuple(topics)
 
 
+def split_policy_and_search(message):
+    """Separate an independently answerable policy question from an explicit search."""
+    for match in re.finditer(r"[,;?!.]?\s+(?:and(?: also)?|also|then)\s+", message, re.I):
+        first, second = message[: match.start()].strip(), message[match.end() :].strip()
+        for policy, search in ((first, second), (second, first)):
+            topics = store_question(policy)
+            if not topics or "demo_stock" in topics:
+                continue
+            if re.match(
+                r"^(?:(?:can|could|would) you |please )?(?:show|find|recommend|suggest|look for)\b",
+                search,
+                re.I,
+            ) and not set(store_question(search)) - {"demo_stock", "live_stock"}:
+                return topics, search
+    return (), message
+
+
 def service_reply(topics):
     shipping = "shipping rates or delivery dates" if "shipping" in topics else ""
     returns = "return and exchange policies" if "returns" in topics else ""

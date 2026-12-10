@@ -101,7 +101,10 @@ ADD_CART = re.compile(
     r"^(?:add|put|place)\s+(.+?)\s+(?:to|in|into)\s+(?:(?:my|the|teh)\s+)?"
     r"(?:shopping\s+)?(?:cart|car)$"
 )
-CATALOG_RESULT = "json_extract(c.metadata,'$.action') IN ('recommend','multi')"
+CATALOG_RESULT = (
+    "(json_extract(c.metadata,'$.action') IN ('recommend','multi') "
+    "OR json_extract(c.metadata,'$.sales_search_result') = 1)"
+)
 SHORTLIST_RESULT = "json_extract(c.metadata,'$.sales_shortlist') = 1"
 
 
@@ -454,8 +457,10 @@ def update_saved_products(
                     409, "The conversation moved on. Choose from the current results."
                 )
             pinned = saved_turn(db, cid, result_id)
-            valid_source = pinned.get("action") in {"recommend", "multi"} or (
-                operation == "save" and pinned.get("sales_comparison_selection") is True
+            valid_source = (
+                pinned.get("action") in {"recommend", "multi"}
+                or pinned.get("sales_search_result")
+                or (operation == "save" and pinned.get("sales_comparison_selection") is True)
             )
             if not valid_source or not set(ids + compared) <= {
                 item["product_id"] for item in pinned.get("products", [])
@@ -783,7 +788,8 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     sales_variants=last["sales_variants"],
                     sales_pending=pending,
                 )
-            result_id, ids, compared = pending["result_id"], pending["ids"], pending["compared"]
+            result_id = pending["result_id"] or last_id
+            ids, compared = pending["ids"], pending["compared"]
             size = pending.get("size", "")
             criterion = pending.get("criterion", "price")
 

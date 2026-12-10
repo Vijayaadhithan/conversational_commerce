@@ -184,7 +184,7 @@ def product_goal_sql(goal):
         rf"\b{open_footwear}\b", goal, re.I
     ):
         clauses.append("p.title !~* %s")
-        values.append(r"\m" + open_footwear + r"\M")
+        values.append(r"\m" + open_footwear + r"\M(?![- ]resistant)")
     full_text = "concat_ws(' ', p.title, p.document #>> '{content,features}', p.document #>> '{content,description}')"
     if re.search(r"\bmaternity\b", goal, re.I):
         clauses.append("p.title ~* %s")

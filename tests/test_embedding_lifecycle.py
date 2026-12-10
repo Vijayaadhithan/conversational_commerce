@@ -200,8 +200,11 @@ def test_reindex_vacuum_and_busy_builder_protection(pg, scratch_database, tmp_pa
         build = build_index(db, FakeEmbedder(), QUIET)
         with connect_database(scratch_database, autocommit=True) as busy:
             busy.execute("SELECT pg_advisory_lock(%s)", (BUILD_LOCK,))
-            with pytest.raises(CatalogError, match="running"):
-                retire(db, keep_ready=0, apply=True)
+            try:
+                with pytest.raises(CatalogError, match="running"):
+                    retire(db, keep_ready=0, apply=True)
+            finally:
+                busy.execute("SELECT pg_advisory_unlock(%s)", (BUILD_LOCK,))
         rebuilt = maintain_indexes(db, "reindex")
         assert rebuilt["indexes"] and all(item["valid"] for item in rebuilt["indexes"])
         assert maintain_indexes(db, "vacuum")["status"] == "complete"

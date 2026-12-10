@@ -45,6 +45,12 @@ class CommerceTurnService:
         identity,
         progress: Callable[[str], None] | None = None,
         emit=None,
+        *,
+        original_message=None,
+        policy_reply="",
+        service_topics=(),
+        prepare_commit=None,
+        validated_plan=None,
     ) -> dict:
         timings = StageTimer()
         search_stages, search_calls = {}, 0
@@ -57,7 +63,10 @@ class CommerceTurnService:
         catalog_plan = explicit_catalog_filter_plan(state, message) or shared_refinement_plan(
             state, message
         )
-        attempts = 1 if direct_plan(message) or catalog_plan else 2
+        attempts = 1 if validated_plan or direct_plan(message) or catalog_plan else 2
+        if policy_reply or prepare_commit:
+            # Emit only the final response once all requested steps have completed.
+            emit = None
         for attempt in range(attempts):
             if attempt:
                 self.state.metrics.increment("intent_repairs_total")
@@ -81,9 +90,12 @@ class CommerceTurnService:
             try:
                 with timings.measure("intent_seconds"):
                     async with deadline:
-                        plan, result = await self.chat.shopping_plan(
-                            state, message, repair_reason, dialogue=dialogue
-                        )
+                        if validated_plan:
+                            plan, result = validated_plan, {}
+                        else:
+                            plan, result = await self.chat.shopping_plan(
+                                state, message, repair_reason, dialogue=dialogue
+                            )
                 inference.append(result)
                 scoped = scope_reply(state, plan, message)
                 if scoped:
@@ -216,6 +228,9 @@ class CommerceTurnService:
             else None,
             "before_commit_seconds": round(timings.elapsed(), 6),
         }
+        commit_action = None
+        if prepare_commit:
+            commit_action = await self.state.db_call(prepare_commit, commerce)
         response = {
             "conversation_id": key,
             "reply": commerce["reply"],
@@ -224,16 +239,28 @@ class CommerceTurnService:
             "commerce": commerce,
             "usage": aggregate_usage(inference),
         }
+
+        def finish(db):
+            if commit_action:
+                commit_action(db)
+            if policy_reply:
+                commerce.update(
+                    reply=commerce["reply"] + "\n\n" + policy_reply,
+                    service_topics=list(service_topics),
+                )
+            response["reply"] = commerce["reply"]
+
         with timings.measure("commit_seconds"):
             await self.state.db_call(
                 self.state.store.commit_commerce_turn,
                 key,
-                message,
+                original_message or message,
                 state,
                 commerce,
                 record["state_version"],
                 identity,
                 response,
+                **({"before_persist": finish} if commit_action or policy_reply else {}),
             )
         for stage, seconds in timings.seconds.items():
             self.state.metrics.increment("turn_" + stage + "_total", seconds)

@@ -66,5 +66,27 @@
       {"action": "compare", "reply_contains": ["verify", "gentler", "which option should I save"]},
       {"action": "answer", "search": false, "reply_contains": ["no added fragrance", "masking ingredients"]}
     ]
+  },
+  {
+    "id": "search_and_policy_in_one_turn",
+    "storefront_id": "clothing",
+    "turns": [
+      "What is your return policy, and could you show me office shirts under $40?",
+      "Could you make those less formal?"
+    ],
+    "expectations": [
+      {"action": "recommend", "products": true, "service_topics": ["returns"], "active_filters": {"max_price": "39.99"}, "reply_contains": ["return and exchange policies"]},
+      {"action": "recommend", "constraints_preserved": ["max_price"]}
+    ]
+  },
+  {
+    "id": "new_search_compare_and_wishlist",
+    "storefront_id": "beauty",
+    "turns": [
+      "Show me two shampoos under $25, compare them and save whichever costs less."
+    ],
+    "expectations": [
+      {"action": "basket", "products": true, "reply_contains": ["lowest historical price", "Saved to your wishlist"], "active_filters": {"max_price": "24.99"}}
+    ]
   }
 ]

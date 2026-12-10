@@ -665,7 +665,8 @@ def test_sales_stock_followup_comparison_and_sized_cart(
             "product_id": f"amazon:{asin}",
             "title": f"Walking Shoe {number}",
             "display_position": number,
-            "category": {"domain": "footwear", "family": "shoes"},
+            "category": {"domain": "fashion", "family": "footwear"},
+            "attributes": {},
             "price": {"amount": str(price), "currency": "USD"},
             "demo_inventory": {
                 "quantity": before + 3,
@@ -767,6 +768,83 @@ def test_sales_stock_followup_comparison_and_sized_cart(
     assert set(policy["commerce"]["service_topics"]) == {"demo_stock", "returns"}
     assert "simulated demo inventory" in policy["reply"].casefold()
     assert "return and exchange policies" in policy["reply"]
+
+    from app.chat_service import ChatService
+    from app.commerce_models import Change, IntentPlan
+    from app.product_search import ProductSearch
+
+    affordable = shoe(3, 26, 2)
+    alternative = shoe(4, 31, 2)
+    both_variants = affordable["demo_inventory"]["variants"]
+    both_variants[-1]["options"]["color"] = "Black"
+    both_variants.append(
+        {
+            "sku": "DEMO-B000000003-0000000000000003",
+            "options": {"size": "9", "color": "Navy"},
+            "quantity": 2,
+        }
+    )
+    catalog.update({item["product_id"]: ("footwear", item) for item in (affordable, alternative)})
+    monkeypatch.setattr("app.sales_sequence.load_shop_products", load)
+
+    async def plan_search(self, state, message, *args, **kwargs):
+        assert message == "Show me two walking shoes under $60"
+        return IntentPlan(
+            intent="search",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[Change(field="query", value="walking shoes", evidence="walking shoes")],
+        ), {}
+
+    def search_options(self, request):
+        return {
+            "results": [affordable, alternative],
+            "filters_applied": request.filters.model_dump(mode="json"),
+        }
+
+    monkeypatch.setattr(ChatService, "shopping_plan", plan_search)
+    monkeypatch.setattr(ProductSearch, "search", search_options)
+    phrase = (
+        "What is the return policy, and Show me two walking shoes under $60, "
+        "compare them and add the cheaper one in size 9 if it's in stock."
+    )
+    key = str(uuid4())
+    pending = turn(phrase, key)
+    assert pending["commerce"]["service_topics"] == ["returns"]
+    assert "return and exchange policies" in pending["reply"]
+    assert pending["commerce"]["sales_pending"]["ids"] == [affordable["product_id"]]
+    assert turn(phrase, key) == pending
+    assert store.messages(cid)[-2]["content"] == phrase
+    result = client.post(
+        f"/conversations/{cid}/messages",
+        headers=shopper | {"Idempotency-Key": str(uuid4())},
+        json={
+            "message": "Choose navy",
+            "cart_variants": {
+                "turn_id": pending["message_id"],
+                "choices": {affordable["product_id"]: both_variants[-1]["sku"]},
+            },
+        },
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["commerce"]["basket_items"][0]["sku"] == both_variants[-1]["sku"]
+
+    relative = shoe(5, 16, 2)
+    catalog[relative["product_id"]] = ("footwear", relative)
+
+    def search_relative(self, request):
+        assert request.filters.max_price < Decimal("32")
+        return {"results": [relative], "filters_applied": request.filters.model_dump(mode="json")}
+
+    from decimal import Decimal
+
+    monkeypatch.setattr(ProductSearch, "search", search_relative)
+    phrase = "Find me a cheaper pair, compare it with option two and add it in size 9 if available."
+    key = str(uuid4())
+    result = turn(phrase, key)
+    assert result["commerce"]["basket_items"][0]["product_id"] == relative["product_id"]
+    assert turn(phrase, key) == result
 
 
 def test_remove_and_find_lighter_uses_one_cart_line_and_replays_atomically(request, monkeypatch):

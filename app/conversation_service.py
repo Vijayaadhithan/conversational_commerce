@@ -1,6 +1,7 @@
 """Dispatch owned conversations to chat or commerce processing."""
 
 from collections.abc import Callable
+from functools import partial
 
 from fastapi import HTTPException
 from starlette.datastructures import State
@@ -8,11 +9,22 @@ from starlette.datastructures import State
 from app.cart_correction import cart_correction_turn
 from app.chat_service import ChatService
 from app.commerce_service import CommerceTurnService
-from app.commerce_store_help import store_help_turn, store_question
+from app.commerce_store_help import (
+    service_reply,
+    split_policy_and_search,
+    store_help_turn,
+    store_question,
+)
 from app.commerce_storefront import TurnHandler
 from app.config import Settings
 from app.inference_usage import aggregate_usage
 from app.sales_assistant import SalesMessage, sales_turn
+from app.sales_sequence import (
+    ask_comparison_reference,
+    comparison_reference,
+    parse_search_sequence,
+    prepare_sequence_commit,
+)
 
 
 def portal_shopping_turn(store, database_url, user, record, body, identity, search, handler):
@@ -42,6 +54,66 @@ class ConversationService:
     ) -> dict:
         record = await self.state.db_call(self.state.store.check_owner, key, user_id)
         if record["mode"] == "commerce":
+            if body.cart_variants is None:
+                policy, search = split_policy_and_search(body.message)
+                sequence = (
+                    parse_search_sequence(search)
+                    if portal and self.settings.commerce_sales_shortlists
+                    else None
+                )
+                if sequence:
+                    reference, relative = (None, None)
+                    if sequence.reference:
+                        reference, relative = await self.state.db_call(
+                            comparison_reference,
+                            self.state.store,
+                            record,
+                            sequence.reference,
+                            body.sales_result_sort,
+                        )
+                        if not relative:
+                            return await self.state.db_call(
+                                ask_comparison_reference,
+                                self.state.store,
+                                record,
+                                body,
+                                identity,
+                                service_reply(policy),
+                                policy,
+                            )
+                    query, plan = relative or (sequence.search, None)
+                    return await self.commerce.process_message(
+                        record,
+                        query,
+                        identity,
+                        progress,
+                        emit,
+                        original_message=body.message,
+                        service_topics=policy,
+                        policy_reply=service_reply(policy),
+                        validated_plan=plan,
+                        prepare_commit=partial(
+                            prepare_sequence_commit,
+                            self.state.store,
+                            self.state.product_search.database_url,
+                            user_id,
+                            key,
+                            sequence,
+                            reference,
+                            body.sales_result_sort,
+                        ),
+                    )
+                if policy:
+                    return await self.commerce.process_message(
+                        record,
+                        search,
+                        identity,
+                        progress,
+                        emit,
+                        original_message=body.message,
+                        policy_reply=service_reply(policy),
+                        service_topics=policy,
+                    )
             if body.cart_variants is None and (topics := store_question(body.message)):
                 return await self.state.db_call(
                     store_help_turn,

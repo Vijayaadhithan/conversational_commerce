@@ -468,7 +468,8 @@ def style_refinement_plan(state, message):
     if not task or not task.shown or not state.storefront_id:
         return None
     style = re.fullmatch(
-        r"(?:please )?(?:(?:show|find|give)(?: me)? |i(?: would|'d|’d) prefer )?"
+        r"(?:please )?(?:(?:can|could|would) you )?"
+        r"(?:(?:show|find|give)(?: me)? |make (?:those|these|them) |i(?: would|'d|’d) prefer )?"
         r"(?:some |something )?(?P<preference>" + "|".join(STYLE_REFINEMENTS) + r")"
         r"(?: (?:options|ones|instead|please))*[?!.]?",
         message.strip(),
