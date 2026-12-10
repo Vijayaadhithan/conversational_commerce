@@ -3,6 +3,7 @@
 import math
 import os
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -128,7 +129,9 @@ class VoyageReranker:
     device = "api"
     device_note = None
 
-    def __init__(self, transport=None):
+    def __init__(self, transport=None, *, metrics=None):
+        import httpx
+
         from app.providers import credential
 
         self.model = os.getenv("VOYAGE_RERANK_MODEL", "rerank-2.5")
@@ -136,7 +139,17 @@ class VoyageReranker:
         if not self.model.strip() or not math.isfinite(self.timeout) or not 0 < self.timeout <= 600:
             raise ValueError("Set a reranker model and a finite timeout between 0 and 600 seconds")
         credential("voyage")
-        self.transport = transport
+        self.metrics = metrics
+        self.client = httpx.Client(
+            base_url="https://api.voyageai.com/v1/",
+            trust_env=False,
+            follow_redirects=False,
+            transport=transport,
+            limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
+        )
+
+    def close(self):
+        self.client.close()
 
     def rank(self, query, documents, top_k, *, preserve_query=False):
         import httpx
@@ -154,19 +167,14 @@ class VoyageReranker:
         ticket, successful = None, False
         try:
             ticket = reserve_call("voyage", self.model, "rerank")
-            with httpx.Client(
-                base_url="https://api.voyageai.com/v1/",
-                trust_env=False,
-                follow_redirects=False,
-                transport=self.transport,
-                headers={"Authorization": "Bearer " + credential("voyage")},
-                timeout=httpx.Timeout(self.timeout, connect=5),
-            ) as client:
+            started = time.perf_counter()
+            try:
                 payload = sync_json(
-                    client,
+                    self.client,
                     "POST",
                     "rerank",
                     timeout=self.timeout,
+                    headers={"Authorization": "Bearer " + credential("voyage")},
                     json={
                         "model": self.model,
                         "query": query,
@@ -176,7 +184,10 @@ class VoyageReranker:
                         "truncation": False,
                     },
                 )
-                rows = payload["data"]
+            finally:
+                if self.metrics is not None:
+                    self.metrics.observe_duration("rerank_voyage", time.perf_counter() - started)
+            rows = payload["data"]
             if not isinstance(rows, list) or len(rows) != top_k:
                 raise ValueError("Invalid ranking count")
             seen, results = set(), []
@@ -222,12 +233,11 @@ class VoyageReranker:
                 breaker.finish("voyage", successful or ticket is None)
 
 
-def create_reranker():
+def create_reranker(*, metrics=None):
     provider = os.getenv("RERANK_PROVIDER", "local")
     if provider == "local":
         return LocalReranker()
     if provider == "voyage":
-        primary = VoyageReranker()
         enabled = os.getenv("RERANK_FALLBACK_ENABLED", "0")
         if enabled not in {"0", "1"}:
             raise ValueError("RERANK_FALLBACK_ENABLED must be 0 or 1")
@@ -236,6 +246,6 @@ def create_reranker():
 
             fallback = CpuFallbackReranker()
             fallback.check_available()
-            return RerankerWithFallback(primary, fallback)
-        return primary
+            return RerankerWithFallback(VoyageReranker(metrics=metrics), fallback, metrics=metrics)
+        return VoyageReranker(metrics=metrics)
     raise ValueError("RERANK_PROVIDER must be local or voyage")

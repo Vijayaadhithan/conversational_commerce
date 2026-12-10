@@ -6,6 +6,7 @@ import json
 import math
 import os
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -122,12 +123,16 @@ class RerankerWithFallback:
     device = "api"
     device_note = None
 
-    def __init__(self, primary, fallback):
+    def __init__(self, primary, fallback, *, metrics=None):
         self.primary, self.fallback = primary, fallback
+        self.metrics = metrics
         self.model = primary.model
         self._reasons = Counter()
         self._lock = threading.Lock()
         self.last_backend = None
+
+    def close(self):
+        self.primary.close()
 
     def fallback_reasons(self):
         with self._lock:
@@ -154,7 +159,12 @@ class RerankerWithFallback:
             self.last_backend = "voyage"
             return result
         check_deadline()
-        result = self.fallback.rank(query, documents, top_k, preserve_query=preserve_query)
+        started = time.perf_counter()
+        try:
+            result = self.fallback.rank(query, documents, top_k, preserve_query=preserve_query)
+        finally:
+            if self.metrics is not None:
+                self.metrics.observe_duration("rerank_cpu_fallback", time.perf_counter() - started)
         with self._lock:
             self._reasons[reason] += 1
         self.last_backend = "local"

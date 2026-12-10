@@ -89,7 +89,7 @@ def create_app(
             )
             app.state.admission = Admission(operations, app.state.metrics)
             app.state.model_buckets = TokenBuckets()
-            app.state.reranker = create_reranker()
+            app.state.reranker = create_reranker(metrics=app.state.metrics)
             app.state.product_search = ProductSearch(reranker=app.state.reranker)
             app.state.product_search.cache.metrics = app.state.metrics
             app.state.summary_lock = asyncio.Lock()
@@ -129,7 +129,12 @@ def create_app(
                     if cache is not None:
                         cache.close()
         finally:
-            lock_file.close()
+            close_reranker = getattr(getattr(app.state, "reranker", None), "close", None)
+            try:
+                if close_reranker is not None:
+                    close_reranker()
+            finally:
+                lock_file.close()
 
     app = FastAPI(title="Local Conversational AI", version="1.0.0", lifespan=lifespan)
     app.add_middleware(OperationalMiddleware, settings=operations, state=app.state)

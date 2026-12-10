@@ -86,3 +86,40 @@ def test_reranker_accounts_for_reported_tokens(monkeypatch):
     )
     primary.rank("q", ["doc"], 1)
     finish.assert_called_once_with(None, {"rerank_tokens": 24})
+
+
+def test_voyage_client_reused_with_current_key_and_split_fallback_timing(monkeypatch):
+    monkeypatch.setenv("VOYAGE_API_KEY", "first-test-key")
+    monkeypatch.setenv("RERANK_TIMEOUT_SECONDS", "2")
+    metrics = Mock()
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if len(requests) == 1:
+            raise httpx.ReadTimeout("test slow provider", request=request)
+        return httpx.Response(200, json={"data": [{"index": 0, "relevance_score": 0.5}]})
+
+    primary = VoyageReranker(transport=httpx.MockTransport(handler), metrics=metrics)
+    client = primary.client
+    fallback = Mock()
+    reranker = RerankerWithFallback(primary, fallback, metrics=metrics)
+    try:
+        assert reranker.rank("q", ["document"], 1) == fallback.rank.return_value
+        monkeypatch.setenv("VOYAGE_API_KEY", "second-test-key")
+        assert reranker.rank("q", ["document"], 1)["results"][0]["index"] == 0
+        assert primary.client is client
+        assert [item.headers["authorization"] for item in requests] == [
+            "Bearer first-test-key",
+            "Bearer second-test-key",
+        ]
+        assert all(item.extensions["timeout"]["read"] == 2 for item in requests)
+        assert reranker.fallback_reasons() == {"timeout": 1}
+        assert [call.args[0] for call in metrics.observe_duration.call_args_list] == [
+            "rerank_voyage",
+            "rerank_cpu_fallback",
+            "rerank_voyage",
+        ]
+    finally:
+        reranker.close()
+    assert client.is_closed

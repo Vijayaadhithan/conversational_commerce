@@ -8,15 +8,49 @@ import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from evaluation_client import evaluation_client
 
-from app.commerce_prompts import DIALOGUE_PROMPT, PLANNER_PROMPT, SCOPE_PROMPT, STOREFRONT_PROMPT
+from app.commerce_prompts import (
+    COMPACT_PLANNER_PROMPT,
+    DIALOGUE_PROMPT,
+    PLANNER_PROMPT,
+    SCOPE_PROMPT,
+    STOREFRONT_PROMPT,
+)
 from app.config import ROOT, Settings
 from app.conversation_evaluation import check_turn_expectations, dialogue_metrics
 from app.storefront_evaluation import check_storefront_response
+
+
+def provider_token_usage(store):
+    with store.connect() as db:
+        rows = db.execute(
+            "SELECT provider, model, operation, prompt_tokens, completion_tokens "
+            "FROM provider_usage ORDER BY provider, model, operation"
+        ).fetchall()
+    groups = {}
+    for provider, model, operation, prompt, completion in rows:
+        groups.setdefault((provider, model, operation), []).append((prompt, completion))
+    summary = []
+    for (provider, model, operation), tokens in groups.items():
+        inputs = [prompt for prompt, _ in tokens if prompt is not None]
+        outputs = [completion for _, completion in tokens if completion is not None]
+        summary.append(
+            {
+                "provider": provider,
+                "model": model,
+                "operation": operation,
+                "calls": len(tokens),
+                "input_calls_reported": len(inputs),
+                "median_input_tokens": median(inputs) if inputs else None,
+                "median_output_tokens": median(outputs) if outputs else None,
+            }
+        )
+    return summary
 
 
 def main():
@@ -29,10 +63,18 @@ def main():
         choices=["on", "off"],
         help="Override fast routing for paired captures; otherwise use .env",
     )
+    parser.add_argument(
+        "--compact-planner",
+        choices=["on", "off"],
+        help="Override compact planning for paired captures; otherwise use .env",
+    )
     args = parser.parse_args()
     settings = Settings()
     if args.fast_path:
         settings = replace(settings, commerce_fast_path=args.fast_path == "on")
+    if args.compact_planner:
+        settings = replace(settings, commerce_compact_planner=args.compact_planner == "on")
+    planner_prompt = COMPACT_PLANNER_PROMPT if settings.commerce_compact_planner else PLANNER_PROMPT
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     cases = json.loads(args.cases.read_text())
@@ -52,8 +94,9 @@ def main():
         "chat_provider": settings.provider,
         "natural_replies": settings.commerce_natural,
         "fast_path": settings.commerce_fast_path,
+        "compact_planner": settings.commerce_compact_planner,
         "planner_prompt_sha256": hashlib.sha256(
-            (PLANNER_PROMPT + SCOPE_PROMPT + STOREFRONT_PROMPT + DIALOGUE_PROMPT).encode()
+            (planner_prompt + SCOPE_PROMPT + STOREFRONT_PROMPT + DIALOGUE_PROMPT).encode()
         ).hexdigest(),
         "code_sha256": {
             name: hashlib.sha256((ROOT / "app" / name).read_bytes()).hexdigest()
@@ -129,6 +172,7 @@ def main():
                     print(f"{case['id']}: HTTP {response.status_code}: {message}", flush=True)
                 report["cases"].append(observed)
                 report["mechanical_metrics"] = dialogue_metrics(report["cases"])
+                report["provider_token_usage"] = provider_token_usage(client.app.state.store)
                 output.write_text(json.dumps(report, indent=2))
     print(f"Saved {len(cases)} conversations to {output}")
 

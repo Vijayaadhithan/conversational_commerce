@@ -21,7 +21,14 @@ class Metrics:
         self.latency = Counter()
         self.duration_sum = 0
         self.durations = {
-            name: Counter() for name in ("model_queue_wait", "stream_first_product", "stream_done")
+            name: Counter()
+            for name in (
+                "model_queue_wait",
+                "stream_first_product",
+                "stream_done",
+                "rerank_voyage",
+                "rerank_cpu_fallback",
+            )
         }
         self.stream_turns = Counter()
         self.recent = deque(maxlen=10000)
