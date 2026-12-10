@@ -175,7 +175,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
                 "Which displayed product or price should the cheaper options be compared with?",
                 "reference",
             )
-        if not re.search(r"cheap|less expensive|lower (?:price|cost)", normalized(message)):
+        if not re.search(r"cheap|less expensive|lower[- ](?:price|cost)", normalized(message)):
             raise IntentError("Relative budget change lacks evidence")
         reference_rows = selected if plan.cheaper_than_reference else task.shown
         if plan.intent == "cheaper" and re.search(r"\bthan\b", message, re.I):

@@ -392,6 +392,11 @@ def direct_plan(message):
     ):
         action = "more"
     elif re.fullmatch(
+        r"(?:please )?(?:(?:can|could|would) you )?(?:(?:show|find|give)(?: me)? |"
+        r"do you have |is there )?(?:a |any )?(?:cheaper|less expensive|lower[- ]priced) "
+        r"(?:one|option|alternative|ones|options|alternatives)(?: please)?",
+        text,
+    ) or re.fullmatch(
         rf"(?:please )?(?:show (?:me )?)?(?:\d{{1,4}} )?"
         rf"(?:cheaper(?: (?:options|ones|products))?|less expensive options)(?: than (?:the )?(?:{PRODUCT_REFERENCE}))?",
         number_text(text),

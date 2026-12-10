@@ -13,6 +13,7 @@ from test_listing_enrichment import listing
 
 from app.commerce import handle_turn
 from app.commerce_answer import natural_answer
+from app.commerce_intent import direct_plan
 from app.commerce_models import IntentPlan, ShoppingState, ShoppingTask
 from app.commerce_performance import response_route
 from app.commerce_replies import explain_products
@@ -533,6 +534,30 @@ def test_same_vibe_but_cheaper_can_refine_the_whole_selection():
     assert result["action"] == "recommend"
     assert search.calls[-1].filters.max_price == Decimal("29.98")
     assert search.calls[-1].product_goal == "jacket"
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Can you show me a cheaper one?", "Is there a lower-priced option?"],
+)
+def test_cheaper_followup_uses_the_displayed_price_and_shopping_brief(message):
+    search = SectionSearch()
+    state, _ = scoped_turn(
+        ShoppingState(storefront_id="clothing"),
+        "jacket for work under $60",
+        search,
+        intent="search",
+        recommendation_requested=True,
+        changes=[change("query", "jacket", "jacket"), change("need", "for work", "for work")],
+    )
+    intent = direct_plan(message)
+    assert intent.intent == "cheaper"
+    state, result = handle_storefront_turn(
+        state.model_dump(mode="json"), intent, message, search.search, handle_turn
+    )
+    assert result["action"] == "recommend"
+    assert search.calls[-1].filters.max_price == Decimal("29.98")
+    assert state.active().need == "for work"
 
 
 def test_next_page_keeps_the_semantic_goal_after_first_scoped_search():
