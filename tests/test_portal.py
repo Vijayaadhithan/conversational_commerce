@@ -22,7 +22,11 @@ def portal(tmp_path):
     admin = first["user"]["id"]
     store.portal_change_password(admin, first["temporary_password"], PASSWORD)
     ops = replace(
-        OperationsSettings(), monitor_interval=0, request_burst=1000, requests_per_minute=10000
+        OperationsSettings(),
+        monitor_interval=0,
+        request_burst=1000,
+        requests_per_minute=10000,
+        model_burst=30,
     )
     with TestClient(create_app(settings, operations=ops)) as client:
         yield client, store, {"Authorization": "Bearer " + service}, admin
@@ -448,7 +452,8 @@ def test_sales_shortlist_comparison_cart_and_idempotent_variant_resume(
     monkeypatch, request, shortlist_request
 ):
     from app import sales_assistant
-    from app.commerce_models import ShoppingState, ShoppingTask
+    from app.commerce_models import ShoppingState, ShoppingTask, preference_view
+    from app.product_search import ProductSearch
 
     monkeypatch.setenv("COMMERCE_SALES_SHORTLISTS", "1")
     portal = request.getfixturevalue("portal")
@@ -461,6 +466,7 @@ def test_sales_shortlist_comparison_cart_and_idempotent_variant_resume(
         return {
             "product_id": f"amazon:{asin}",
             "title": title,
+            "category": {"domain": "beauty", "family": "skin_care"},
             "attributes": {},
             "price": {"amount": str(price), "currency": "USD"},
             "demo_inventory": {
@@ -524,6 +530,13 @@ def test_sales_shortlist_comparison_cart_and_idempotent_variant_resume(
         return response.json()
 
     assert client.get("/portal/me", headers=shopper).json()["sales_shortlists"] is True
+    ambiguous = result("Compare options 1 and 2 and save the cheaper one.")
+    assert "include the product group" in ambiguous["reply"]
+    priced = result("Compare options 1 and 2 for moisturizer and save the cheaper one.")
+    assert [item["product_id"] for item in priced["commerce"]["basket_items"]] == [
+        cheaper["product_id"]
+    ]
+    assert "Saved to your wishlist" in priced["reply"]
     chosen = result(shortlist_request)
     assert chosen["commerce"]["sales_shortlist"] is True
     expected = [row["product_id"] for row in (shampoo, moisturizer, cheaper)]
@@ -568,3 +581,56 @@ def test_sales_shortlist_comparison_cart_and_idempotent_variant_resume(
     stale = result("Use these variants", cart_variants=payload)
     assert "no longer active" in stale["reply"]
     assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 4
+
+    cart_key = str(uuid4())
+    cart_message = "Actually, remove the expensive one from my cart."
+    removed = result(cart_message, key=cart_key)
+    assert removed["commerce"]["basket_items"][0]["sku"] == chosen_variant
+    assert result(cart_message, key=cart_key) == removed
+    assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 3
+    shampoo["price"] = cheaper["price"]
+    assert "single highest-priced item" in result(cart_message)["reply"]
+    assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 3
+
+    state.active().shown = [moisturizer, cheaper]
+    store.commit_commerce_turn(
+        cid,
+        "Show me these two moisturizers",
+        state,
+        {
+            "action": "recommend",
+            "products": [moisturizer, cheaper],
+            "preferences": preference_view(state),
+            "reply": "Here are two moisturizers.",
+        },
+        store.get(cid)["state_version"],
+    )
+    candidate = listing(5, "Moisturizer C", 16, ["S"])
+    candidate["attributes"]["fragrance_free"] = {"value": True, "field": "/details/Fragrance"}
+    catalog[candidate["product_id"]] = ("beauty", candidate)
+    searches = []
+
+    def find(self, request):
+        searches.append(request)
+        return {"results": [candidate], "filters_applied": request.filters.model_dump(mode="json")}
+
+    monkeypatch.setattr(ProductSearch, "search", find)
+    sort = {"sales_result_sort": "price-asc"} if "2 from" in shortlist_request else {}
+    comparison_reference = moisturizer if sort else cheaper
+    combined_search = result(
+        "Show me a cheaper moisturizer, compare it with the second one, and save whichever is gentler.",
+        **sort,
+    )
+    assert combined_search["commerce"]["action"] == "compare"
+    assert [item["product_id"] for item in combined_search["commerce"]["products"]] == [
+        candidate["product_id"],
+        comparison_reference["product_id"],
+    ]
+    assert searches and str(searches[0].filters.max_price) == ("20.99" if sort else "17.99")
+    assert "fragrance-free" in combined_search["reply"]
+    assert "can’t verify which is gentler" in combined_search["reply"]
+    assert len(client.get("/portal/shop", headers=shopper).json()["wishlist"]) == 1
+    saved = result("Save option 1.")
+    assert "Saved to your wishlist" in saved["reply"]
+    assert saved["commerce"]["basket_items"][0]["product_id"] == candidate["product_id"]
+    assert len(client.get("/portal/shop", headers=shopper).json()["wishlist"]) == 2

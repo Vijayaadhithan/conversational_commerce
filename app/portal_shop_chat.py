@@ -90,7 +90,7 @@ def validate_pinned_products(db, cid, request):
         raise HTTPException(409, "Choose product numbers from that search result.")
 
 
-def select_items(db, owner, record, request, allowed):
+def select_items(db, owner, record, request, allowed, *, limit=MAX_TURN_ITEMS):
     if request.source_turn_id:
         source = saved_turn(db, record["id"], request.source_turn_id)
         if source.get("basket_source") != request.source:
@@ -141,7 +141,7 @@ def select_items(db, owner, record, request, allowed):
             continue
         key = (row["product_id"], row["sku"])
         if key not in by_variant:
-            if len(by_variant) >= MAX_TURN_ITEMS:
+            if limit is not None and len(by_variant) >= limit:
                 continue
             by_variant[key] = dict(row) | {"options": json.loads(row["options"])}
         elif request.source == "cart" and request.when != "current":

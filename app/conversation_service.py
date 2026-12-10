@@ -44,6 +44,8 @@ class ConversationService:
                     record,
                     body,
                     identity,
+                    self.state.product_search.search,
+                    self.commerce.handle_turn,
                 )
                 if result is not None:
                     return result
