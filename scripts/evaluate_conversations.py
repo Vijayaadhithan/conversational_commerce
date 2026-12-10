@@ -95,6 +95,7 @@ def main():
         "natural_replies": settings.commerce_natural,
         "fast_path": settings.commerce_fast_path,
         "compact_planner": settings.commerce_compact_planner,
+        "focused_planner_examples": settings.commerce_focused_planner_examples,
         "planner_prompt_sha256": hashlib.sha256(
             (planner_prompt + SCOPE_PROMPT + STOREFRONT_PROMPT + DIALOGUE_PROMPT).encode()
         ).hexdigest(),

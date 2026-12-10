@@ -209,7 +209,14 @@ class ChatService:
             recent = bounded + recent
             messages = proposed
         # Examples use only the remaining budget after recent dialogue.
-        examples = [] if compact else planner_examples()
+        example_storefront = (
+            state.storefront_id
+            if self.settings.commerce_focused_planner_examples
+            and not state.tasks
+            and not repair_reason
+            else None
+        )
+        examples = [] if compact else planner_examples(storefront_id=example_storefront)
         for index in range(len(examples) - 2, -1, -2):
             proposed = messages[:-1] + examples[index : index + 2] + messages[-1:]
             if byte_size(proposed) + byte_size(schema) <= self.settings.prompt_budget:

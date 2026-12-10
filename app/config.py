@@ -29,6 +29,9 @@ class Settings:
     commerce_compact_planner: bool = field(
         default_factory=lambda: flag("COMMERCE_COMPACT_PLANNER", "0")
     )
+    commerce_focused_planner_examples: bool = field(
+        default_factory=lambda: flag("COMMERCE_FOCUSED_PLANNER_EXAMPLES", "0")
+    )
     commerce_planner_model: str = field(
         default_factory=lambda: os.getenv("COMMERCE_PLANNER_MODEL", "").strip()
     )

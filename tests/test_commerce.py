@@ -765,6 +765,35 @@ def test_inferred_product_type_is_not_invented_from_a_literal_skin_concern(infer
     assert result["action"] == "clarify" and not search.calls
 
 
+def test_focused_planner_uses_storefront_examples_then_full_repair(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMERCE_FOCUSED_PLANNER_EXAMPLES", "1")
+    message = "How do I decide what suits me?"
+    _, app, calls = harness(
+        tmp_path,
+        {message: ["malformed", plan("clarify", message, recommendation_requested=False)]},
+    )
+    with TestClient(app) as client:
+        app.state.product_search = Search()
+        created = client.post(
+            "/conversations", json={"mode": "commerce", "storefront_id": "beauty"}
+        )
+        result = commerce(client, created.json()["id"], message)
+    assert result["action"] == "clarify"
+    assert result["intent_attempts"] == 2
+    assert calls[0]["messages"][0] == calls[1]["messages"][0]
+    focused = [
+        json.loads(item["content"]) for item in calls[0]["messages"] if item["role"] == "user"
+    ]
+    repair = [
+        json.loads(item["content"]) for item in calls[1]["messages"] if item["role"] == "user"
+    ]
+    assert focused[-1]["latest_message"] == message and focused[-1]["families"]
+    assert any(item["storefront_id"] == "beauty" for item in focused[:-1])
+    assert not any(item["storefront_id"] == "footwear" for item in focused)
+    assert any(item["storefront_id"] == "footwear" for item in repair)
+    assert all("families" not in item for item in focused[:-1])
+
+
 def test_one_repair_attempt_revalidates_without_saving_partial_state(tmp_path):
     message = "moisturizer under $20"
     answers = [
