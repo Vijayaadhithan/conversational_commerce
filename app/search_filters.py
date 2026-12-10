@@ -179,6 +179,12 @@ def product_goal_sql(goal):
             clauses.append(identity + " ~* %s")
             values.append(pattern)
             break
+    open_footwear = r"(?:flip[ -]?flops?|thong sandals?|sandals?|slides?|slippers?)"
+    if re.search(r"\b(?:shoes?|sneakers?)\b", goal, re.I) and not re.search(
+        rf"\b{open_footwear}\b", goal, re.I
+    ):
+        clauses.append("p.title !~* %s")
+        values.append(r"\m" + open_footwear + r"\M")
     full_text = "concat_ws(' ', p.title, p.document #>> '{content,features}', p.document #>> '{content,description}')"
     if re.search(r"\bmaternity\b", goal, re.I):
         clauses.append("p.title ~* %s")

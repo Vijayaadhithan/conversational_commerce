@@ -37,6 +37,7 @@ from app.portal_shop_chat import (
     store_reply,
 )
 from app.request_runtime import check_deadline
+from app.sales_decision import listing_rating, parse_sales_decision
 
 ProductID = Annotated[str, Field(pattern=PRODUCT_ID)]
 VariantSKU = Annotated[str, Field(pattern=SKU)]
@@ -114,12 +115,32 @@ def sales_action(message, has_variant_selection):
     text = normalized(message).strip(" .!?")
     text = re.sub(r"^(?:(?:please|can you|could you|would you)\s*[, ]\s*)+", "", text)
     text = re.sub(r"\s*,?\s+please$", "", text)
+    # A compiled conditional add is safe because the executor checks demo stock.
+    conditional = re.search(r",? if (?:it(?:'s| is) )?(?:available|in stock)$", text)
+    if conditional:
+        text = text[: conditional.start()]
     size = ""
     if match := re.fullmatch(rf"(.+) (?:in|with) size ({SIZE})(.*)", text):
         before, candidate, after = match.groups()
-        if not after or re.fullmatch(r" (?:to|in|into) (?:my |the )?(?:shopping )?cart", after):
+        if not after or re.fullmatch(
+            r" (?:to|in|into) (?:my |the )?(?:shopping )?(?:cart|basket)", after
+        ):
             size = candidate
             text = before + after
+    decision = parse_sales_decision(text)
+    if decision:
+        if conditional and decision.operation != "add":
+            return None
+        if size and decision.operation != "add":
+            return None
+        kind = {
+            "compare": "compare",
+            "add": "compare_and_add",
+            "save": "compare_and_save",
+        }[decision.operation]
+        return SalesAction(kind, decision.subject, criterion=decision.criterion, size=size)
+    if conditional:
+        return None
     if text in {"cancel", "cancel that", "cancel the cart request", "never mind", "nevermind"}:
         return SalesAction("cancel")
     if match := re.fullmatch(
@@ -390,6 +411,20 @@ def comparison_reply(products):
     )
 
 
+def decision_reply(products, criterion):
+    reply = comparison_reply(products)
+    if criterion != "rating":
+        return reply
+    ratings = [
+        f"Option {product.get('display_position') or index} has a listed rating of {rating}/5."
+        for index, product in enumerate(products, 1)
+        if (rating := listing_rating(product)) is not None
+    ]
+    if len(ratings) != len(products):
+        ratings.append("A rating is missing, so I can’t rank all of these by stars.")
+    return reply + "\n" + " ".join(ratings)
+
+
 def update_saved_products(
     store,
     database_url,
@@ -404,6 +439,7 @@ def update_saved_products(
     pending_id,
     operation,
     size="",
+    criterion="price",
 ):
     cid = record["id"]
     try:
@@ -474,6 +510,7 @@ def update_saved_products(
                         "ids": ids,
                         "compared": compared,
                         "size": size,
+                        "criterion": criterion,
                     },
                 )
             reply, extra = apply_chat_item_changes(store, db, owner, cid, changes, catalog)
@@ -481,7 +518,7 @@ def update_saved_products(
                 choices = [
                     item for item in pinned["products"] if item["product_id"] in set(compared)
                 ]
-                reply = comparison_reply(choices) + "\n\n" + reply
+                reply = decision_reply(choices, criterion) + "\n\n" + reply
                 extra["basket_comparison"] = choices
                 extra["sales_compared"] = compared
                 extra["sales_comparison_result"] = result_id
@@ -526,15 +563,13 @@ def variant_choices(picker, subject):
     return {product["product_id"]: matches[0]} if len(matches) == 1 else {}
 
 
-def evidence_comparison(products, criterion, operation):
+def evidence_comparison(products, criterion, operation=None):
     reply = comparison_reply(products)
     if criterion == "gentler":
         reply += "\n" + fragrance_reply(products, "Which options are fragrance-free?")
     verb = "save" if operation == "save" else "add"
-    return (
-        reply + f"\nI can’t verify which is {criterion} from these listings. "
-        f"Which option should I {verb}?"
-    )
+    reply += f"\nI can’t verify which is {criterion} from these listings."
+    return reply + f" Which option should I {verb}?" if operation else reply
 
 
 def find_and_compare(store, record, body, identity, action, search, handler):
@@ -713,6 +748,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         shortlist_id, shortlist = latest_saved(db, cid, SHORTLIST_RESULT, reset_id or 0)
         focus = last.get("sales_focus_id") if last.get("sales_focus_result") == latest_id else None
         size = action.size
+        criterion = action.criterion
 
         if action.kind == "cancel":
             return shopping_response(
@@ -749,6 +785,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                 )
             result_id, ids, compared = pending["result_id"], pending["ids"], pending["compared"]
             size = pending.get("size", "")
+            criterion = pending.get("criterion", "price")
 
         elif action.kind == "shortlist":
             if selections := shortlisted_groups(latest, action.counts):
@@ -835,11 +872,13 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         record,
                         body,
                         identity,
-                        comparison_reply(selected),
+                        decision_reply(selected, criterion)
+                        if criterion in {"price", "rating"}
+                        else evidence_comparison(selected, criterion),
                         action="compare",
                         **comparison,
                     )
-                if action.criterion != "price":
+                if criterion not in {"price", "rating"}:
                     return shopping_response(
                         store,
                         db,
@@ -851,21 +890,36 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         sales_comparison_selection=operation == "save",
                         **comparison,
                     )
-                lowest = min(price_in_usd(item) for item in selected)
-                cheapest = [item for item in selected if price_in_usd(item) == lowest]
-                if len(cheapest) != 1:
+                if criterion == "price":
+                    scores = [-price_in_usd(item) for item in selected]
+                else:
+                    scores = [listing_rating(item) for item in selected]
+                best = max(scores) if all(score is not None for score in scores) else None
+                winners = [
+                    item
+                    for item, score in zip(selected, scores)
+                    if best is not None and score == best
+                ]
+                if len(winners) != 1:
+                    problem = (
+                        "The lowest prices are tied."
+                        if criterion == "price"
+                        else "The highest listed ratings are tied."
+                        if best is not None
+                        else "I need a listed rating for both options to pick a winner."
+                    )
                     return shopping_response(
                         store,
                         db,
                         record,
                         body,
                         identity,
-                        comparison_reply(selected)
-                        + "\nThe lowest prices are tied. Which option should I use?",
+                        decision_reply(selected, criterion)
+                        + f"\n{problem} Which option should I use?",
                         action="compare",
                         **comparison,
                     )
-                ids = [cheapest[0]["product_id"]]
+                ids = [winners[0]["product_id"]]
             elif action.subject in PLURAL or explicit:
                 if size or not (active or explicit) or not shortlist_id:
                     return None
@@ -933,4 +987,5 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         last_id,
         operation,
         size,
+        criterion,
     )

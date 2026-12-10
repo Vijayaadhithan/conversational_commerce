@@ -85,10 +85,10 @@ def store_question(message):
             and not re.search(r"\bdemo\b", text, re.I)
         ):
             topics.append("live_stock")
-        elif not topics and (inventory_question(text) or LIVE_STOCK.search(text)):
+        elif inventory_question(text) or LIVE_STOCK.search(text):
             if not is_stock_search(text):
                 topics.append("demo_stock")
-    elif not topics and inventory_question(text) and not is_stock_search(text):
+    elif inventory_question(text) and not is_stock_search(text):
         topics.append("demo_stock")
     return tuple(topics)
 
@@ -116,7 +116,7 @@ def store_help_turn(store, database_url, record, body, identity, topics):
     check_deadline()
     source = "querix_demo_capabilities"
     focus = {}
-    if topics == ("demo_stock",):
+    if "demo_stock" in topics:
         state = shopping_state_for(record)
         task = state.active()
         products = []
@@ -172,6 +172,8 @@ def store_help_turn(store, database_url, record, body, identity, topics):
             reply = (
                 "Which listing should I check for demo stock? Give me its name or option number."
             )
+        if policy := service_reply(topics):
+            reply += "\n\n" + policy
     else:
         reply = service_reply(topics)
     with store.connect() as db:

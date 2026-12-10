@@ -120,6 +120,9 @@ def check_turn_expectations(response, expected, previous=None):
         "constraints_preserved",
         "products_changed",
         "no_validation_recovery",
+        "titles_exclude",
+        "reply_contains",
+        "service_topics",
     }
     if unknown:
         raise ValueError(f"Unknown scenario expectations: {sorted(unknown)}")
@@ -129,6 +132,22 @@ def check_turn_expectations(response, expected, previous=None):
         checks["action"] = commerce.get("action") == expected["action"]
     if "products" in expected:
         checks["products"] = bool(commerce.get("products")) == expected["products"]
+    if "titles_exclude" in expected:
+        products = commerce.get("products", [])
+        checks["titles_exclude"] = bool(products) and all(
+            value.casefold() not in row.get("title", "").casefold()
+            for row in products
+            for value in expected["titles_exclude"]
+        )
+    if "reply_contains" in expected:
+        checks["reply_contains"] = all(
+            value.casefold() in response.get("reply", "").casefold()
+            for value in expected["reply_contains"]
+        )
+    if "service_topics" in expected:
+        checks["service_topics"] = set(commerce.get("service_topics", [])) == set(
+            expected["service_topics"]
+        )
     if "search" in expected:
         checks["search"] = (
             bool(commerce.get("timings", {}).get("search_calls")) == expected["search"]

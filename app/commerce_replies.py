@@ -94,6 +94,22 @@ def recommendation_highlight(products):
     return next((text for _, text in recommendation_highlights(products)), "")
 
 
+def price_alternative(products, highlight):
+    featured = next(
+        (row for row, text in recommendation_highlights(products) if text == highlight), None
+    )
+    if not featured or any(not (row.get("price") or {}).get("amount") for row in products):
+        return ""
+    priced = [
+        (Decimal(row["price"]["amount"]), index, row) for index, row in enumerate(products, 1)
+    ]
+    amount, index, row = min(priced, key=lambda item: item[0])
+    if amount >= Decimal(featured["price"]["amount"]):
+        return ""
+    position = row.get("display_position") or index
+    return f" Option {position} is a lower-priced option at ${amount:.2f} USD."
+
+
 def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="", highlight=None):
     """Useful grounded wording remains available even when model writing fails."""
     count = len(products)
@@ -151,6 +167,8 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         highlight = recommendation_highlight(products)
     if highlight:
         opening += " " + highlight
+        if cards_in_ui:
+            opening += price_alternative(products, highlight)
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):
         opening += " Some listings still mention properties related to your feedback; check their cautions."
     if task.need:

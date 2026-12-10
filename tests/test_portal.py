@@ -685,6 +685,8 @@ def test_sales_stock_followup_comparison_and_sized_cart(
         }
 
     expensive, cheaper = shoe(1, 49, 2), shoe(2, 39, 1)
+    expensive["rating"] = {"average": 4.6, "count": 91}
+    cheaper["rating"] = {"average": 4.1, "count": 230}
     rows = [expensive, cheaper]
     catalog = {row["product_id"]: ("footwear", row) for row in rows}
 
@@ -746,6 +748,25 @@ def test_sales_stock_followup_comparison_and_sized_cart(
     rejected = turn("Compare the first and second and add whichever costs less in size 10.")
     assert "size 10 available" in rejected["reply"]
     assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 1
+    rated = turn("Tell me which of the first two has the higher rating, then save it.")
+    assert rated["commerce"]["basket_items"][0]["product_id"] == expensive["product_id"]
+    assert "4.6/5" in rated["reply"] and "4.1/5" in rated["reply"]
+    assert rated["commerce"]["basket_source"] == "wishlist"
+    conditional = turn(
+        "Between the first and second, which costs less? Then add it in size 9 if in stock."
+    )
+    assert "available" in conditional["reply"]
+    assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 1
+    cheaper["demo_inventory"]["variants"][1]["quantity"] = 2
+    conditional = turn(
+        "Between the first and second, which costs less? Then add it in size 9 if in stock."
+    )
+    assert conditional["commerce"]["basket_items"][0]["product_id"] == cheaper["product_id"]
+    assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 2
+    policy = turn("Is option 2 in stock and can I return it?")
+    assert set(policy["commerce"]["service_topics"]) == {"demo_stock", "returns"}
+    assert "simulated demo inventory" in policy["reply"].casefold()
+    assert "return and exchange policies" in policy["reply"]
 
 
 def test_remove_and_find_lighter_uses_one_cart_line_and_replays_atomically(request, monkeypatch):

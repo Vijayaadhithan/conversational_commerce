@@ -59,6 +59,9 @@ def main():
     parser.add_argument("--cases", type=Path, default=ROOT / "evals/conversations.json")
     parser.add_argument("--repetitions", type=int, default=1, choices=range(1, 6))
     parser.add_argument(
+        "--portal", action="store_true", help="Replay through an isolated portal account"
+    )
+    parser.add_argument(
         "--fast-path",
         choices=["on", "off"],
         help="Override fast routing for paired captures; otherwise use .env",
@@ -78,6 +81,11 @@ def main():
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     cases = json.loads(args.cases.read_text())
+    sections = sorted({case["storefront_id"] for case in cases if case.get("storefront_id")})
+    if args.portal and (not sections or any(not case.get("storefront_id") for case in cases)):
+        parser.error("--portal requires a storefront_id for each case")
+    if args.portal:
+        settings = replace(settings, commerce_sales_shortlists=True)
     if args.repetitions > 1:
         cases = [
             {**case, "id": f"{case['id']}__run{run}"}
@@ -131,7 +139,8 @@ def main():
     }
     with TemporaryDirectory(prefix="commerce-evaluation-") as tmp:
         with evaluation_client(
-            replace(settings, database=str(Path(tmp) / "conversations.sqlite3"))
+            replace(settings, database=str(Path(tmp) / "conversations.sqlite3")),
+            portal_sections=sections if args.portal else (),
         ) as client:
             for case in cases:
                 body = {"mode": "commerce"}

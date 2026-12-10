@@ -15,6 +15,7 @@ from app.commerce_intent import (
     preserve_literal_metal_goal,
     product_evaluation_plan,
     recipient_plan,
+    style_refinement_plan,
 )
 from app.commerce_literal_search import (
     explicit_catalog_filter_plan,
@@ -134,6 +135,7 @@ class ChatService:
             )
             or product_evaluation_plan(state, user)
             or budget_refinement_plan(state, user)
+            or style_refinement_plan(state, user)
             or recipient_plan(state, user)
             or handoff_plan(state, user)
             or (

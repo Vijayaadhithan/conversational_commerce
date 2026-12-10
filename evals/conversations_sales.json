@@ -1,0 +1,70 @@
+[
+  {
+    "id": "walking_shoe_identity",
+    "storefront_id": "footwear",
+    "turns": [
+      "I'm on my feet through long shifts. Show me walking shoes under $60.",
+      "Those look too sporty. Show me other options."
+    ],
+    "expectations": [
+      {"action": "recommend", "titles_exclude": ["flip flop", "flip-flop", "sandal", "slipper"], "active_filters": {"max_price": "59.99"}},
+      {"action": "recommend", "titles_exclude": ["flip flop", "flip-flop", "sandal", "slipper"], "constraints_preserved": ["max_price"]}
+    ]
+  },
+  {
+    "id": "office_style_correction",
+    "storefront_id": "clothing",
+    "turns": [
+      "Find office shirts under $40.",
+      "Show me less formal options.",
+      "Is option 2 in stock and can I return it?",
+      "Compare it with the first."
+    ],
+    "expectations": [
+      {"action": "recommend", "active_filters": {"max_price": "39.99"}},
+      {"action": "recommend", "constraints_preserved": ["max_price"]},
+      {"action": "answer", "service_topics": ["demo_stock", "returns"], "reply_contains": ["simulated demo inventory", "return and exchange policies"]},
+      {"action": "compare", "products": true}
+    ]
+  },
+  {
+    "id": "frizzy_hair_cheaper",
+    "storefront_id": "beauty",
+    "turns": [
+      "Could you find a shampoo for frizzy hair under $25?",
+      "Can you show me a cheaper one?"
+    ],
+    "expectations": [
+      {"action": "recommend", "active_filters": {"max_price": "24.99"}},
+      {"action": "recommend", "products_changed": true}
+    ]
+  },
+  {
+    "id": "accessory_refinement_and_wishlist",
+    "storefront_id": "fashion",
+    "turns": [
+      "Show me understated earrings for a wedding under $35.",
+      "I'd prefer something simpler.",
+      "Tell me which of the first two costs less, then save it."
+    ],
+    "expectations": [
+      {"action": "recommend", "active_filters": {"max_price": "34.99"}},
+      {"action": "recommend", "constraints_preserved": ["max_price"]},
+      {"action": "basket", "reply_contains": ["Saved to your wishlist"]}
+    ]
+  },
+  {
+    "id": "comparison_reference_and_unverified_suitability",
+    "storefront_id": "beauty",
+    "turns": [
+      "Show me moisturizers under $25.",
+      "Between the first and second, which is gentler? Then save it.",
+      "What do you mean by fragrance-free? Don't suggest more products yet."
+    ],
+    "expectations": [
+      {"action": "recommend", "products": true},
+      {"action": "compare", "reply_contains": ["verify", "gentler", "which option should I save"]},
+      {"search": false}
+    ]
+  }
+]

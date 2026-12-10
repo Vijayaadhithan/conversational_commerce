@@ -1,5 +1,6 @@
 """Authenticated in-process clients for scripts using temporary conversation databases."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 from uuid import uuid4
 
@@ -17,8 +18,10 @@ class EvaluationClient(TestClient):
         return super().request(method, url, **kwargs)
 
 
-def evaluation_client(settings):
-    _, token = Store(settings.database).issue_token("isolated-evaluation")
+@contextmanager
+def evaluation_client(settings, *, portal_sections=()):
+    store = Store(settings.database)
+    _, token = store.issue_token("isolated-evaluation", scopes="portal" if portal_sections else "*")
     limits = replace(
         OperationsSettings.from_env(),
         monitor_interval=0,
@@ -27,6 +30,18 @@ def evaluation_client(settings):
         model_requests_per_minute=10000,
         model_burst=10000,
     )
-    return EvaluationClient(
+    client = EvaluationClient(
         create_app(settings, operations=limits), headers={"Authorization": "Bearer " + token}
     )
+    with client:
+        if portal_sections:
+            name = "evaluation-shopper"
+            user = store.portal_create(
+                "bootstrap", name, "admin", list(portal_sections), bootstrap=True
+            )
+            password = uuid4().hex
+            store.portal_change_password(user["user"]["id"], user["temporary_password"], password)
+            session = client.post("/portal/login", json={"username": name, "password": password})
+            session.raise_for_status()
+            client.headers["Authorization"] = "Bearer " + session.json()["token"]
+        yield client

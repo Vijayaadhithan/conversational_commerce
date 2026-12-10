@@ -3,7 +3,7 @@
 import re
 
 from app.commerce_feedback import asks_what_is_better, named_product_ids
-from app.commerce_models import FAMILIES, TASK_LIMIT, Change, IntentPlan
+from app.commerce_models import FAMILIES, TASK_LIMIT, Change, IntentPlan, SearchInterpretation
 from app.commerce_recipients import recipient_evidence
 from app.commerce_requests import EACH_BUDGET, split_product_requests
 from app.commerce_text import (
@@ -448,6 +448,50 @@ def direct_plan(message):
         )
         if action
         else None
+    )
+
+
+STYLE_REFINEMENTS = {
+    "less formal": ("casual relaxed style", ["formal"]),
+    "more casual": ("casual relaxed style", []),
+    "more formal": ("formal dressy style", []),
+    "less flashy": ("understated minimal style", ["flashy"]),
+    "more understated": ("understated minimal style", []),
+    "simpler": ("simple minimal style", []),
+    "softer": ("soft feel", []),
+    "less sporty": ("casual understated style", ["sporty"]),
+}
+
+
+def style_refinement_plan(state, message):
+    task = state.active()
+    if not task or not task.shown or not state.storefront_id:
+        return None
+    style = re.fullmatch(
+        r"(?:please )?(?:(?:show|find|give)(?: me)? |i(?: would|'d|’d) prefer )?"
+        r"(?:some |something )?(?P<preference>" + "|".join(STYLE_REFINEMENTS) + r")"
+        r"(?: (?:options|ones|instead|please))*[?!.]?",
+        message.strip(),
+        re.I,
+    )
+    if not style or (
+        state.storefront_id == "beauty"
+        and style["preference"].casefold() not in {"simpler", "softer"}
+    ):
+        return None
+    literal = style["preference"]
+    query, avoid = STYLE_REFINEMENTS[literal.casefold()]
+    return IntentPlan(
+        intent="refine",
+        scope="shopping",
+        evidence=message,
+        recommendation_requested=True,
+        changes=[Change(field="need", value=literal, evidence=literal)],
+        interpretation=SearchInterpretation(
+            query=" ".join((task.query, query, task.need))[:500],
+            evidence=literal,
+            avoid_terms=avoid,
+        ),
     )
 
 
