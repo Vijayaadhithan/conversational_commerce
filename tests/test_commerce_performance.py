@@ -302,18 +302,30 @@ def test_question_about_displayed_options_uses_existing_batch(tmp_path):
 
 
 def test_contextual_recommendations_are_reviewed_but_budget_commands_stay_fast():
-    settings = SimpleNamespace(commerce_natural=True, commerce_fast_path=True)
+    settings = SimpleNamespace(
+        commerce_natural=True, commerce_fast_path=True, commerce_listing_highlights=False
+    )
     value = {
         "action": "recommend",
         "reply": "Validated options",
         "products": [{"product_id": "one"}],
         "preferences": {"storefront_id": "clothing"},
-        "intent": {"interpretation": {"query": "soft office clothing"}},
+        "intent": {"intent": "refine", "interpretation": {"query": "soft office clothing"}},
     }
     assert response_route(settings, "something softer instead", value) == {
         "mode": "reviewed",
         "reason": "contextual_recommendation",
     }
+    settings.commerce_listing_highlights = True
+    assert response_route(settings, "something softer instead", value)["mode"] == "highlight"
+    assert response_route(settings, "Which one would you pick?", value)["mode"] == "reviewed"
+    assert response_route(settings, "Compare these for comfort", value)["mode"] == "reviewed"
+    assert (
+        response_route(settings, "something softer instead", {**value, "snapshot_changed": True})[
+            "mode"
+        ]
+        == "reviewed"
+    )
     budget = {**value, "intent": {"changes": [{"field": "max_price", "value": "19.99"}]}}
     assert response_route(settings, "under $20 instead", budget)["mode"] == "fast"
     assert response_route(settings, "more options", value)["mode"] == "fast"

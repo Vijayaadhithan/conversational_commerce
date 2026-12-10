@@ -94,6 +94,7 @@ def main():
         "chat_provider": settings.provider,
         "natural_replies": settings.commerce_natural,
         "fast_path": settings.commerce_fast_path,
+        "listing_highlights": settings.commerce_listing_highlights,
         "compact_planner": settings.commerce_compact_planner,
         "focused_planner_examples": settings.commerce_focused_planner_examples,
         "planner_prompt_sha256": hashlib.sha256(

@@ -61,32 +61,40 @@ def concise_reasons(row):
     return list(dict.fromkeys(reasons))
 
 
-def recommendation_highlight(products):
-    """Quote one complete, relevant listing excerpt without strengthening its claim."""
-    for index, row in enumerate(products[:3], 1):
-        if row.get("listing_quality", {}).get("cautions"):
+def _listing_highlight(row, position):
+    """Quote one complete listing excerpt with its original attribution."""
+    if row.get("listing_quality", {}).get("cautions"):
+        return ""
+    for concern in reversed(row.get("concern_evidence", [])):
+        if concern.get("support") != "positive":
             continue
-        for concern in reversed(row.get("concern_evidence", [])):
-            if concern.get("support") != "positive":
-                continue
-            for item in concern.get("evidence", []):
-                text = item.get("text", "").strip()
-                if (
-                    item.get("support") == "positive"
-                    and 0 < len(text) <= 160
-                    and not re.search(r"[<>\x00-\x1f]|https?://", text, re.I)
-                ):
-                    position = row.get("display_position", index)
-                    label = {
-                        "skin_type": "lists the skin type as",
-                        "hair_type": "lists the hair type as",
-                    }.get(item.get("attribute"), "says")
-                    punctuation = "" if text.endswith((".", "!", "?")) else "."
-                    return f"Option {position}'s listing {label}: “{text}”{punctuation}"
+        for item in concern.get("evidence", []):
+            text = item.get("text", "").strip()
+            if (
+                item.get("support") == "positive"
+                and 0 < len(text) <= 160
+                and not re.search(r"[<>\x00-\x1f]|https?://", text, re.I)
+            ):
+                label = {
+                    "skin_type": "lists the skin type as",
+                    "hair_type": "lists the hair type as",
+                }.get(item.get("attribute"), "says")
+                punctuation = "" if text.endswith((".", "!", "?")) else "."
+                return f"Option {position}'s listing {label}: “{text}”{punctuation}"
     return ""
 
 
-def recommendation_reply(task, products, plan, *, cards_in_ui=False, message=""):
+def recommendation_highlights(products):
+    for index, row in enumerate(products[:3], 1):
+        if highlight := _listing_highlight(row, row.get("display_position", index)):
+            yield row, highlight
+
+
+def recommendation_highlight(products):
+    return next((text for _, text in recommendation_highlights(products)), "")
+
+
+def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="", highlight=None):
     """Useful grounded wording remains available even when model writing fails."""
     count = len(products)
     named_reference = task.sources.get("query", {}).get("similar_to")
@@ -139,7 +147,8 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="")
     ]
     if plan.intent == "refine" and additions:
         opening += f" I've included ‘{additions[-1]}’ in this search."
-    highlight = recommendation_highlight(products)
+    if highlight is None:
+        highlight = recommendation_highlight(products)
     if highlight:
         opening += " " + highlight
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):

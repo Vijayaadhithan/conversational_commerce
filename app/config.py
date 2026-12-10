@@ -26,6 +26,9 @@ class Settings:
     commerce_summary: bool = field(default_factory=lambda: flag("COMMERCE_SUMMARY_ENABLED"))
     commerce_natural: bool = field(default_factory=lambda: flag("COMMERCE_NATURAL_REPLIES"))
     commerce_fast_path: bool = field(default_factory=lambda: flag("COMMERCE_FAST_PATH"))
+    commerce_listing_highlights: bool = field(
+        default_factory=lambda: flag("COMMERCE_LISTING_HIGHLIGHTS", "0")
+    )
     commerce_compact_planner: bool = field(
         default_factory=lambda: flag("COMMERCE_COMPACT_PLANNER", "0")
     )

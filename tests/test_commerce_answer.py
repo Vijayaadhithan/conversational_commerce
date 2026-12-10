@@ -12,10 +12,12 @@ from test_commerce import Search, new, plan
 from test_commerce_feedback import seeded
 from test_commerce_stream import frames
 
-from app.commerce_answer import natural_answer
+from app.commerce_answer import natural_answer, select_listing_highlight
 from app.commerce_answer_context import GroundedAnswer, answer_facts, validate_answer
 from app.commerce_discovery import question
-from app.commerce_models import ShoppingState
+from app.commerce_models import IntentPlan, ShoppingState
+from app.commerce_performance import StageTimer
+from app.commerce_replies import recommendation_reply
 from app.config import Settings
 from app.main import create_app
 
@@ -241,3 +243,62 @@ def test_recommendation_writing_is_bounded_but_inspection_keeps_selected_evidenc
         answer_facts(state, value)["result"]["budget_evidence"]["max_price"]["evidence"]
         == "under $30"
     )
+
+
+@pytest.mark.parametrize("selection", [{"highlight": "h2"}, {"highlight": "invented"}])
+def test_one_call_selects_a_listing_quote_and_keeps_the_stream_prefix(selection):
+    state, commerce = recommendation()
+    task = state.active()
+    message = "something softer instead"
+    intent = IntentPlan(intent="refine", evidence=message, feedback="dislike")
+    for row, wording in zip(
+        commerce["products"][:2], ["Cotton fabric.", "Soft, brushed cotton."], strict=True
+    ):
+        row["concern_evidence"] = [
+            {
+                "concern": "soft",
+                "support": "positive",
+                "status": "listing_mention",
+                "evidence": [{"text": wording, "support": "positive"}],
+            }
+        ]
+    original = (
+        recommendation_reply(task, commerce["products"], intent, cards_in_ui=True, message=message)
+        + "\nAdditional committed note."
+    )
+    commerce["reply"] = original
+    chat, calls = fake_chat([selection])
+    emitted = []
+
+    def emit(name, value):
+        assert not calls
+        emitted.append((name, value))
+
+    usage = asyncio.run(
+        select_listing_highlight(chat, task, intent, message, commerce, StageTimer(), emit=emit)
+    )
+    assert len(calls) == 1 and usage["prompt_eval_count"] == 10
+    assert calls[0]["format"]["title"] == "ListingHighlight"
+    assert emitted[0][0] == "delta"
+    assert commerce["reply"].startswith(emitted[0][1]["text"])
+    assert commerce["reply"].endswith("Additional committed note.")
+    assert "I've left out the options you rejected." in commerce["reply"]
+    if selection["highlight"] == "h2":
+        assert commerce["answer_generation"]["method"] == "selected_listing_highlight"
+        assert "Soft, brushed cotton." in commerce["reply"]
+        assert "Cotton fabric." not in commerce["reply"]
+    else:
+        assert commerce["answer_generation"]["status"] == "fallback"
+        assert commerce["reply"] == original
+
+
+def test_listing_reply_skips_the_model_when_no_highlight_can_improve_it():
+    state, commerce = recommendation()
+    intent = IntentPlan(intent="refine", evidence="softer")
+    chat, calls = fake_chat([])
+    result = asyncio.run(
+        select_listing_highlight(chat, state.active(), intent, "softer", commerce, StageTimer())
+    )
+    assert result is None and not calls
+    assert commerce["answer_generation"]["status"] == "skipped"
+    assert commerce["reply"] == "Original grounded result"

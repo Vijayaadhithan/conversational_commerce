@@ -12,7 +12,7 @@ from starlette.datastructures import State
 
 from app.catalog import CatalogError
 from app.chat_service import ChatService
-from app.commerce_answer import natural_answer
+from app.commerce_answer import natural_answer, select_listing_highlight
 from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
 from app.commerce_intent import direct_plan
@@ -159,16 +159,37 @@ class CommerceTurnService:
         else:
             route = response_route(self.settings, message, commerce)
         commerce["response_route"] = route
+        has_cards = bool(commerce.get("products") or commerce.get("groups"))
+        if (
+            emit
+            and has_cards
+            and (
+                route["mode"] in {"highlight", "reviewed"}
+                or (route["mode"] == "legacy" and self.settings.commerce_summary)
+                or (
+                    self.settings.commerce_listing_highlights
+                    and commerce["action"] in {"recommend", "multi"}
+                    and commerce.get("products")
+                )
+            )
+        ):
+            emit("commerce", {**commerce, "provisional": True})
         if route["mode"] == "fast" or commerce.get("planner_outcome") == "deadline":
             commerce["answer_generation"] = {
                 "status": "skipped",
                 "reason": commerce.get("planner_outcome", "fast_path"),
             }
+        elif route["mode"] == "highlight":
+            selected_usage = await select_listing_highlight(
+                self.chat, state.active(), plan, message, commerce, timings, emit=emit
+            )
+            if selected_usage is not None:
+                inference.append(selected_usage)
+            if commerce["answer_generation"]["status"] == "fallback":
+                self.state.metrics.increment("listing_highlight_fallback_total")
         elif self.settings.commerce_natural:
             if progress:
                 progress("Preparing your answer…")
-            if emit and (commerce.get("products") or commerce.get("groups")):
-                emit("commerce", {**commerce, "provisional": True})
             inference.extend(
                 await natural_answer(self.chat, state, message, commerce, dialogue, timings=timings)
             )
@@ -180,8 +201,6 @@ class CommerceTurnService:
         ):
             if progress:
                 progress("Preparing highlights from the product listings…")
-            if emit:
-                emit("commerce", {**commerce, "provisional": True})
             with timings.measure("summary_seconds"):
                 summary_usage = await add_summary(self.chat, message, commerce, emit)
             if summary_usage is not None:

@@ -62,6 +62,18 @@ def response_route(settings, message, commerce):
             )
             and direct_plan(message) is None
         ):
+            if (
+                settings.commerce_listing_highlights
+                and intent.get("intent") in {"search", "refine", "new_task", "feedback"}
+                and not commerce.get("snapshot_changed")
+                and not re.search(
+                    r"\b(?:why|explain|trade.?offs?|how|better|difference|compare|"
+                    r"which|should i|would you|what do you think)\b",
+                    message,
+                    re.I,
+                )
+            ):
+                return {"mode": "highlight", "reason": "validated_listing_recommendation"}
             return {"mode": "reviewed", "reason": "contextual_recommendation"}
         if (
             commerce["action"] == "answer"

@@ -91,3 +91,27 @@ def test_stream_closing_waits_for_work_instead_of_cancelling_it():
         assert observation.outcome == "interrupted"
 
     asyncio.run(check())
+
+
+def test_validated_fast_path_streams_cards_before_completion(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMERCE_LISTING_HIGHLIGHTS", "1")
+    monkeypatch.setenv("COMMERCE_NATURAL_REPLIES", "1")
+    monkeypatch.setenv("COMMERCE_FAST_PATH", "1")
+    message = "shampoo under $30"
+    _, app, _ = harness(tmp_path, {message: plan("search", message, recommendation_requested=True)})
+    with TestClient(app) as client:
+        app.state.product_search = Search()
+        cid = new(client)
+        response = client.post(
+            f"/conversations/{cid}/messages",
+            json={"message": message},
+            headers={"Accept": "text/event-stream", "Idempotency-Key": "early-fast-cards"},
+        )
+    events = frames(response.text)
+    preview = next(data for name, data in events if name == "commerce")
+    assert preview["provisional"] and preview["products"]
+    name, result = events[-1]
+    assert name == "done"
+    assert result["commerce"]["response_route"]["mode"] == "fast"
+    assert preview["products"] == result["commerce"]["products"]
+    assert "provisional" not in result["commerce"]
