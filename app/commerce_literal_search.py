@@ -3,10 +3,12 @@
 import re
 
 from app.clothing_sizes import WAIST_SIZE, waist_size
-from app.commerce_models import Change, IntentPlan
+from app.commerce_models import Change, IntentPlan, TaskRequest
 from app.commerce_ratings import rating_requirements
 from app.commerce_recipients import recipient_evidence
+from app.commerce_requests import split_product_requests
 from app.commerce_text import budget_overrides, normalized, product_mentions
+from app.storefronts import FAMILY_STOREFRONT
 
 COLORS = "black|white|navy|blue|red|green|brown|beige|grey|gray|pink|purple|orange|yellow"
 IDENTITY_MODIFIERS = {
@@ -37,9 +39,14 @@ def literal_search_plan(state, message):
         return None
     body = message[prefix.end() :].strip().rstrip(".!")
     matches = product_mentions(body)
-    if len(matches) != 1:
+    if len(matches) == 2 and re.fullmatch(
+        r"crossbody\s+bags?", body[matches[0][0] : matches[1][1]], re.I
+    ):
+        start, end, family = matches[0][0], matches[1][1], "bags"
+    elif len(matches) == 1:
+        start, end, family, _ = matches[0]
+    else:
         return None
-    start, end, family, _ = matches[0]
     modifier = body[:start].strip()
     changes = [Change(field="query", value=body[:end], evidence=body[:end])]
     apparel = family in {"apparel", "footwear"}
@@ -104,6 +111,33 @@ def literal_search_plan(state, message):
         evidence=message,
         changes=changes,
         recommendation_requested=True,
+    )
+
+
+def separate_budget_plan(state, message):
+    """Use literal, fully specified product clauses with independent price ceilings."""
+    if not state.storefront_id or len(message) > 500 or not PREFIX.match(message):
+        return None
+    clauses = split_product_requests(message)
+    if not 2 <= len(clauses) <= 5:
+        return None
+    requests = []
+    for index, clause in enumerate(clauses):
+        if set(budget_overrides(clause)) != {"max_price"} or any(
+            FAMILY_STOREFRONT[family] != state.storefront_id
+            for _, _, family, _ in product_mentions(clause)
+        ):
+            return None
+        candidate = literal_search_plan(state, clause if index == 0 else "Find " + clause)
+        if candidate is None:
+            return None
+        requests.append(TaskRequest(evidence=clause, changes=candidate.changes))
+    return IntentPlan(
+        intent="search",
+        scope="shopping",
+        evidence=message,
+        recommendation_requested=True,
+        requests=requests,
     )
 
 

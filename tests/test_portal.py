@@ -435,3 +435,136 @@ def test_cart_chat_pins_results_and_recalls_previous_chat_actions(portal, monkey
     assert turn(cid=next_chat, changes=[add(a)]).status_code == 200
     assert turn(cid=next_chat, key=clear_key, empty_cart=True).json() == cleared
     assert client.get("/portal/shop", headers=alice).json()["cart_count"] == 1
+
+
+@pytest.mark.parametrize(
+    "shortlist_request",
+    [
+        "Could you show me one shampoo and two moisturizers please?",
+        "Could you pick 1 product from shampoo and 2 from moisturizer?",
+    ],
+)
+def test_sales_shortlist_comparison_cart_and_idempotent_variant_resume(
+    monkeypatch, request, shortlist_request
+):
+    from app import sales_assistant
+    from app.commerce_models import ShoppingState, ShoppingTask
+
+    monkeypatch.setenv("COMMERCE_SALES_SHORTLISTS", "1")
+    portal = request.getfixturevalue("portal")
+    client, store, _, _ = portal
+    _, shopper = make_tester(portal)
+    cid = conversation(client, shopper).json()["id"]
+
+    def listing(number, title, price, sizes):
+        asin = f"B{number:09d}"
+        return {
+            "product_id": f"amazon:{asin}",
+            "title": title,
+            "attributes": {},
+            "price": {"amount": str(price), "currency": "USD"},
+            "demo_inventory": {
+                "variants": [
+                    {
+                        "sku": f"DEMO-{asin}-{i:016X}",
+                        "options": {"size": size},
+                        "quantity": 4,
+                    }
+                    for i, size in enumerate(sizes, 1)
+                ]
+            },
+        }
+
+    shampoo = listing(1, "Shampoo A", 12, ["S"])
+    other_shampoo = listing(2, "Shampoo B", 14, ["S"])
+    moisturizer = listing(3, "Moisturizer A", 21, ["S", "M"])
+    cheaper = listing(4, "Moisturizer B", 18, ["S"])
+    other_shampoo["demo_inventory"]["variants"][0]["quantity"] = 0
+    rows = [other_shampoo, shampoo, moisturizer, cheaper]
+    catalog = {row["product_id"]: ("beauty", row) for row in rows}
+
+    def load(_, ids):
+        return {key: catalog[key] for key in ids if key in catalog}
+
+    monkeypatch.setattr(sales_assistant, "load_shop_products", load)
+    monkeypatch.setattr("app.portal_shop.load_shop_products", load)
+    state = ShoppingState(
+        storefront_id="beauty",
+        tasks=[ShoppingTask(id=1, query="shampoo"), ShoppingTask(id=2, query="moisturizer")],
+        active_task_id=2,
+    )
+    store.commit_commerce_turn(
+        cid,
+        "Find shampoo under $15 and moisturizer under $25",
+        state,
+        {
+            "action": "multi",
+            "products": rows,
+            "groups": [
+                {"task_id": 1, "query": "Shampoo", "products": rows[:2]},
+                {"task_id": 2, "query": "Moisturizer", "products": rows[2:]},
+            ],
+            "reply": "Found options for both requests.",
+        },
+        0,
+    )
+
+    def turn(message, *, key=None, headers=None, **body):
+        result = client.post(
+            f"/conversations/{cid}/messages",
+            headers=(shopper if headers is None else headers)
+            | {"Idempotency-Key": key or str(uuid4())},
+            json={"message": message, **body},
+        )
+        return result
+
+    def result(message, **kwargs):
+        response = turn(message, **kwargs)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert client.get("/portal/me", headers=shopper).json()["sales_shortlists"] is True
+    chosen = result(shortlist_request)
+    assert chosen["commerce"]["sales_shortlist"] is True
+    expected = [row["product_id"] for row in (shampoo, moisturizer, cheaper)]
+    assert [row["product_id"] for row in chosen["commerce"]["products"]] == expected
+    comparison = result("Compare the two moisturizers.")
+    assert comparison["commerce"]["action"] == "compare"
+    assert [row["product_id"] for row in comparison["commerce"]["products"]] == expected[1:]
+    assert "lowest historical price" in comparison["reply"]
+
+    combined = result("Compare the moisturizers and add the cheaper one.")
+    assert [row["product_id"] for row in combined["commerce"]["basket_items"]] == [expected[-1]]
+    variants = moisturizer["demo_inventory"]["variants"]
+    for variant in variants:
+        variant["quantity"] = 0
+    blocked_cart = result("Add all three from my shortlist.")
+    assert "unavailable" in blocked_cart["reply"]
+    assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 1
+    for variant in variants:
+        variant["quantity"] = 4
+    picker = result("Add all three from my shortlist.")
+    assert [
+        row["product"]["product_id"] for row in picker["commerce"]["sales_variants"]
+    ] == expected[1:2]
+    cart_before = client.get("/portal/shop", headers=shopper).json()["cart_count"]
+    assert cart_before == 1
+    chosen_variant = moisturizer["demo_inventory"]["variants"][1]["sku"]
+    payload = {
+        "turn_id": picker["message_id"],
+        "choices": {moisturizer["product_id"]: chosen_variant},
+    }
+    _, other = make_tester(portal, "other-sales-user")
+    assert turn("Use these variants", headers=other, cart_variants=payload).status_code == 404
+    key = str(uuid4())
+    if "2 from" in shortlist_request:
+        response_message, response_fields = "Medium", {}
+    else:
+        response_message, response_fields = "Use these variants", {"cart_variants": payload}
+    added = result(response_message, key=key, **response_fields)
+    assert [row["product_id"] for row in added["commerce"]["basket_items"]] == expected
+    assert added["commerce"]["basket_items"][1]["sku"] == chosen_variant
+    assert result(response_message, key=key, **response_fields) == added
+    stale = result("Use these variants", cart_variants=payload)
+    assert "no longer active" in stale["reply"]
+    assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 4

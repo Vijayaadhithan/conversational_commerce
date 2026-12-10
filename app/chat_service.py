@@ -16,7 +16,11 @@ from app.commerce_intent import (
     product_evaluation_plan,
     recipient_plan,
 )
-from app.commerce_literal_search import explicit_catalog_filter_plan, literal_search_plan
+from app.commerce_literal_search import (
+    explicit_catalog_filter_plan,
+    literal_search_plan,
+    separate_budget_plan,
+)
 from app.commerce_models import IntentPlan
 from app.commerce_policy import handoff_plan
 from app.commerce_prompts import (
@@ -123,6 +127,11 @@ class ChatService:
             direct_plan(user)
             or (explicit_catalog_filter_plan(state, user) if not repair_reason else None)
             or (shared_refinement_plan(state, user) if not repair_reason else None)
+            or (
+                separate_budget_plan(state, user)
+                if self.settings.commerce_sales_shortlists and not repair_reason
+                else None
+            )
             or product_evaluation_plan(state, user)
             or budget_refinement_plan(state, user)
             or recipient_plan(state, user)

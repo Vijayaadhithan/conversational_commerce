@@ -232,6 +232,33 @@ def required_variants(changes, products, allowed):
     return choices
 
 
+def apply_chat_item_changes(store, db, owner, cid, changes, products):
+    updated = []
+    for change in changes:
+        item = apply_change(store, db, owner, change, products)
+        if item is None:
+            raise HTTPException(404, "An item is no longer on that list. No changes were made.")
+        record_shop_event(db, owner, cid, change.action, item)
+        updated.append(item)
+    action = changes[0].action
+    lead = {
+        "add": "Added to your cart",
+        "save": "Saved to your wishlist",
+        "move": "Moved to your cart",
+        "remove": "Removed from your cart",
+        "unsave": "Removed from your wishlist",
+        "quantity": "Updated the cart quantity",
+    }[action]
+    reply = lead + ": " + "; ".join(names(updated)) + "."
+    target = updated[0] if len(updated) == 1 and action in ("add", "move", "quantity") else None
+    extra = {
+        "basket_target": target,
+        "basket_source": "wishlist" if action in ("save", "unsave") else "cart",
+        "basket_items": updated,
+    }
+    return reply, extra
+
+
 def store_reply(store, db, record, request, identity, reply, extra):
     stamp = datetime.now(timezone.utc).isoformat()
     cid = record["id"]
@@ -330,35 +357,9 @@ def shop_chat(store, database_url, owner, request):
                         identity,
                     )
                     return {"needs_variants": choices}
-                updated = []
-                for change in request.changes:
-                    item = apply_change(store, db, owner, change, products)
-                    if item is None:
-                        raise HTTPException(
-                            404, "An item is no longer on that list. No changes were made."
-                        )
-                    record_shop_event(db, owner, cid, change.action, item)
-                    updated.append(item)
-                action = request.changes[0].action
-                lead = {
-                    "add": "Added to your cart",
-                    "save": "Saved to your wishlist",
-                    "move": "Moved to your cart",
-                    "remove": "Removed from your cart",
-                    "unsave": "Removed from your wishlist",
-                    "quantity": "Updated the cart quantity",
-                }[action]
-                reply = lead + ": " + "; ".join(names(updated)) + "."
-                target = (
-                    updated[0]
-                    if len(updated) == 1 and action in ("add", "move", "quantity")
-                    else None
+                reply, extra = apply_chat_item_changes(
+                    store, db, owner, cid, request.changes, products
                 )
-                extra = {
-                    "basket_target": target,
-                    "basket_source": "wishlist" if action in ("save", "unsave") else "cart",
-                    "basket_items": updated,
-                }
             return store_reply(store, db, record, request, identity, reply, extra)
     except Exception:
         store.release_request(identity)

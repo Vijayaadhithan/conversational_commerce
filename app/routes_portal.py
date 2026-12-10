@@ -70,7 +70,10 @@ def register_routes(app, access):
 
     @app.get("/portal/me")
     async def me(request: Request):
-        return {"user": await app.state.db_call(app.state.store.portal_me, portal(request))}
+        return {
+            "user": await app.state.db_call(app.state.store.portal_me, portal(request)),
+            "sales_shortlists": app.state.commerce_sales_shortlists,
+        }
 
     async def shop_work(request, operation, *args):
         owner = portal(request)

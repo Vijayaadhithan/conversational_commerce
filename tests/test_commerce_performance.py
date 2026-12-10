@@ -333,3 +333,19 @@ def test_contextual_recommendations_are_reviewed_but_budget_commands_stay_fast()
         response_route(settings, "something softer instead", {**value, "products": []})["mode"]
         == "fast"
     )
+
+
+def test_separately_stated_budgets_stay_with_each_product():
+    from app.commerce_literal_search import separate_budget_plan
+    from app.commerce_requests import multi_requests
+    from app.commerce_text import budget_overrides
+
+    state = ShoppingState(storefront_id="fashion")
+    message = "Find a necklace under $50 and a crossbody bag under $75"
+    plan = separate_budget_plan(state, message)
+    assert plan is not None and not plan.changes
+    scopes = multi_requests(plan, message)
+    assert [budget_overrides(scope.evidence)["max_price"] for scope in scopes] == ["49.99", "74.99"]
+    assert [scope.changes[0].value for scope in scopes] == ["necklace", "crossbody bag"]
+    assert separate_budget_plan(state, "Find a necklace and a bag under $100 total") is None
+    assert separate_budget_plan(state, "Find a necklace under $50 and a shirt under $75") is None

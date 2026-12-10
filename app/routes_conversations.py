@@ -7,11 +7,12 @@ from uuid import UUID
 from fastapi import HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
-from app.api_models import ChatRequest, NewConversation
+from app.api_models import NewConversation
 from app.commerce_models import preference_view, shopping_state_for
 from app.commerce_stream import ProgressQueue, StreamObservation, stream_turn
 from app.operations import finish_on_disconnect
 from app.request_runtime import check_deadline
+from app.sales_assistant import SalesMessage
 from app.storefronts import StorefrontID
 
 
@@ -90,7 +91,7 @@ def register_routes(app, access, service):
         return {"messages": messages, "next_after": messages[-1]["id"] if messages else after}
 
     @app.post("/conversations/{conversation_id}/messages")
-    async def send_message(conversation_id: UUID, body: ChatRequest, request: Request):
+    async def send_message(conversation_id: UUID, body: SalesMessage, request: Request):
         key = str(conversation_id)
         await app.state.db_call(app.state.store.check_owner, key, access.owner(request))
         identity, replay = await access.claim(request, "message:" + key, body)
@@ -121,6 +122,7 @@ def register_routes(app, access, service):
                         body,
                         access.owner(request),
                         identity,
+                        portal=request.state.principal.get("kind") == "portal",
                         **({"progress": report, "emit": emit} if streaming else {}),
                     )
             finally:

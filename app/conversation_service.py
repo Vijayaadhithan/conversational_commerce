@@ -5,12 +5,12 @@ from collections.abc import Callable
 from fastapi import HTTPException
 from starlette.datastructures import State
 
-from app.api_models import ChatRequest
 from app.chat_service import ChatService
 from app.commerce_service import CommerceTurnService
 from app.commerce_storefront import TurnHandler
 from app.config import Settings
 from app.inference_usage import aggregate_usage
+from app.sales_assistant import SalesMessage, sales_turn
 
 
 class ConversationService:
@@ -25,14 +25,30 @@ class ConversationService:
     async def process_message(
         self,
         key: str,
-        body: ChatRequest,
+        body: SalesMessage,
         user_id: str,
         identity,
         progress: Callable[[str], None] | None = None,
         emit=None,
+        *,
+        portal=False,
     ) -> dict:
         record = await self.state.db_call(self.state.store.check_owner, key, user_id)
         if record["mode"] == "commerce":
+            if portal and self.settings.commerce_sales_shortlists:
+                result = await self.state.db_call(
+                    sales_turn,
+                    self.state.store,
+                    self.state.product_search.database_url,
+                    user_id,
+                    record,
+                    body,
+                    identity,
+                )
+                if result is not None:
+                    return result
+            if body.cart_variants is not None:
+                raise HTTPException(409, "There is no cart variant request to finish")
             return await self.commerce.process_message(
                 record, body.message, identity, progress, emit
             )

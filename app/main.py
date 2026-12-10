@@ -137,6 +137,7 @@ def create_app(
                 lock_file.close()
 
     app = FastAPI(title="Local Conversational AI", version="1.0.0", lifespan=lifespan)
+    app.state.commerce_sales_shortlists = settings.commerce_sales_shortlists
     app.add_middleware(OperationalMiddleware, settings=operations, state=app.state)
     access = RequestAccess(app.state, operations)
     chat = ChatService(app.state, settings)
