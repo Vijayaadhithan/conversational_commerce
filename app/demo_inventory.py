@@ -188,7 +188,7 @@ def inventory_question(message):
         and re.search(
             r"\b(?:in stock|sold out|stock (?:left|level)|units? (?:left|available)|"
             r"(?:sizes?|colou?rs?|variants?) (?:\w+ ){0,3}(?:available|left)|"
-            r"available (?:sizes?|colou?rs?|variants?))\b",
+            r"available (?:sizes?|colou?rs?|variants?)|available in (?:my )?size)\b",
             text,
             re.I,
         )

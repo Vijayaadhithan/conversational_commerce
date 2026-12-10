@@ -13,7 +13,13 @@ from app.demo_inventory import inventory_question, inventory_reply
 from app.portal_shop import load_shop_products
 from app.portal_shop_chat import store_reply
 from app.request_runtime import check_deadline
-from app.sales_assistant import displayed_products
+from app.sales_assistant import (
+    CATALOG_RESULT,
+    SIZE,
+    displayed_products,
+    latest_saved,
+    size_variants,
+)
 
 SERVICE_REQUEST = re.compile(
     r"^(?:(?:please|hey|hi)[, ]+)*(?:(?:i (?:want|need|would like) to) |"
@@ -109,10 +115,13 @@ def service_reply(topics):
 def store_help_turn(store, database_url, record, body, identity, topics):
     check_deadline()
     source = "querix_demo_capabilities"
+    focus = {}
     if topics == ("demo_stock",):
         state = shopping_state_for(record)
         task = state.active()
         products = []
+        with store.connect() as db:
+            result_id, snapshot = latest_saved(db, record["id"], CATALOG_RESULT)
         if task:
             shown = displayed_products(task.shown, body.sales_result_sort)
             if has_product_reference(body.message, task):
@@ -133,11 +142,31 @@ def store_help_turn(store, database_url, record, body, identity, topics):
                 for product in products
                 if (entry := fresh.get(product["product_id"])) and entry[0] == state.storefront_id
             ]
-            reply = (
-                inventory_reply(current)
-                if current
-                else "That listing is unavailable in the current demo catalog."
-            )
+            size = re.search(rf"\bsize ({SIZE})(?=[\s?!,]|\.$|$)", body.message.casefold())
+            if not size and re.search(r"\bmy size\b", body.message, re.I):
+                saved_size = task.filters.attributes.get("size", "")
+                if isinstance(saved_size, str) and re.fullmatch(SIZE, saved_size.casefold()):
+                    size_value = saved_size.casefold()
+                else:
+                    size_value = ""
+            else:
+                size_value = size[1] if size else ""
+            if not current:
+                reply = "That listing is unavailable in the current demo catalog."
+            elif size_value and len(current) == 1 and current[0].get("demo_inventory"):
+                product = current[0]
+                available = sum(v["quantity"] for v in size_variants(product, size_value))
+                status = f"{available} available" if available else "unavailable"
+                reply = f"{product['title']} in size {size_value.upper()} · {status} in the simulated demo inventory."
+            else:
+                reply = inventory_reply(current)
+            if len(current) == 1 and current[0]["product_id"] in {
+                item["product_id"] for item in snapshot.get("products", [])
+            }:
+                focus = {
+                    "sales_focus_id": current[0]["product_id"],
+                    "sales_focus_result": result_id,
+                }
             source = "active_demo_inventory"
         else:
             reply = (
@@ -156,5 +185,5 @@ def store_help_turn(store, database_url, record, body, identity, topics):
             body,
             identity,
             reply,
-            {"action": "clarify", "service_topics": list(topics), "answer_source": source},
+            {"action": "answer", "service_topics": list(topics), "answer_source": source, **focus},
         )

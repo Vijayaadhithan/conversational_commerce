@@ -12,15 +12,13 @@ if TYPE_CHECKING:
     from app.commerce_models import ShoppingState
 
 STOREFRONT_PROMPT = (
-    "The storefront in context is immutable. Set requested_storefront only for a clear "
-    "current shopping request: clothing (garments), beauty (including personal care), "
-    "footwear, fashion (accessories only). Scalp care can mean beauty without a named "
-    "product. Leave null for ambiguity, unrelated text or references to existing results. "
-    "Extract explicit cross-section products normally for a visible handoff; never inherit "
-    "another product's constraints. Clothing uses garment/fit/material/occasion; footwear "
-    "uses type/activity/sizing system; accessories use item/style/material; beauty uses "
-    "type/concerns. Preserve literal wording. For nonsense or unclear items, clarify with "
-    "no invented product or properties.\n"
+    "Current storefront is fixed. Set requested_storefront for explicit cross-section shopping: "
+    "clothing (garments), beauty (personal/scalp care), footwear, fashion (accessories). "
+    "Use null for unrelated or unclear text and references to shown items. Extract cross-section "
+    "requests normally for handoff. Never transfer constraints. Preserve literal requests: "
+    "clothing fit/material/occasion, footwear activity/sizing, accessories style/material, "
+    "beauty concerns. Browse by occasion, activity or concern if useful. Ask one focused question "
+    "when needed; never invent products or properties. Compare shown products for tradeoff questions.\n"
 )
 
 

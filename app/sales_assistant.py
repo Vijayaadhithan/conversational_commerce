@@ -16,6 +16,7 @@ from app.commerce_errors import IntentError
 from app.commerce_models import IntentPlan, preference_view, shopping_state_for
 from app.commerce_replies import card_reply, compare_prices, fragrance_reply
 from app.commerce_storefront import handle_storefront_turn
+from app.demo_inventory import normalize_demo_size
 from app.portal_shop import (
     PRODUCT_ID,
     SKU,
@@ -24,6 +25,7 @@ from app.portal_shop import (
     load_shop_products,
     owned_shop_chat,
     price_in_usd,
+    product_variants,
 )
 from app.portal_shop_chat import (
     MAX_TURN_ITEMS,
@@ -74,6 +76,7 @@ class SalesAction:
     counts: tuple[tuple[str, int], ...] = ()
     criterion: str = "price"
     position: int = 0
+    size: str = ""
 
 
 NUMBERS = {
@@ -88,6 +91,11 @@ ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
 NUMBER = "|".join([r"[0-9]{1,3}", *NUMBERS])
 COUNTED = rf"(?P<count>{NUMBER})\s+(?:(?:(?:products?|options?|items?)\s+)?(?:from|of|for)\s+)?(?P<name>.+)"
 PLURAL = {"them", "these", "those", "both", "all", "these options", "those products", "the two"}
+CHEAPER = (
+    r"(?:the )?(?:cheaper|less expensive|lower[- ]priced|lowest[- ]priced|cheapest)"
+    r"(?: (?:one|option|item|pair))?|(?:whichever|whatever) (?:one )?(?:is|costs) (?:cheaper|less)"
+)
+SIZE = r"(?:xxs|xs|s|m|l|xl|[23]xl|xxl|xxxl|small|medium|large|extra (?:small|large)|(?:(?:us|uk|eu) )?\d{1,2}(?:\.5)?)"
 ADD_CART = re.compile(
     r"^(?:add|put|place)\s+(.+?)\s+(?:to|in|into)\s+(?:(?:my|the|teh)\s+)?"
     r"(?:shopping\s+)?(?:cart|car)$"
@@ -106,6 +114,12 @@ def sales_action(message, has_variant_selection):
     text = normalized(message).strip(" .!?")
     text = re.sub(r"^(?:(?:please|can you|could you|would you)\s*[, ]\s*)+", "", text)
     text = re.sub(r"\s*,?\s+please$", "", text)
+    size = ""
+    if match := re.fullmatch(rf"(.+) (?:in|with) size ({SIZE})(.*)", text):
+        before, candidate, after = match.groups()
+        if not after or re.fullmatch(r" (?:to|in|into) (?:my |the )?(?:shopping )?cart", after):
+            size = candidate
+            text = before + after
     if text in {"cancel", "cancel that", "cancel the cart request", "never mind", "nevermind"}:
         return SalesAction("cancel")
     if match := re.fullmatch(
@@ -123,16 +137,24 @@ def sales_action(message, has_variant_selection):
         )
     combined = re.fullmatch(
         r"compare\s+(.+?)(?:,?\s+(?:and|then))\s+(add|put|save|wishlist)\s+"
-        r"(?:(?:the\s+)?(cheaper|less expensive|lowest[- ]priced)\s+(?:one|option|item)"
+        rf"(?:({CHEAPER})"
         r"|whichever\s+is\s+(gentler|lighter|better))"
-        r"(?:\s+(?:to|in)\s+(?:(?:my|the)\s+)?(?:cart|wishlist))?",
+        r"(?:\s+(?:to|in)\s+(?:(?:my|the)\s+)?(?P<destination>cart|wishlist))?",
         text,
     )
     if combined:
+        saving = combined[2] in {"save", "wishlist"}
+        if combined["destination"] and combined["destination"] != (
+            "wishlist" if saving else "cart"
+        ):
+            return None
+        if size and saving:
+            return None
         return SalesAction(
-            "compare_and_save" if combined[2] in {"save", "wishlist"} else "compare_and_add",
+            "compare_and_save" if saving else "compare_and_add",
             combined[1],
             criterion=combined[4] or "price",
+            size=size,
         )
     if re.fullmatch(
         r"(?:actually\s*,?\s+)?(?:remove|take out)\s+(?:the\s+)?"
@@ -143,10 +165,21 @@ def sales_action(message, has_variant_selection):
         return SalesAction("remove_priciest")
     if match := re.fullmatch(r"(?:save|wishlist) (.+?)(?: to (?:(?:my|the) )?wishlist)?", text):
         return SalesAction("save_compared", match[1])
-    if match := re.fullmatch(r"(?:compare|show the difference between)\s+(.+)", text):
+    if not size and (
+        match := re.fullmatch(
+            r"(?:compare|show (?:me )?the difference between|what(?:'s| is) the difference between)"
+            r"\s+(.+)",
+            text,
+        )
+    ):
         return SalesAction("compare", re.sub(r"\s+(?:side[- ]by[- ]side|for me)$", "", match[1]))
+    if match := re.fullmatch(r"how do (.+) compare", text):
+        return SalesAction("compare", match[1])
     if match := ADD_CART.fullmatch(text):
-        return SalesAction("add", match[1])
+        return SalesAction("add", match[1], size=size)
+    if match := re.fullmatch(r"(?:add|put)\s+(.+)", text):
+        if size or re.fullmatch(CHEAPER, match[1]):
+            return SalesAction("add", match[1], size=size)
     if match := re.fullmatch(r"(?:add|put)\s+(them|both|these|those|all of them)", text):
         return SalesAction("add", "them" if match[1] == "all of them" else match[1])
     if match := re.fullmatch(
@@ -296,7 +329,7 @@ def displayed_products(products, sort):
     return [{**item, "display_position": index} for index, item in enumerate(ordered, 1)]
 
 
-def compare_candidates(snapshot, subject, sort=None):
+def compare_candidates(snapshot, subject, sort=None, *, focus=None):
     products = snapshot.get("products", [])
     groups = product_groups(snapshot)
     if subject in PLURAL or subject_key(subject) == ("shortlist",):
@@ -330,25 +363,20 @@ def compare_candidates(snapshot, subject, sort=None):
         ]
 
     if subject in {"the first two", "first two", "the first two options"}:
-        positions = [1, 2]
-    elif numbered := re.fullmatch(
-        r"(?:options?\s+)?([1-9][0-9]?)\s+(?:and|vs\.?)\s+(?:option\s+)?([1-9][0-9]?)",
-        subject,
-    ):
-        positions = [int(numbered[1]), int(numbered[2])]
+        references = ["1", "2"]
     else:
-        return []
-    if positions[0] == positions[1]:
+        references = re.split(r"\s+(?:and|with|to|against|versus|vs\.?)\s+", subject)
+    if len(references) != 2:
         return []
 
     choices = []
     for group in groups or ([{"products": products}] if not scoped else []):
-        displayed = {
-            item.get("display_position") or index: item
-            for index, item in enumerate(displayed_products(group["products"], sort), 1)
-        }
-        if all(position in displayed for position in positions):
-            choices.append([displayed[position] for position in positions])
+        cards = displayed_products(group["products"], sort)
+        pair = [single_selection(cards, reference, focus=focus) for reference in references]
+        if all(len(items) == 1 for items in pair):
+            first, second = pair[0][0], pair[1][0]
+            if first["product_id"] != second["product_id"]:
+                choices.append([first, second])
     return choices[0] if len(choices) == 1 else []
 
 
@@ -375,12 +403,9 @@ def update_saved_products(
     variants,
     pending_id,
     operation,
+    size="",
 ):
     cid = record["id"]
-    changes = [
-        ShopItemChange(action=operation, product_id=product_id, sku=variants.get(product_id))
-        for product_id in ids
-    ]
     try:
         catalog = load_shop_products(database_url, set(ids))
         with store.connect() as db:
@@ -389,7 +414,9 @@ def update_saved_products(
             allowed = allowed_sections(store, db, owner)
             record = owned_shop_chat(db, owner, cid, allowed)
             if pending_id is not None and latest_saved(db, cid)[0] != pending_id:
-                raise HTTPException(409, "That variant request is no longer active.")
+                raise HTTPException(
+                    409, "The conversation moved on. Choose from the current results."
+                )
             pinned = saved_turn(db, cid, result_id)
             valid_source = pinned.get("action") in {"recommend", "multi"} or (
                 operation == "save" and pinned.get("sales_comparison_selection") is True
@@ -400,7 +427,40 @@ def update_saved_products(
                 raise HTTPException(
                     409, "That result changed. Choose products from the current results."
                 )
+            if size:
+                product = catalog.get(ids[0], (None, None))[1]
+                matches = size_variants(product, size)
+                available = [variant for variant in matches if variant["quantity"] > 0]
+                if not available:
+                    raise HTTPException(
+                        409,
+                        f"I don’t have size {size.upper()} available in the demo inventory for that option.",
+                    )
+                if variants and variants.get(ids[0]) not in {
+                    variant["sku"] for variant in available
+                }:
+                    raise HTTPException(409, f"Choose an available variant in size {size.upper()}.")
+                if len(available) == 1:
+                    variants = {ids[0]: available[0]["sku"]}
+            changes = [
+                ShopItemChange(
+                    action=operation, product_id=product_id, sku=variants.get(product_id)
+                )
+                for product_id in ids
+            ]
             if picker := required_variants(changes, catalog, allowed):
+                if size:
+                    product = picker[0]["product"]
+                    inventory = product["demo_inventory"]
+                    picker = [
+                        {
+                            **picker[0],
+                            "product": {
+                                **product,
+                                "demo_inventory": {**inventory, "variants": available},
+                            },
+                        }
+                    ]
                 return shopping_response(
                     store,
                     db,
@@ -409,7 +469,12 @@ def update_saved_products(
                     identity,
                     "Choose the available variants and I’ll add these items.",
                     sales_variants=picker,
-                    sales_pending={"result_id": result_id, "ids": ids, "compared": compared},
+                    sales_pending={
+                        "result_id": result_id,
+                        "ids": ids,
+                        "compared": compared,
+                        "size": size,
+                    },
                 )
             reply, extra = apply_chat_item_changes(store, db, owner, cid, changes, catalog)
             if compared:
@@ -434,18 +499,27 @@ def update_saved_products(
             return shopping_response(store, db, record, body, identity, str(exc.detail))
 
 
+def size_variants(product, size):
+    wanted = normalize_demo_size(size)
+    return [
+        variant
+        for variant in product_variants(product)
+        if (value := normalized(str(variant["options"].get("size", ""))))
+        and normalize_demo_size(value) == wanted
+    ]
+
+
 def variant_choices(picker, subject):
-    aliases = {"small": "s", "medium": "m", "large": "l", "extra large": "xl"}
     if not subject or len(picker) != 1:
         return {}
     product = picker[0]["product"]
-    wanted = aliases.get(subject, subject)
+    wanted = normalize_demo_size(subject)
     matches = [
         variant["sku"]
         for variant in product["demo_inventory"]["variants"]
         if variant["quantity"] >= picker[0]["units"]
         and any(
-            aliases.get(normalized(value), normalized(value)) == wanted
+            normalize_demo_size(normalized(value)) == wanted
             for value in variant["options"].values()
         )
     ]
@@ -534,22 +608,40 @@ def find_and_compare(store, record, body, identity, action, search, handler):
     return response
 
 
-def wishlist_selection(products, subject):
-    if re.fullmatch(
-        r"(?:the )?(?:cheaper|less expensive|lowest[- ]priced) (?:one|option|item)", subject
-    ):
+def single_selection(products, subject, *, focus=None):
+    if re.fullmatch(CHEAPER, subject):
         prices = [price_in_usd(product) for product in products]
         if prices and all(price is not None for price in prices):
             lowest = min(prices)
             return [product for product, price in zip(products, prices) if price == lowest]
         return []
-    if number := re.fullmatch(r"(?:option |number )?([1-9][0-9]?)", subject):
+    if subject in {"it", "this", "that", "this one", "that one"}:
+        return [product for product in products if product["product_id"] == focus]
+    position = re.fullmatch(
+        r"(?:the )?(?:options? |number |#)?([1-9][0-9]?|first|second|third|fourth|fifth)"
+        r"(?:st|nd|rd|th)?(?: (?:one|option|item|pair))?",
+        subject,
+    )
+    if position:
+        number = ORDINALS.get(position[1]) or int(position[1])
         return [
             item
             for index, item in enumerate(products, 1)
-            if (item.get("display_position") or index) == int(number[1])
+            if (item.get("display_position") or index) == number
         ]
     return [item for item in products if normalized(item["title"]) == subject]
+
+
+def select_from_results(snapshot, subject, sort, *, focus=None):
+    products = snapshot.get("products", [])
+    groups = product_groups(snapshot) or [{"products": products}]
+    selected = {}
+    for group in groups:
+        for item in single_selection(
+            displayed_products(group["products"], sort), subject, focus=focus
+        ):
+            selected[item["product_id"]] = item
+    return list(selected.values())
 
 
 def remove_priciest(store, database_url, owner, record, body, identity):
@@ -619,6 +711,8 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         reset_id, _ = latest_saved(db, cid, "json_extract(c.metadata,'$.intent.intent')='reset'")
         latest_id, latest = latest_saved(db, cid, CATALOG_RESULT, reset_id or 0)
         shortlist_id, shortlist = latest_saved(db, cid, SHORTLIST_RESULT, reset_id or 0)
+        focus = last.get("sales_focus_id") if last.get("sales_focus_result") == latest_id else None
+        size = action.size
 
         if action.kind == "cancel":
             return shopping_response(
@@ -634,7 +728,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     record,
                     body,
                     identity,
-                    "That variant request is no longer active. Ask me to add your shortlist again.",
+                    "That variant request is no longer active. Ask me to add the item again.",
                 )
             choices = (
                 selection.choices
@@ -654,6 +748,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     sales_pending=pending,
                 )
             result_id, ids, compared = pending["result_id"], pending["ids"], pending["compared"]
+            size = pending.get("size", "")
 
         elif action.kind == "shortlist":
             if selections := shortlisted_groups(latest, action.counts):
@@ -672,12 +767,15 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             explicit = "shortlist" in action.subject.split()
             active = shortlist_id is not None and latest_id == shortlist_id
             result_id, snapshot = (shortlist_id, shortlist) if explicit else (latest_id, latest)
-            if action.kind == "add" and not active and not explicit:
-                return None
             if action.kind == "save_compared":
-                if not last.get("sales_comparison_selection"):
+                if last.get("sales_comparison_selection"):
+                    products = last["products"]
+                    result_id = last_id
+                elif last.get("sales_comparison_result") == latest_id and last.get("products"):
+                    products = last["products"]
+                else:
                     return None
-                chosen = wishlist_selection(last["products"], action.subject)
+                chosen = single_selection(products, action.subject, focus=focus)
                 if len(chosen) != 1:
                     return shopping_response(
                         store,
@@ -690,9 +788,8 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         products=last["products"],
                         sales_comparison_selection=True,
                     )
-                result_id = last_id
             if not result_id:
-                if action.kind == "compare" and not explicit:
+                if action.kind in {"compare", "add"} and not explicit:
                     return None
                 return shopping_response(
                     store,
@@ -707,9 +804,12 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                 compared = []
             elif action.kind in {"compare", "compare_and_add", "compare_and_save"}:
                 selected = compare_candidates(
-                    snapshot, action.subject, body.sales_result_sort if not explicit else None
+                    snapshot,
+                    action.subject,
+                    body.sales_result_sort if not explicit else None,
+                    focus=focus,
                 )
-                if action.kind == "compare" and (not active or not selected) and not explicit:
+                if action.kind == "compare" and not selected and not explicit:
                     return None
                 if not 2 <= len(selected) <= 5 or any(
                     price_in_usd(item) is None for item in selected
@@ -766,8 +866,8 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         **comparison,
                     )
                 ids = [cheapest[0]["product_id"]]
-            else:
-                if action.subject not in PLURAL and not explicit:
+            elif action.subject in PLURAL or explicit:
+                if size or not (active or explicit) or not shortlist_id:
                     return None
                 ids = [row["product_id"] for row in shortlist["products"]]
                 if not explicit and last.get("sales_comparison_result") == result_id:
@@ -792,6 +892,32 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         f"The referenced list has {len(ids)} products. Which {expected} should I add?",
                     )
                 compared = []
+            else:
+                price_choice = bool(re.fullmatch(CHEAPER, action.subject))
+                if price_choice:
+                    products = (
+                        last.get("products", [])
+                        if last.get("sales_comparison_result") == latest_id
+                        else []
+                    )
+                    selected = single_selection(products, action.subject)
+                else:
+                    selected = select_from_results(
+                        snapshot, action.subject, body.sales_result_sort, focus=focus
+                    )
+                if len(selected) != 1:
+                    if price_choice or size or len(selected) > 1:
+                        return shopping_response(
+                            store,
+                            db,
+                            record,
+                            body,
+                            identity,
+                            "Which option should I add? Give me its name or compare the options first.",
+                        )
+                    return None
+                ids = [selected[0]["product_id"]]
+                compared = []
             choices = {}
     return update_saved_products(
         store,
@@ -804,6 +930,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         ids,
         compared,
         choices,
-        last_id if action.kind == "variant" else None,
+        last_id,
         operation,
+        size,
     )

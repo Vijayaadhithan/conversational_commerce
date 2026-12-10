@@ -636,6 +636,118 @@ def test_sales_shortlist_comparison_cart_and_idempotent_variant_resume(
     assert len(client.get("/portal/shop", headers=shopper).json()["wishlist"]) == 2
 
 
+@pytest.mark.parametrize(
+    "comparison, purchase, sort",
+    [
+        ("Compare it with the first", "Add the cheaper one in size 9", None),
+        (
+            "What's the difference between that one and option 1?",
+            "Could you put whichever costs less in size 9 in my cart?",
+            "price-desc",
+        ),
+    ],
+)
+def test_sales_stock_followup_comparison_and_sized_cart(
+    request, monkeypatch, comparison, purchase, sort
+):
+    from app.commerce_models import ShoppingState, ShoppingTask, preference_view
+    from app.search_models import ProductFilters
+
+    monkeypatch.setenv("COMMERCE_SALES_SHORTLISTS", "1")
+    portal = request.getfixturevalue("portal")
+    client, store, _, _ = portal
+    _, shopper = make_tester(portal, "footwear-shopper", ["footwear"])
+    cid = conversation(client, shopper, "footwear").json()["id"]
+
+    def shoe(number, price, before):
+        asin = f"B{number:09d}"
+        return {
+            "product_id": f"amazon:{asin}",
+            "title": f"Walking Shoe {number}",
+            "display_position": number,
+            "category": {"domain": "footwear", "family": "shoes"},
+            "price": {"amount": str(price), "currency": "USD"},
+            "demo_inventory": {
+                "quantity": before + 3,
+                "variants": [
+                    {
+                        "sku": f"DEMO-{asin}-0000000000000001",
+                        "options": {"size": "8"},
+                        "quantity": 3,
+                    },
+                    {
+                        "sku": f"DEMO-{asin}-0000000000000002",
+                        "options": {"size": "9"},
+                        "quantity": before,
+                    },
+                ],
+            },
+        }
+
+    expensive, cheaper = shoe(1, 49, 2), shoe(2, 39, 1)
+    rows = [expensive, cheaper]
+    catalog = {row["product_id"]: ("footwear", row) for row in rows}
+
+    def load(_, ids):
+        return {key: catalog[key] for key in ids if key in catalog}
+
+    for module in ("sales_assistant", "commerce_store_help", "portal_shop"):
+        monkeypatch.setattr(f"app.{module}.load_shop_products", load)
+    state = ShoppingState(
+        storefront_id="footwear",
+        active_task_id=1,
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="walking shoes",
+                need="for long shifts",
+                filters=ProductFilters(max_price=60, attributes={"size": "9"}),
+                shown=rows,
+            ),
+        ],
+    )
+    store.commit_commerce_turn(
+        cid,
+        "Those look too sporty. Show me other options.",
+        state,
+        {
+            "action": "recommend",
+            "reply": "Here are two walking shoes.",
+            "products": rows,
+            "preferences": preference_view(state),
+        },
+        0,
+    )
+
+    def turn(message, key=None):
+        response = client.post(
+            f"/conversations/{cid}/messages",
+            headers=shopper | {"Idempotency-Key": key or str(uuid4())},
+            json={"message": message} | ({"sales_result_sort": sort} if sort else {}),
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    stock = turn("Is the second pair available in my size?")
+    assert "Walking Shoe 2 in size 9 · 1 available" in stock["reply"]
+    compared = turn(comparison)
+    assert [item["product_id"] for item in compared["commerce"]["products"]] == [
+        cheaper["product_id"],
+        expensive["product_id"],
+    ]
+    assert "lowest historical price" in compared["reply"]
+    assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 0
+    key = str(uuid4())
+    added = turn(purchase, key)
+    assert "Added to your cart" in added["reply"]
+    assert added["commerce"]["basket_items"][0]["product_id"] == cheaper["product_id"]
+    assert added["commerce"]["basket_items"][0]["options"] == {"size": "9"}
+    assert turn(purchase, key) == added
+    rejected = turn("Compare the first and second and add whichever costs less in size 10.")
+    assert "size 10 available" in rejected["reply"]
+    assert client.get("/portal/shop", headers=shopper).json()["cart_count"] == 1
+
+
 def test_remove_and_find_lighter_uses_one_cart_line_and_replays_atomically(request, monkeypatch):
     from decimal import Decimal
 
