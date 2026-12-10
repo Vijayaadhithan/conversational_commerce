@@ -5,6 +5,7 @@ import re
 from app.commerce_discovery import question
 from app.commerce_errors import IntentError, PreferenceConflict
 from app.commerce_feedback import named_product_ids, products_by_id
+from app.commerce_goals import snow_results_correction
 from app.commerce_intent import archive_task_number, filter_edit_plan, return_task_name
 from app.commerce_models import ACTIVE_TASK_LIMIT, IntentPlan, PendingSearch, ShoppingState
 from app.commerce_recommendations import recommend_or_inspect
@@ -124,6 +125,13 @@ def handle_turn(saved, plan, message, search):
     if archive is not None:
         return archive_task(state, archive, search, handle_turn)
     state.pending_request = None
+    if plan.intent == "refine" and not plan.changes and snow_results_correction(state, message):
+        task = state.active()
+        state.displayed_task_ids = [task.id]
+        state.turns += 1
+        task.pending_question = state.pending_question = ""
+        task.pending_kind = state.pending_kind = ""
+        return recommend_or_inspect(state, plan, message, "", search, correction=True)
     returning = return_task_name(message)
     if returning:
         restored = restore_archived_task(state, returning, message, plan)

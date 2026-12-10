@@ -4,6 +4,13 @@ import re
 
 from app.listing_quality import keyword_heavy
 
+SNOW_LISTING = (
+    r"\b(?:snow (?:boots?|shoes?|use)|snow[- ]?(?:proof|resistan\w*)|"
+    r"(?:(?:for|in|through|against) (?:the |deep |light |heavy )?)snow|"
+    r"snowy (?:weather|conditions|terrain))\b"
+)
+WARMTH_LISTING = r"\b(?:warm|warmth|insulated|insulation|thermal|(?:fur|fleece)[ -]lined)\b"
+
 # These are text-topic aliases, not ingredient -> benefit or medical inference rules.
 TOPICS = (
     (
@@ -13,7 +20,12 @@ TOPICS = (
     ),
     (r"\b(?:comfy|comfort\w*)\b", r"\b(?:comfy|comfort\w*)\b", "comfort wording"),
     (r"\bsoft\w*\b", r"\bsoft(?:ness)?\b", "soft fabric wording"),
-    (r"\b(?:warm|warmth)\b", r"\b(?:warm|warmth|insulated|thermal)\b", "warmth wording"),
+    (
+        r"\b(?:warm|warmth|cold (?:climates?|weather|conditions)|insulat\w*)\b",
+        WARMTH_LISTING,
+        "warmth wording",
+    ),
+    (r"\b(?:snow|snowy)\b", SNOW_LISTING, "snow-use wording"),
     (r"\b(?:lightweight|light weight)\b", r"\blight[ -]?weight\b", "lightweight wording"),
     (r"\bcasual\b", r"\bcasual\b", "casual style wording"),
     (r"\boffice\b", r"\boffice\b|\bworkwear\b|\bbusiness (?:casual|attire)\b", "office wording"),
@@ -87,6 +99,21 @@ def evidence_fields(record):
     # Legacy persisted cards / lightweight search adapters only have excerpts.
     for item in record.get("listing_evidence", []):
         yield item["field"], item["text"]
+
+
+def footwear_weather_evidence(record):
+    """Summarize explicit listing language; conflicting claims cannot support a match."""
+    fields = list(evidence_fields(record))
+
+    def supported(pattern):
+        claims = {
+            support_for(text, match)
+            for _, text in fields
+            for match in re.finditer(pattern, text, re.I)
+        }
+        return "positive" in claims and "negated" not in claims
+
+    return {"snow": supported(SNOW_LISTING), "warmth": supported(WARMTH_LISTING)}
 
 
 def concern_evidence(record, concerns):

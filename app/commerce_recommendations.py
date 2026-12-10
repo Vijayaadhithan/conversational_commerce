@@ -18,6 +18,7 @@ from app.commerce_feedback import (
     rejected_ids,
     resolved_products,
 )
+from app.commerce_goals import snow_footwear
 from app.commerce_intent import named_similarity_target
 from app.commerce_models import RECENT_PRODUCT_LIMIT
 from app.commerce_replies import (
@@ -92,7 +93,7 @@ def _inspection_reply(state, task, plan, message, selected, evaluation):
     }
 
 
-def recommend_or_inspect(state, plan, message, old_pending, search):
+def recommend_or_inspect(state, plan, message, old_pending, search, *, correction=False):
     task = state.active()
     if plan.intent in {"details", "compare", "similar", "answer"}:
         selected = resolved_products(task, message)
@@ -252,6 +253,9 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
             "query_size",
         )
     product_goal = task.query
+    snow_use = snow_footwear(product_goal, task.need)
+    if snow_use and not snow_footwear(product_goal):
+        product_goal += " for snow"
     bundle = task.sources.get("bundle_contents")
     if bundle:
         product_goal = f"{bundle['goal']} with {bundle['value']}"
@@ -306,7 +310,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         }
     elif keep_similarity:
         search_metadata["similarity_reference"] = similarity
-    if products:
+    if products or correction:
         current_ids = {row["product_id"] for row in products}
         history = {
             row["product_id"]: row
@@ -320,7 +324,12 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
         task.focused_positions = []
         task.focused_product_ids = []
         task.last_search = search_metadata
-    if not products:
+    if not products and snow_use:
+        reply = (
+            "I couldn’t find footwear with listing evidence for snow use under your current filters. "
+            "Would you like to change a filter or keep looking for the same kind of footwear?"
+        )
+    elif not products:
         reply = no_results_reply(task, more=plan.intent == "more", message=message)
     else:
         reply = recommendation_reply(
@@ -330,9 +339,12 @@ def recommend_or_inspect(state, plan, message, old_pending, search):
             reply += f"\nI can show up to {limit} in this batch. Ask for more to continue."
         elif requested and len(products) < requested:
             reply += f"\nThis search returned {len(products)} of the {requested} you requested."
+    if correction:
+        reply = "I checked the snow footwear again. " + reply
     return state, {
         "action": "recommend",
         "reply": reply,
         "products": products,
         "search": search_metadata,
+        **({"answer_source": "snow_results_correction"} if correction else {}),
     }

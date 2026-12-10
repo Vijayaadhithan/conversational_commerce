@@ -113,6 +113,19 @@ def price_alternative(products, highlight):
 def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="", highlight=None):
     """Useful grounded wording remains available even when model writing fails."""
     count = len(products)
+    snow_match = (
+        cards_in_ui
+        and plan.intent != "similar"
+        and bool(products)
+        and all(row.get("footwear_weather", {}).get("snow") for row in products)
+    )
+    department = task.filters.attributes.get("department")
+    recipient = {
+        "mens": "adult men",
+        "womens": "adult women",
+        "boys": "boys",
+        "girls": "girls",
+    }.get(department)
     named_reference = task.sources.get("query", {}).get("similar_to")
     subject = (
         f"similar to {named_reference}"
@@ -121,11 +134,16 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     )
     opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} {subject}"
     opening += ", based on your saved preferences." if task.need else "."
+    if snow_match:
+        more = "more " if plan.intent == "more" else ""
+        options = "option" if count == 1 else "options"
+        audience = f"For {recipient}, " if recipient else ""
+        opening = f"{audience}I found {count} {more}{options} with listings that mention snow use."
     if plan.feedback == "dislike":
         opening = "I've left out the options you rejected. " + opening
     elif plan.feedback == "like":
         opening = "I've saved the options you liked. " + opening
-    elif plan.intent == "more":
+    elif plan.intent == "more" and not snow_match:
         opening = f"I found {count} more {'option' if count == 1 else 'options'} {subject}."
     new_price = any(
         change.field == "max_price" for change in plan.changes
@@ -144,14 +162,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         opening += f" Minimum rating: {task.filters.min_rating:g} stars."
     if task.filters.min_rating_count is not None:
         opening += f" At least {task.filters.min_rating_count:,} customer ratings."
-    department = task.filters.attributes.get("department")
-    recipient = {
-        "mens": "adult men",
-        "womens": "adult women",
-        "boys": "boys",
-        "girls": "girls",
-    }.get(department)
-    if recipient:
+    if recipient and not snow_match:
         opening += f" For {recipient}."
     additions = [
         change.value
@@ -163,15 +174,23 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     ]
     if plan.intent == "refine" and additions:
         opening += f" I've included ‘{additions[-1]}’ in this search."
-    if highlight is None:
+    if snow_match:
+        warm = next((row for row in products if row["footwear_weather"]["warmth"]), None)
+        if warm:
+            opening += f" I’d start with option {warm.get('display_position', 1)}. Its listing also mentions warmth."
+        else:
+            opening += " The available listings don’t confirm warmth."
+        if "size" not in task.filters.attributes:
+            opening += " What shoe size should I look for?"
+    elif highlight is None:
         highlight = recommendation_highlight(products)
-    if highlight:
+    if highlight and not snow_match:
         opening += " " + highlight
         if cards_in_ui:
             opening += price_alternative(products, highlight)
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):
         opening += " Some listings still mention properties related to your feedback; check their cautions."
-    if task.need:
+    if task.need and not snow_match:
         incomplete = any(
             not all(
                 any(

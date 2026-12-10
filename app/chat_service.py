@@ -8,6 +8,7 @@ from starlette.datastructures import State
 
 from app.catalog import strict_json
 from app.commerce_errors import InvalidShoppingIntent
+from app.commerce_goals import snow_results_correction
 from app.commerce_intent import (
     budget_refinement_plan,
     direct_plan,
@@ -122,6 +123,10 @@ class ChatService:
 
     async def shopping_plan(self, state, user, repair_reason="", *, dialogue=()):
         task = state.active()
+        if snow_results_correction(state, user):
+            return IntentPlan(
+                intent="refine", scope="shopping", evidence=user, recommendation_requested=True
+            ), {}
         if state.storefront_id and task and task.shown and inventory_question(user):
             return IntentPlan(intent="answer", scope="shopping", evidence=user), {}
         deterministic = (

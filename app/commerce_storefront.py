@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from app.catalog import CatalogError
 from app.commerce_errors import IntentError, PreferenceConflict, ScopeConflict
+from app.commerce_goals import snow_results_correction
 from app.commerce_intent import filter_edit_plan
 from app.commerce_models import IntentPlan, ShoppingState
 from app.commerce_requests import multi_requests
@@ -47,6 +48,8 @@ def route_request(
     if not evidence_ok(plan.evidence, message):
         raise IntentError("Intent lacks current-message evidence")
     if filter_edit_plan(message):
+        return None
+    if plan.intent == "refine" and not plan.changes and snow_results_correction(state, message):
         return None
     if (
         pending_target(state, message)

@@ -3,6 +3,7 @@
 import re
 
 from app.clothing_sizes import waist_size, waist_size_pattern
+from app.commerce_goals import CLOSED_FOOTWEAR, snow_footwear
 from app.commerce_text import bundle_request
 from app.demo_inventory import normalize_demo_size
 from app.storefronts import STOREFRONTS
@@ -147,6 +148,7 @@ def product_goal_sql(goal):
             conditions.append(full_text + " ~* %s")
             values.append(r"\mtravel[- ]siz(e|ed)\M")
         return " AND " + " AND ".join(conditions), values
+    snow_use = snow_footwear(goal)
     rules = [
         (r"\brazor blades?\b", r"\m(blades?|cartridges?|refills?)\M"),
         (r"\blipsticks?\b", r"\mlipsticks?\M"),
@@ -163,8 +165,13 @@ def product_goal_sql(goal):
         (r"\bjeans\b", r"\mjeans\M"),
         (r"\b(?:pants|trousers)\b", r"\m(pants|trousers|jeans|chinos)\M"),
         (r"\bjackets?\b", r"\m(jackets?|coats?|outerwear)\M"),
+        (r"\bboots?\b", r"\mboots?\M"),
         (r"\bsneakers?\b", r"\msneakers?\M"),
-        (r"\bshoes?\b", r"\m(shoes?|sneakers?)\M"),
+        (r"\btrainers?\b", r"\m(trainers?|sneakers?)\M"),
+        (
+            r"\b(?:shoes?|footwear)\b" if snow_use else r"\bshoes?\b",
+            r"\m(shoes?|sneakers?|trainers?|boots?)\M" if snow_use else r"\m(shoes?|sneakers?)\M",
+        ),
         (r"\bnecklaces?\b", r"\mnecklaces?\M"),
         (r"\bserum\b", r"\mserums?\M"),
         (r"\bsunscreen\b", r"\msunscreens?\M"),
@@ -186,6 +193,10 @@ def product_goal_sql(goal):
         clauses.append("p.title !~* %s")
         values.append(r"\m" + open_footwear + r"\M(?![- ]resistant)")
     full_text = "concat_ws(' ', p.title, p.document #>> '{content,features}', p.document #>> '{content,description}')"
+    if snow_use:
+        # Narrow eligibility before embeddings or reranking run.
+        clauses.append(full_text + " ~* %s")
+        values.append(r"\m(snow|snowy|snowproof)\M")
     if re.search(r"\bmaternity\b", goal, re.I):
         clauses.append("p.title ~* %s")
         values.append(r"\m(maternity|pregnancy|pregnant)\M")
@@ -240,11 +251,13 @@ def product_goal_sql(goal):
     ):
         clauses.append("(p.title) !~* %s")
         values.append(r"\m(fixatives?|empty perfume bottles?|perfume making supplies)\M")
-    if re.search(r"\b(?:shoes?|sneakers?)\b", goal, re.I):
+    if re.search(CLOSED_FOOTWEAR, goal, re.I):
         clauses.append("(p.title) !~* %s")
         values.append(
             r"\m(charms?|keychain|key chain|zipper pull|cleaning|cleaner|stain remover|insoles?|laces?|socks?|shorts?|pants?|leggings?)\M"
         )
+        clauses.append("p.title !~* %s")
+        values.append(r"\m[0-9]+[- ]pair pack\M.*\([^)]*\mshoe( size)? [0-9]")
         if not re.search(r"\b(?:trees?|stretchers?|holders?)\b", goal, re.I):
             clauses.append("(p.title) !~* %s")
             values.append(r"\m(shoe trees?|shoe stretchers?|boot holders?)\M")
@@ -260,11 +273,10 @@ def product_goal_sql(goal):
             clauses.append("p.title !~* %s")
             values.append(r"\mshoelaces?\M.*\mfor\M.*\m(shoes?|sneakers?|boots?)\M")
         if re.search(r"\brunning\b", goal, re.I):
-            clauses.extend(["p.title ~* %s", "p.title !~* %s", "p.title !~* %s"])
+            clauses.extend(["p.title ~* %s", "p.title !~* %s"])
             values.extend(
                 [
                     r"\mrunning\M",
-                    r"\m[0-9]+[- ]pair pack\M.*\([^)]*\mshoe( size)? [0-9]",
                     r"\m(slides?|sandals?)\M(?![- ]resistant)",
                 ]
             )

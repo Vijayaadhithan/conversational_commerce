@@ -5,12 +5,13 @@ import re
 import time
 
 from app.catalog import CatalogError, connect_database
+from app.commerce_goals import snow_footwear
 from app.commerce_text import bundle_request
 from app.demo_inventory import VERSION as DEMO_INVENTORY_VERSION
 from app.demo_inventory import inventory_payload, listing_presentation
 from app.embedding_text import contract
 from app.embeddings import EmbeddingSettings, create_embedder, query_vector
-from app.listing_explanations import concern_evidence
+from app.listing_explanations import concern_evidence, footwear_weather_evidence
 from app.listing_quality import listing_quality, prioritize_listing_evidence
 from app.product_reranking import rerank_candidates as apply_reranking
 from app.product_reranking import rerank_document
@@ -246,12 +247,16 @@ def search_catalog(
         ).fetchall()
     }
     bundle = bundle_request(request.product_goal)
+    snow_use = snow_footwear(request.product_goal)
     for product_id, ranking in fused:
         record, quantity, variants = records[product_id]
         if not category_allowed(record.get("category"), request.filters.storefront_id):
             raise CatalogError("Catalog category does not match the requested storefront")
         contents = bundle_evidence(record, bundle[2]) if bundle else None
         if bundle and not contents:
+            continue
+        weather = footwear_weather_evidence(record) if snow_use else None
+        if weather is not None and not weather["snow"]:
             continue
         evidence = concern_evidence(record, request.concerns)
         if candidate_texts is not None:
@@ -279,6 +284,7 @@ def search_catalog(
                 "listing_evidence": ([contents] if contents else [])
                 + listing_evidence(record, request.query),
                 "concern_evidence": evidence,
+                **({"footwear_weather": weather} if weather is not None else {}),
                 "listing_quality": listing_quality(record, request, evidence),
                 "variant_metadata": {
                     "selected": {

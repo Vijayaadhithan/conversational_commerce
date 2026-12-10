@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 
+import pytest
 from support.catalog import listing
 from support.commerce import APPROVED, change, fake_chat, sentence
 from support.storefront import SectionSearch, scoped_turn
@@ -12,9 +13,23 @@ from app.commerce_models import IntentPlan, ShoppingState, ShoppingTask
 from app.commerce_performance import response_route
 from app.commerce_replies import explain_products
 from app.commerce_retrieval import search_with_recovery
-from app.listing_explanations import concern_evidence
+from app.listing_explanations import concern_evidence, footwear_weather_evidence
 from app.listing_quality import listing_quality, prioritize_listing_evidence
 from app.search_models import ProductFilters, ProductSearchRequest
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("Warm fleece-lined snow boots", {"snow": True, "warmth": True}),
+        ("Waterproof boots for light snow", {"snow": True, "warmth": False}),
+        ("Insulated boots. Not for snow.", {"snow": False, "warmth": True}),
+        ("For snow. Not suitable for snow.", {"snow": False, "warmth": False}),
+        ("Snow White Fashion Shoes", {"snow": False, "warmth": False}),
+    ],
+)
+def test_snow_footwear_requires_affirmative_listing_evidence(title, expected):
+    assert footwear_weather_evidence({"title": title}) == expected
 
 
 def test_recovery_is_bounded_and_preserves_all_constraints_and_exclusions():

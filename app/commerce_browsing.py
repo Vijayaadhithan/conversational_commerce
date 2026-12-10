@@ -113,6 +113,32 @@ def continue_browsing(state, plan, message):
             plan.intent = "refine"
 
 
+def _recipient_added(saved, brief):
+    """A neutral rewrite survives a new audience filter for the same shopping need."""
+    previous = saved.get("requirements")
+    if not isinstance(previous, dict) or previous.get("recipient") or not brief["recipient"]:
+        return False
+    old_attributes = previous.get("filters", {}).get("attributes", {})
+    attributes = brief["filters"]["attributes"]
+    department = attributes.get("department")
+    if department not in {"mens", "womens", "boys", "girls"} or "department" in old_attributes:
+        return False
+    if re.search(
+        r"\b(?:men|mens|man|male|women|womens|woman|female|ladies|boys?|girls?|kids?|children|unisex)\b",
+        saved.get("query", ""),
+        re.I,
+    ):
+        return False
+    return previous == {
+        **brief,
+        "recipient": "",
+        "filters": {
+            **brief["filters"],
+            "attributes": {key: value for key, value in attributes.items() if key != "department"},
+        },
+    }
+
+
 def retrieval_query(task, plan, message, storefront_id=None):
     """Keep hypotheses out of filters, identity gates and user preference evidence."""
     literal = " ".join(part for part in (task.query, task.need) if part)
@@ -129,8 +155,11 @@ def retrieval_query(task, plan, message, storefront_id=None):
             "requirements": brief,
         }
     saved = task.sources.get("retrieval_interpretation", {})
-    # A saved rewrite is valid only for the exact brief it described.
-    query = saved.get("query") if saved.get("requirements") == brief else None
+    query = (
+        saved.get("query")
+        if saved.get("requirements") == brief or _recipient_added(saved, brief)
+        else None
+    )
     return query or literal
 
 

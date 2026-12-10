@@ -88,5 +88,19 @@
     "expectations": [
       {"action": "basket", "products": true, "reply_contains": ["lowest historical price", "Saved to your wishlist"], "active_filters": {"max_price": "24.99"}}
     ]
+  },
+  {
+    "id": "snow_footwear_recipient_and_result_correction",
+    "storefront_id": "footwear",
+    "turns": [
+      "I need shoes that are for cold climates and can withstnad snow.",
+      "For men",
+      "Some of those results are not related to snow boots. Why did you include socks?"
+    ],
+    "expectations": [
+      {"action": "recommend", "products": true, "titles_exclude": ["sock", "loafer", "slipper"], "reply_contains": ["snow use"]},
+      {"action": "recommend", "products": true, "active_filters": {"attributes": {"department": "mens"}}, "titles_exclude": ["sock", "loafer", "slipper"], "reply_contains": ["snow use"]},
+      {"action": "recommend", "products": true, "no_validation_recovery": true, "constraints_preserved": ["attributes.department"], "titles_exclude": ["sock", "loafer", "slipper"], "reply_contains": ["checked the snow footwear again"]}
+    ]
   }
 ]

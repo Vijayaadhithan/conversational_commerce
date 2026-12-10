@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
+from support.catalog import product
 from support.commerce import change, commerce, harness, plan
 from support.storefront import SectionSearch, scoped_turn
 
@@ -11,7 +12,62 @@ from app.commerce import handle_turn
 from app.commerce_intent import direct_plan
 from app.commerce_models import IntentPlan, ShoppingState, ShoppingTask
 from app.commerce_storefront import handle_storefront_turn
+from app.listing_explanations import footwear_weather_evidence
 from app.search_models import ProductFilters
+
+
+def test_snow_shopping_keeps_the_use_case_and_recovers_result_criticism(tmp_path):
+    first = "i need shoes that is for cold climates and can withstnad snow"
+    criticism = "so in the latest result many are not related to snow boots isnt and you hav eincluded socks ?"
+    _, app, calls = harness(
+        tmp_path,
+        {
+            first: plan(
+                "search",
+                first,
+                change("query", "shoes", "shoes"),
+                change("need", first, first),
+                scope="shopping",
+                recommendation_requested=True,
+                interpretation={"query": "cold weather snow shoes", "evidence": first},
+            ),
+        },
+    )
+
+    class SnowSearch:
+        def __init__(self):
+            self.calls = []
+
+        def search(self, request):
+            self.calls.append(request)
+            row = product("B000000001", "35")
+            row["title"] = "Warm fur-lined snow boots"
+            row["category"] = {"family": "footwear", "domain": "fashion"}
+            row["footwear_weather"] = footwear_weather_evidence(row)
+            return {"results": [row], "filters_applied": request.filters.model_dump(mode="json")}
+
+    with TestClient(app) as client:
+        app.state.product_search = search = SnowSearch()
+        cid = client.post(
+            "/conversations", json={"mode": "commerce", "storefront_id": "footwear"}
+        ).json()["id"]
+        initial = commerce(client, cid, first)
+        refined = commerce(client, cid, "for men")
+        corrected = commerce(client, cid, criticism)
+
+    assert len(calls) == 1
+    assert len(search.calls) == 3
+    assert {request.query for request in search.calls} == {"cold weather snow shoes"}
+    assert {request.product_goal for request in search.calls} == {"shoes for snow"}
+    assert search.calls[0].filters.attributes == {}
+    assert all(request.filters.attributes == {"department": "mens"} for request in search.calls[1:])
+    assert initial["products"] == refined["products"] == corrected["products"]
+    assert "For adult men, I found" in refined["reply"]
+    assert "Its listing also mentions warmth" in refined["reply"]
+    assert "What shoe size" in refined["reply"]
+    assert corrected["reply"].startswith("I checked the snow footwear again.")
+    assert corrected["preferences"]["tasks"][0]["need"] == first
+    assert not corrected.get("validation_recovered")
 
 
 def test_reported_jacket_chat_searches_after_each_preference_and_recovers_rejection(tmp_path):

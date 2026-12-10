@@ -11,6 +11,51 @@ CONTEXT_WORDS = set(
     "men man male women woman female adult adults child children boy boys girl girls "
     "for my me i need want please help hiking running dry skin oily sensitive".split()
 )
+SNOW = r"\b(?:snow|snowy)\b"
+CLOSED_FOOTWEAR = r"\b(?:footwear|shoes?|sneakers?|trainers?|boots?)\b"
+
+
+def snow_footwear(goal, need=""):
+    """Recognize a shopper's stated snow use independently of a model rewrite."""
+    context = f"{goal} {need}"
+    return bool(
+        re.search(CLOSED_FOOTWEAR, goal, re.I)
+        and re.search(SNOW, re.sub(r"\bsnow white\b", "", context, flags=re.I), re.I)
+        and not negated("snow", context)
+        and not re.search(r"\b(?:not for|no need for) (?:the )?snow\b", context, re.I)
+    )
+
+
+def snow_results_correction(state, message):
+    task = state.active()
+    if (
+        not task
+        or not task.shown
+        or len(state.displayed_task_ids) > 1
+        or not snow_footwear(task.query, task.need)
+        or len(message) > 500
+        or re.search(
+            r"\$|\b(?:instead|new search|start over|size\s+\w+|only|under|over)\b"
+            r"|\b(?:also|please|could you|can you) (?:show|find|suggest|recommend|compare|add|save)\b",
+            message,
+            re.I,
+        )
+    ):
+        return False
+    return bool(
+        re.search(r"\b(?:results?|options?|recommendations?|list|these|those)\b", message, re.I)
+        and (
+            re.search(
+                r"\b(?:unrelated|irrelevant|off[- ]topic|not (?:related|suitable|right|for snow)|wrong items?)\b",
+                message,
+                re.I,
+            )
+            or (
+                re.search(r"\b(?:included?|show(?:ed|ing)?|why are|why did)\b", message, re.I)
+                and re.search(r"\b(?:socks?|loafers?|slippers?|sandals?)\b", message, re.I)
+            )
+        )
+    )
 
 
 def semantic_product_scope(plan, message, *, storefront_id=None):
