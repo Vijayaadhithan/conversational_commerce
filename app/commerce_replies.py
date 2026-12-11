@@ -148,7 +148,14 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     new_price = any(
         change.field == "max_price" for change in plan.changes
     ) or "max_price" in budget_overrides(message)
-    if plan.intent in {"refine", "cheaper"} and task.filters.max_price is not None and new_price:
+    bounds = budget_overrides(message)
+    if (
+        {"min_price", "max_price"} <= bounds.keys()
+        and task.filters.min_price is not None
+        and task.filters.max_price is not None
+    ):
+        opening += f" Budget: ${task.filters.min_price:.2f}–${task.filters.max_price:.2f}."
+    elif plan.intent in {"refine", "cheaper"} and task.filters.max_price is not None and new_price:
         size = (
             task.filters.attributes.get("size")
             if not any(change.field == "attribute.size" for change in plan.changes)

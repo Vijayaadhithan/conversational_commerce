@@ -3,17 +3,26 @@
 import re
 
 from app.clothing_sizes import WAIST_SIZE, waist_size
+from app.commerce_goals import OFFICE_USE, PARTY_USE
 from app.commerce_models import Change, IntentPlan, TaskRequest
 from app.commerce_ratings import rating_requirements
 from app.commerce_recipients import recipient_evidence
 from app.commerce_requests import split_product_requests
-from app.commerce_text import budget_overrides, normalized, product_mentions
+from app.commerce_text import (
+    CLOTHING_COLOR,
+    PURE_FABRIC,
+    budget_overrides,
+    normalized,
+    product_keys,
+    product_mentions,
+    unseen_products_requested,
+)
 from app.storefronts import FAMILY_STOREFRONT
 
-COLORS = "black|white|navy|blue|red|green|brown|beige|grey|gray|pink|purple|orange|yellow"
+COLORS = CLOTHING_COLOR
 IDENTITY_MODIFIERS = {
     "footwear": {"running"},
-    "apparel": {"maternity"},
+    "apparel": {"maternity", "regular fit", "straight fit", "slim fit"},
     "skin_care": {"charcoal"},
     "jewelry": {"silver", "gold"},
 }
@@ -29,6 +38,198 @@ FILTER = re.compile(
     rf"|(?P<color>in (?P<shade>{COLORS}))",
     re.I,
 )
+PRICE_RANGE = r"between\s+\$\d+(?:\.\d{1,2})?\s+and\s+\$\d+(?:\.\d{1,2})?"
+ACTIVE_CLOTHING_FILTER = re.compile(
+    rf"(?P<material>{PURE_FABRIC})|(?P<color>(?:{COLORS})(?:\s+or\s+(?:{COLORS}))+|"
+    rf"(?:{COLORS}))|(?P<style>floral)",
+    re.I,
+)
+STOCK_CLOTHING = re.compile(
+    rf"\b(?:show me|find(?: me)?|give me) (?:all (?:the )?)?"
+    rf"(?P<shade>{COLORS})\s+(?P<who>men(?:['’]s|s)?|women(?:['’]s|s)?)\s+"
+    r"(?P<garment>jeans|t[ -]shirts?|shirts?|pants?|dresses|jackets?)"
+    r"(?: that you have)?(?: it)? (?P<stock>in stock|it stock)\b",
+    re.I,
+)
+
+
+def focused_clothing_request(state, message):
+    """Retain the operative shopping clause when a user corrects earlier results."""
+    if state.storefront_id != "clothing":
+        return None
+    if re.search(r"\bignore that\b", message, re.I) and (stock := STOCK_CLOTHING.search(message)):
+        return stock.group()
+    if correction := re.search(
+        r"\b(i (?:asked|said) (?:for )?only tube[ -]?tops? for (?:women|men))\b", message, re.I
+    ):
+        return correction[1]
+    if correction := re.search(r"\bi told you (i (?:need|want) .+)$", message, re.I):
+        if re.search(OFFICE_USE, correction[1], re.I):
+            return correction[1]
+    if unseen_products_requested(message):
+        if clause := re.search(r"\b(?:show me|find(?: me)?|give me) [^,.!?;]+", message, re.I):
+            if literal_search_plan(state, clause.group()):
+                return clause.group()
+    return None
+
+
+def clothing_refinement_plan(state, message):
+    if state.storefront_id != "clothing" or len(message) > 500:
+        return None
+    active = state.active()
+    text = normalized(message).strip(" .!?")
+    if re.fullmatch(
+        r"(?:show(?: me)?|find(?: me)?|suggest) (?:some )?(?:products?|items?|options?) "
+        r"with moisturi[sz]ing(?: benefits?)?",
+        text,
+    ):
+        return IntentPlan(
+            intent="search",
+            scope="shopping",
+            evidence=message,
+            requested_storefront="beauty",
+            recommendation_requested=True,
+        )
+    if stock := STOCK_CLOTHING.search(text):
+        who = recipient_evidence(stock["who"])
+        return IntentPlan(
+            intent="new_task" if re.search(r"\ball\b", stock.group()) else "search",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[
+                Change(field="query", value=stock["garment"], evidence=stock["garment"]),
+                Change(field="attribute.color", value=stock["shade"], evidence=stock["shade"]),
+                Change(field="attribute.department", value=who[1], evidence=stock["who"]),
+                Change(field="demo_in_stock", value=True, evidence=stock["stock"]),
+            ],
+        )
+    if correction := re.match(
+        r"i (?:asked|said) (?:for )?only (?P<top>tube[ -]?tops?) for (?P<who>women|men)\b",
+        text,
+    ):
+        return IntentPlan(
+            intent="refine",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[
+                Change(field="query", value=correction["top"], evidence=correction["top"]),
+                Change(
+                    field="attribute.department",
+                    value=correction["who"] + "s",
+                    evidence=correction["who"],
+                ),
+            ],
+        )
+    broad_fabric = re.fullmatch(
+        rf"(?:find|show me|suggest) (?:products?|clothing|garments?) (?:made (?:of|from) |in )({PURE_FABRIC})",
+        text,
+        re.I,
+    )
+    if broad_fabric:
+        return IntentPlan(
+            intent="search", scope="shopping", evidence=message, recommendation_requested=True
+        )
+    if unseen_products_requested(message):
+        if clause := re.search(r"\b(?:show me|find(?: me)?|give me) [^,.!?;]+", message, re.I):
+            if literal := literal_search_plan(state, clause.group()):
+                return literal
+    if (
+        active
+        and active.query
+        and (match := re.search(r"\b(?:i said|i asked for)\s+(only\b.+)$", text))
+    ):
+        text = match[1]
+    if active and active.query:
+        text = re.sub(r"^(?:show me|i need|i prefer|only|just|please)\s+", "", text)
+        text = re.sub(r"^only\s+", "", text)
+        if " in " in text:
+            name, _, value = text.rpartition(" in ")
+            if product_keys(name, storefront_id="clothing") & product_keys(
+                active.query, storefront_id="clothing"
+            ):
+                text = value
+        text = re.sub(r"\s+(?:ones?|styles?|patterns?|colou?r)(?:,.*)?$", "", text)
+        if re.search(r"\bonly floral\b", text) and product_keys(
+            text, storefront_id="clothing"
+        ) & product_keys(active.query, storefront_id="clothing"):
+            text = "floral"
+        if match := ACTIVE_CLOTHING_FILTER.fullmatch(text):
+            change = Change(
+                field=f"attribute.{match.lastgroup}", value=match.group(), evidence=match.group()
+            )
+            return IntentPlan(
+                intent="refine",
+                scope="shopping",
+                evidence=message,
+                changes=[change],
+                recommendation_requested=True,
+            )
+    return None
+
+
+def office_clothing_plan(state, message):
+    """Use the shopper's occasion as a search goal when it is clearly a request."""
+    if state.storefront_id != "clothing" or len(message) > 500:
+        return None
+    occasion = re.search(OFFICE_USE, message, re.I)
+    if not occasion or not re.search(
+        r"\b(?:need|want|find|show|give|looking for|do (?:you|we) have|don.t you have)\b",
+        message,
+        re.I,
+    ):
+        return None
+    garment = re.search(r"\b(?:men(?:['’]s)?\s+)?shirts?\b", message, re.I)
+    if garment and re.search(r"\bt[ -]shirts?\b", message[: occasion.start()], re.I):
+        # Treat rejected T-shirts as feedback only when the user names another shirt.
+        garment = next(
+            (match for match in re.finditer(r"(?<!t-)(?<!t )\bshirts?\b", message, re.I)),
+            None,
+        )
+        if not garment:
+            return None
+    goal = (garment or occasion).group()
+    active = state.active()
+    fresh = bool(active and not re.search(OFFICE_USE, f"{active.query} {active.need}", re.I))
+    changes = [
+        Change(field="query", value=goal, evidence=goal),
+        Change(field="need", value=occasion.group(), evidence=occasion.group()),
+    ]
+    if affordable := re.search(r"\b(?:affordable|inexpensive|not too expensive)\b", message, re.I):
+        changes.append(Change(field="need", value=affordable.group(), evidence=affordable.group()))
+    return IntentPlan(
+        intent="new_task" if fresh else "search",
+        scope="shopping",
+        evidence=message,
+        changes=changes,
+        recommendation_requested=True,
+    )
+
+
+def party_clothing_plan(state, message):
+    if state.storefront_id != "clothing" or len(message) > 500:
+        return None
+    match = re.fullmatch(
+        rf"(?:(?:show|find|give)(?: me)?|i (?:need|want))\s+"
+        rf"(?:(?:some|an?|the)\s+)?(?P<goal>(?:elegant\s+)?"
+        rf"(?:(?:girls?|boys?|women|men)(?:['’]s|['’])?\s+)?(?:dress(?:es)?|costumes?|outfits?))"
+        rf"\s+for\s+(?P<party>{PARTY_USE})[.!?\s]*",
+        message.strip(),
+        re.I,
+    )
+    if not match:
+        return None
+    return IntentPlan(
+        intent="search",
+        scope="shopping",
+        evidence=message,
+        recommendation_requested=True,
+        changes=[
+            Change(field="query", value=match["goal"], evidence=match["goal"]),
+            Change(field="need", value=match["party"], evidence=match["party"]),
+        ],
+    )
 
 
 def literal_search_plan(state, message):
@@ -37,7 +238,9 @@ def literal_search_plan(state, message):
     prefix = PREFIX.match(message)
     if not prefix:
         return None
-    body = message[prefix.end() :].strip().rstrip(".!")
+    body = re.sub(
+        r"^something like\s+", "", message[prefix.end() :].strip().rstrip(".!"), flags=re.I
+    )
     matches = product_mentions(body)
     if len(matches) == 2 and re.fullmatch(
         r"crossbody\s+bags?", body[matches[0][0] : matches[1][1]], re.I
@@ -62,6 +265,29 @@ def literal_search_plan(state, message):
         changes.append(Change(field="attribute.color", value=modifier, evidence=modifier))
     remaining = re.sub(r"^\s+(?:options|choices)(?=\s|$)", "", body[end:], flags=re.I).strip()
     while remaining:
+        if family == "apparel":
+            recipient = recipient_evidence(remaining)
+            if (
+                remaining.startswith("for ")
+                and recipient
+                and normalized(recipient[0]) == normalized(remaining[4:])
+            ):
+                changes.append(
+                    Change(field="attribute.department", value=recipient[1], evidence=recipient[0])
+                )
+                break
+            special = re.match(
+                rf"(?:(?:actually[, ]+)?(?:keep (?:them|it) )?{PRICE_RANGE}|"
+                rf"(?:made (?:from|of)|in)\s+{PURE_FABRIC}|"
+                r"with a rating of at least\s+[0-5](?:\.\d{1,2})?(?: stars?)?)",
+                remaining,
+                re.I,
+            )
+            if special:
+                remaining = re.sub(
+                    r"^(?:priced\s+|and\s+)", "", remaining[special.end() :].strip(" ,"), flags=re.I
+                )
+                continue
         match = FILTER.match(remaining)
         if not match or match.lastgroup in fields:
             return None
@@ -102,9 +328,9 @@ def literal_search_plan(state, message):
                 Change(field="attribute.color", value=match["shade"], evidence=match["color"])
             )
         tail = remaining[match.end() :]
-        if tail and not tail[0].isspace():
+        if tail and not (tail[0].isspace() or tail[0] == ","):
             return None
-        remaining = re.sub(r"^\s+and\s+", "", tail, flags=re.I).strip()
+        remaining = re.sub(r"^and\s+", "", tail.strip(" ,"), flags=re.I)
     return IntentPlan(
         intent="search",
         scope="shopping",
@@ -145,11 +371,19 @@ def explicit_catalog_filter_plan(state, message):
     """Take the model out of complete recipient, waist and rating requests."""
     if not state.storefront_id or len(message) > 500:
         return None
+    if refinement := clothing_refinement_plan(state, message):
+        return refinement
+    if office := office_clothing_plan(state, message):
+        return office
+    if party := party_clothing_plan(state, message):
+        return party
     literal = literal_search_plan(state, message)
     if literal and any(
         change.field == "attribute.department"
         or change.field == "attribute.size"
         and waist_size(change.value)
+        or state.storefront_id == "clothing"
+        and bool(re.search(rf"{PURE_FABRIC}|{PRICE_RANGE}", message, re.I))
         for change in literal.changes
     ):
         return literal

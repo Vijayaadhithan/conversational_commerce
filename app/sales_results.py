@@ -4,29 +4,34 @@ import json
 import re
 
 from app.commerce_replies import card_reply, compare_prices, fragrance_reply
-from app.commerce_text import normalized
+from app.commerce_text import normalized, product_keys
 from app.portal_shop import price_in_usd
 from app.sales_decision import listing_rating
 from app.sales_requests import CHEAPER, NUMBER, ORDINALS, PLURAL
 
+ORDINAL_REFERENCE = r"(?:the )?(?:options? |number |#)?([1-9][0-9]?|first|second|third|fourth|fifth)(?:st|nd|rd|th)?"
+GARMENT_REFERENCE = r"t[- ]?shirts?|tees?|shirts?|dresses|jeans|tube[ -]?tops?|jackets?"
+
 _TURN_FILTERS = {
     "any": "1=1",
     "catalog": (
-        "(json_extract(c.metadata,'$.action') IN ('recommend','multi') "
-        "OR json_extract(c.metadata,'$.sales_search_result') = 1)"
+        "((json_extract(c.metadata,'$.action') IN ('recommend','multi') "
+        "OR json_extract(c.metadata,'$.sales_search_result') = 1) "
+        "AND json_array_length(c.metadata,'$.products') > 0)"
     ),
     "shortlist": "json_extract(c.metadata,'$.sales_shortlist') = 1",
-    "reset": "json_extract(c.metadata,'$.intent.intent')='reset'",
+    "reset": "(json_extract(c.metadata,'$.intent.intent')='reset' "
+    "OR json_extract(c.metadata,'$.shopping_reset')=1)",
 }
 
 
-def latest_saved(db, conversation_id, kind="any", after=0):
+def latest_saved(db, conversation_id, kind="any", since=0):
     row = db.execute(
         "SELECT m.id,c.metadata FROM messages m JOIN commerce_turns c ON c.message_id=m.id "
-        "WHERE m.conversation_id=? AND m.id>? AND "
+        "WHERE m.conversation_id=? AND m.id>=? AND "
         + _TURN_FILTERS[kind]
         + " ORDER BY m.id DESC LIMIT 1",
-        (conversation_id, after),
+        (conversation_id, since),
     ).fetchone()
     return (row["id"], json.loads(row["metadata"])) if row else (None, {})
 
@@ -91,8 +96,7 @@ def single_selection(products, subject, *, focus=None):
     if subject in {"it", "this", "that", "this one", "that one"}:
         return [product for product in products if product["product_id"] == focus]
     position = re.fullmatch(
-        r"(?:the )?(?:options? |number |#)?([1-9][0-9]?|first|second|third|fourth|fifth)"
-        r"(?:st|nd|rd|th)?(?: (?:one|option|item|pair))?",
+        rf"{ORDINAL_REFERENCE}(?: (?:one|option|item|pair|(?P<garment>{GARMENT_REFERENCE})))?",
         subject,
     )
     if position:
@@ -101,6 +105,11 @@ def single_selection(products, subject, *, focus=None):
             item
             for index, item in enumerate(products, 1)
             if (item.get("display_position") or index) == number
+            and (
+                not position["garment"]
+                or product_keys(position["garment"], storefront_id="clothing")
+                & product_keys(item["title"], storefront_id="clothing")
+            )
         ]
     return [item for item in products if normalized(item["title"]) == subject]
 
@@ -156,6 +165,16 @@ def compare_candidates(snapshot, subject, sort=None, *, focus=None):
         references = re.split(r"\s+(?:and|with|to|against|versus|vs\.?)\s+", subject)
     if len(references) != 2:
         return []
+    if (
+        len(groups) <= 1
+        and re.fullmatch(ORDINAL_REFERENCE, references[0])
+        and (
+            ordinal := re.fullmatch(
+                rf"({ORDINAL_REFERENCE}) (?:{GARMENT_REFERENCE})", references[1]
+            )
+        )
+    ):
+        references[1] = ordinal[1]
 
     choices = []
     for group in groups or ([{"products": products}] if not scoped else []):

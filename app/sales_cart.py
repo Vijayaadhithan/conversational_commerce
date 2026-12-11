@@ -26,9 +26,18 @@ from app.request_runtime import check_deadline
 from app.sales_results import decision_reply, latest_saved
 
 
-def shopping_response(store, db, record, body, identity, reply, **extra):
+def shopping_response(store, db, record, body, identity, reply, *, shopping_state=None, **extra):
     check_deadline()
-    return store_reply(store, db, record, body, identity, reply, {"action": "clarify", **extra})
+    return store_reply(
+        store,
+        db,
+        record,
+        body,
+        identity,
+        reply,
+        {"action": "clarify", **extra},
+        shopping_state=shopping_state,
+    )
 
 
 def size_variants(product, size, *, in_stock=False):

@@ -1,5 +1,6 @@
 """Route explicit requests and enforce conversation scope around the existing flow."""
 
+import re
 from collections.abc import Callable
 
 from app.catalog import CatalogError
@@ -32,11 +33,14 @@ def request_sections(text: str) -> list[str]:
     bundle = bundle_request(text)
     if bundle:
         text = bundle[0]
+    mentions = product_mentions(text)
+    apparel = any(family == "apparel" for _, _, family, _ in mentions)
     return list(
         dict.fromkeys(
             FAMILY_STOREFRONT[family]
-            for _, _, family, term in product_mentions(text)
+            for _, _, family, term in mentions
             if not negated(term, text)
+            and not (apparel and re.fullmatch(r"moisturi[sz]ing", term, re.I))
         )
     )
 

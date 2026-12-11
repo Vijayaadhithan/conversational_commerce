@@ -142,11 +142,13 @@ class Store(SecurityStore):
             messages.append(item)
         return messages
 
-    def shopping_dialogue(self, conversation_id):
+    def shopping_dialogue(self, conversation_id, include_action=False):
         """Read three recent turns, stopping at a committed shopping reset."""
         with self.connect() as db:
             rows = db.execute(
-                """SELECT m.role,m.content,json_extract(c.metadata,'$.intent.intent') AS intent
+                """SELECT m.role,m.content,json_extract(c.metadata,'$.intent.intent') AS intent,
+                          json_extract(c.metadata,'$.shopping_reset') AS shopping_reset,
+                          json_extract(c.metadata,'$.action') AS action
                    FROM messages m LEFT JOIN commerce_turns c ON c.message_id=m.id
                    WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 6""",
                 (conversation_id,),
@@ -155,8 +157,28 @@ class Store(SecurityStore):
         for row in rows:
             if row["intent"] == "reset":
                 break
-            recent.append({"role": row["role"], "content": row["content"]})
+            item = {"role": row["role"], "content": row["content"]}
+            if include_action:
+                item["action"] = row["action"]
+            recent.append(item)
+            if row["shopping_reset"]:
+                # Keep the fresh request and response, then stop at its reset boundary.
+                if len(recent) < len(rows):
+                    request = rows[len(recent)]
+                    recent.append({"role": request["role"], "content": request["content"]})
+                break
         return list(reversed(recent))
+
+    def displayed_product_ids(self, conversation_id, limit):
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT DISTINCT json_extract(p.value,'$.product_id') AS product_id
+                   FROM messages m JOIN commerce_turns c ON c.message_id=m.id,
+                        json_each(c.metadata,'$.products') AS p
+                   WHERE m.conversation_id=? AND product_id IS NOT NULL LIMIT ?""",
+                (conversation_id, limit),
+            ).fetchall()
+        return [row["product_id"] for row in rows]
 
     def commit_commerce_turn(
         self,

@@ -12,6 +12,24 @@ from app.commerce_replies import recommendation_reply
 from app.commerce_text import normalized, task_matches
 
 
+def make_search_room(state, slots, protected=()):
+    """Keep recent searches available without requiring the shopper to manage slots."""
+    if not state.storefront_id or len(state.archived_tasks) + slots > ARCHIVED_TASK_LIMIT:
+        return False
+    candidates = [
+        item for item in state.tasks if item.id != state.active_task_id and item.id not in protected
+    ]
+    if len(candidates) < slots:
+        return False
+    for item in candidates[:slots]:
+        state.tasks.remove(item)
+        state.archived_tasks.append(item)
+        state.displayed_task_ids = [
+            item_id for item_id in state.displayed_task_ids if item_id != item.id
+        ]
+    return True
+
+
 def task_limit_reply(state, message, plan, slots=1):
     if len(state.archived_tasks) >= ARCHIVED_TASK_LIMIT:
         return state, question(
@@ -104,7 +122,11 @@ def restore_archived_task(state, name, message, plan):
     task = matches[0]
     state.turns += 1
     displaced = None
-    if len(state.tasks) >= ACTIVE_TASK_LIMIT and len(state.archived_tasks) < ARCHIVED_TASK_LIMIT:
+    if (
+        len(state.tasks) >= ACTIVE_TASK_LIMIT
+        and len(state.archived_tasks) < ARCHIVED_TASK_LIMIT
+        and not make_search_room(state, 1)
+    ):
         return task_limit_reply(state, message, plan)
     if len(state.tasks) >= ACTIVE_TASK_LIMIT:
         displaced = state.active() or state.tasks[-1]

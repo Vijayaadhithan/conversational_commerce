@@ -259,15 +259,23 @@ def apply_chat_item_changes(store, db, owner, cid, changes, products):
     return reply, extra
 
 
-def store_reply(store, db, record, request, identity, reply, extra):
+def store_reply(store, db, record, request, identity, reply, extra, *, shopping_state=None):
     stamp = datetime.now(timezone.utc).isoformat()
     cid = record["id"]
+    state = shopping_state or shopping_state_for(record)
+    version = record["state_version"]
+    if shopping_state is not None:
+        version += 1
+        db.execute(
+            "UPDATE conversations SET shopping_state=?,state_version=? WHERE id=?",
+            (state.model_dump_json(), version, cid),
+        )
     metadata = {
         "action": "basket",
         "reply": reply,
         "products": [],
-        "preferences": preference_view(shopping_state_for(record)),
-        "state_version": record["state_version"],
+        "preferences": preference_view(state),
+        "state_version": version,
         **extra,
     }
     db.execute(

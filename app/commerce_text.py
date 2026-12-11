@@ -73,6 +73,22 @@ def amounts(text):
 
 FOREIGN_CURRENCY = r"(?:₹|€|£|\b(?:INR|EUR|GBP|CAD|AUD|JPY|CNY|SGD|rupees)\b|\bRs\.?\s*\d)"
 MATERIAL_FREE_TERM = r"(?:parabens?|sulphates?|sulfates?)[ -]free"
+PURE_FABRIC = (
+    r"100\s*%\s*(?:cotton|polyester|linen|wool|silk|nylon|rayon|viscose|acrylic|elastane)\b"
+)
+CLOTHING_COLOR = r"black|blue|white|red|green|yellow|pink|brown|orange|purple|gray|grey|beige|navy"
+REPEATED_PRODUCTS = re.compile(
+    r"\b(?:don['’]?t|do not|never)\s+(?:(?:show|suggest|recommend)(?: me)?\s+"
+    r"(?:the same|anything (?:i|we)(?:'ve| have)? (?:already )?(?:seen|saw))|repeat)\b",
+    re.I,
+)
+
+
+def unseen_products_requested(message):
+    return bool(
+        REPEATED_PRODUCTS.search(message)
+        or re.search(r"\b(?:unseen|fresh|new)\s+(?:stock|options|products)\b", message, re.I)
+    )
 
 
 def product_mentions(text):
@@ -134,12 +150,10 @@ def budget_text(message):
         return match.group() if prefix.endswith("$") or re.search(r"\busd$", prefix) else " "
 
     text = re.sub(rf"\b{value}\s*(?:{units})(?!\w)", mask_quantity, text)
-    comparator = (
-        r"(?:(?:is|of|above|over|under|below|at least|at most|between|more than|less than)\s+)?"
-    )
+    comparator = r"(?:(?:is|of)\s+)?(?:(?:above|over|under|below|at least|at most|between|more than|less than)\s+)?"
     return re.sub(
         rf"\b(?:ratings?|rated|review count|spf|size|heel height|weight|volume|ages?)\s+"
-        rf"{comparator}{value}(?![\w.])",
+        rf"{comparator}{value}(?!\w|\.\d)",
         " ",
         text,
     )
@@ -310,7 +324,7 @@ def requested_product_count(message):
         ):
             continue
         quantity_suffix = re.match(
-            r"\s+(?:(?:more|matching|cheaper|similar|different|other|new)\s+)*(?:options?|choices?|results?|recommendations?|products?)\b|\s+more(?:[.!?]|$)",
+            r"\s+(?:(?:more|matching|cheaper|cheapest|similar|different|other|new)\s+)*(?:options?|choices?|results?|recommendations?|products?)\b|\s+more(?:[.!?]|$)",
             after,
         )
         explicit_request = re.search(

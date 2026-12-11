@@ -312,6 +312,32 @@ def named_similarity_target(message):
     return None
 
 
+def fresh_search_request(message):
+    """Extract a shopping request following an explicit full reset."""
+    match = re.search(
+        r"(?:^\s*(?:please\s+)?|\bi told you to\s+)"
+        r"(?:start over|reset all|forget all(?:\s+(?:of\s+)?(?:that|my preferences))?|"
+        r"forget everything|ignore all (?:past|previous)(?: requests| searches| preferences)?)"
+        r"(?:[\s,.!;:—-]+(?:and\s+)?)(?P<request>.+)",
+        message,
+        re.I | re.S,
+    )
+    if not match:
+        return None
+    request = match["request"].strip()
+    if re.match(
+        r"(?:just\s+)?(?:show|find|give|recommend|suggest|i (?:need|want|am looking))\b",
+        request,
+        re.I,
+    ):
+        return request
+    if restated := re.match(
+        r"i asked (?:you )?(?:to )?(?:(?:show|give) )?me\s+(.+)", request, re.I | re.S
+    ):
+        return "Show me " + restated[1]
+    return None
+
+
 def direct_plan(message):
     if len(message) > 500:
         return None
@@ -371,7 +397,10 @@ def direct_plan(message):
             proposal.task_id = task_id
             return proposal
     action = None
-    if re.fullmatch(r"(?:please )?(?:start over|reset|forget my preferences|new search)", text):
+    if re.fullmatch(
+        r"(?:please )?(?:start over|reset|forget (?:all|everything|my preferences)|new search)",
+        text,
+    ):
         action = "reset"
     elif return_task_name(message):
         action = "switch_task"

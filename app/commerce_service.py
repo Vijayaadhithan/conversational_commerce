@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from decimal import InvalidOperation
 
@@ -15,16 +16,24 @@ from app.chat_service import ChatService
 from app.commerce_answer import natural_answer, select_listing_highlight
 from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
-from app.commerce_intent import direct_plan
-from app.commerce_literal_search import explicit_catalog_filter_plan
-from app.commerce_models import IntentPlan, preference_view, shopping_state_for
+from app.commerce_intent import direct_plan, fresh_search_request
+from app.commerce_literal_search import explicit_catalog_filter_plan, focused_clothing_request
+from app.commerce_models import (
+    Change,
+    IntentPlan,
+    ShoppingState,
+    preference_view,
+    shopping_state_for,
+)
 from app.commerce_performance import StageTimer, accumulate_search_stages, response_route
 from app.commerce_policy import scope_reply
 from app.commerce_shared_refinement import shared_refinement_plan
 from app.commerce_storefront import TurnHandler, handle_storefront_turn
 from app.commerce_summary import add_summary
+from app.commerce_text import unseen_products_requested
 from app.config import Settings
 from app.inference_usage import aggregate_usage
+from app.search_models import MAX_EXCLUDED_PRODUCTS, ProductFilters
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +66,66 @@ class CommerceTurnService:
         with timings.measure("context_seconds"):
             key = record["id"]
             state = shopping_state_for(record)
-            dialogue = await self.state.db_call(self.state.store.shopping_dialogue, key)
+            dialogue = await self.state.db_call(self.state.store.shopping_dialogue, key, True)
+        previous_state = state
+        unseen = bool(state.storefront_id and unseen_products_requested(message))
+        unseen_stock = unseen and bool(re.search(r"\bfresh stocks?\b", message, re.I))
+        if (
+            state.storefront_id == "clothing"
+            and len(dialogue) >= 2
+            and dialogue[-1].get("action") == "handoff"
+            and re.match(r"\s*(?:no|instead|what about)\b", message, re.I)
+            and re.search(r"\b(?:in|from) (?:the )?clothing\b", message, re.I)
+            and (
+                benefit := re.search(
+                    r"\bmoisturi[sz]ing(?: benefits?)?\b", dialogue[-2]["content"], re.I
+                )
+            )
+        ):
+            original_message = original_message or message
+            message = "Show me new clothing options with " + benefit.group()
+            validated_plan = IntentPlan(
+                intent="new_task",
+                scope="shopping",
+                evidence=message,
+                recommendation_requested=True,
+                changes=[
+                    Change(field="query", value="clothing", evidence="clothing"),
+                    Change(field="need", value=benefit.group(), evidence=benefit.group()),
+                ],
+            )
+        seen_ids = (
+            await self.state.db_call(
+                self.state.store.displayed_product_ids, key, MAX_EXCLUDED_PRODUCTS + 1
+            )
+            if unseen
+            else []
+        )
+        if state.storefront_id == "clothing" and re.fullmatch(
+            r"\s*(?:(?:leave it|never mind)[.!?,\s]+)?(?:just )?"
+            r"(?:show|give)(?: me)? the best (?:things|items|products|options)"
+            r"(?: you (?:do )?have)? in (?:the|your) store[.!?\s]*",
+            message,
+            re.I,
+        ):
+            original_message = original_message or message
+            message = "Show me new clothing options"
+            validated_plan = IntentPlan(
+                intent="new_task",
+                scope="shopping",
+                evidence=message,
+                recommendation_requested=True,
+                changes=[Change(field="query", value="clothing", evidence="clothing")],
+            )
+        restart = fresh_search_request(message) if state.storefront_id else None
+        if restart:
+            original_message = original_message or message
+            message = restart
+            state = ShoppingState(storefront_id=state.storefront_id, turns=state.turns)
+            dialogue = []
+        elif focused := focused_clothing_request(state, message):
+            original_message = original_message or message
+            message = focused
         repair_reason, inference, result = "", [], {}
         planner_budget = self.settings.commerce_planner_budget
         catalog_plan = explicit_catalog_filter_plan(state, message) or shared_refinement_plan(
@@ -77,6 +145,22 @@ class CommerceTurnService:
 
             def search(request):
                 nonlocal search_calls
+                if seen_ids or unseen_stock:
+                    excluded = list(
+                        dict.fromkeys([*seen_ids, *request.filters.exclude_product_ids])
+                    )
+                    if len(excluded) > MAX_EXCLUDED_PRODUCTS:
+                        return {
+                            "results": [],
+                            "query": request.query,
+                            "filters_applied": request.filters.model_dump(mode="json"),
+                        }
+                    fields = request.filters.model_dump()
+                    fields["exclude_product_ids"] = excluded
+                    if unseen_stock:
+                        fields["demo_in_stock"] = True
+                    filters = ProductFilters.model_validate(fields)
+                    request = request.model_copy(update={"filters": filters})
                 search_calls += 1
                 if progress:
                     progress("Finding products that match your preferences…")
@@ -157,6 +241,24 @@ class CommerceTurnService:
                 ) from exc
             state = next_state
             break
+        if restart:
+            if (
+                commerce.get("validation_recovered")
+                or commerce.get("policy_redirect")
+                or commerce["action"] == "handoff"
+            ):
+                state = previous_state
+            else:
+                commerce["shopping_reset"] = True
+        if unseen and commerce["action"] == "recommend":
+            if commerce["products"]:
+                commerce["unseen_results"] = True
+                commerce["reply"] = "These options are new to this chat. " + commerce["reply"]
+            else:
+                commerce["reply"] = (
+                    "I couldn’t find any more matching options you haven’t seen in this chat. "
+                    "Would you like to adjust a preference?"
+                )
         commerce.update(
             intent=plan.model_dump(mode="json"),
             preferences=preference_view(state),
@@ -166,7 +268,11 @@ class CommerceTurnService:
         products_ready = timings.elapsed() if commerce.get("products") else None
         if commerce.get("planner_outcome") == "deadline":
             route = {"mode": "fast", "reason": "planner_deadline"}
-        elif catalog_plan and not result and not commerce.get("validation_recovered"):
+        elif (
+            (catalog_plan or validated_plan)
+            and not result
+            and not commerce.get("validation_recovered")
+        ):
             route = {"mode": "fast", "reason": "validated_catalog_request"}
         else:
             route = response_route(self.settings, message, commerce)

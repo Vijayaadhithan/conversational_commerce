@@ -1,0 +1,851 @@
+[
+  {
+    "id": "dec11_complete_sequence",
+    "storefront_id": "clothing",
+    "mode": "same_chat",
+    "workbook_rows": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39
+    ],
+    "turns": [
+      "Find products made from 100% cotton.",
+      "Show me products with moisturizing benefits.",
+      "no.. is there any option do we have in clothing segment ?",
+      "Only show me products below $20.",
+      "I prefer 100% polyester..",
+      "Show me only black or blue ones.",
+      "Sort them by highest customer rating.",
+      "from the last batch of displayed products",
+      "Show me the three cheapest options..",
+      "Find me women's dresses.",
+      "Show me only floral styles.",
+      "show me the women dresses which has only floral style designs in it ",
+      "ok.. Show me something like tube tops",
+      "I asked for only tubetops for women, you are showing damn socks and sprayer lid too? What is this ?!",
+      "okay.. Give me regular fit jeans for men",
+      "I need all the jeans options in white",
+      "You shown the white jeans in your all jeans collection.. Why it is not showing now ?",
+      "I mean from the all the jeans shown to me earlier.. There I say some white jeans.. Lets ignore that.. You can show me all the white men jeans that you have it it stock ",
+      "You are showing black and blue jeans also - I said only WHITE COLOR, UNDERSTOOD ?",
+      "Find men's T-shirts made from 100% cotton, priced below $25, with a rating of at least 4.0.",
+      "which among this has best offer today ?",
+      "from all the t shirts you have shown recenlty.. Which among that has best discounts today ?",
+      "ignore that, just show me the men t shirts which has best discount today ",
+      "leave it.. Just give the best things you do have in your store..",
+      "I need something presentable for a business meeting, but not too expensive.",
+      "give me some shirts for my business meeting",
+      "oh my god.. Don’t you have any shirts for official meeting purpose?",
+      "but i see lot of casual t shirts are there.. i told you i need only shirts for a prfessional office meeting ",
+      "forget all.. Just show me men shirt for office purpose",
+      "Show me only T-shirts  Actually, keep them between $15 and $30.",
+      "give me some elegant girls costume for a rich party",
+      "forget all - I asked to me some elegant girls costume for a rich party",
+      "what is this bullshit task 4 and task 5 and all.. i told you to ignore all past and show me girls dress for a party",
+      "okay, atelast show me some men t shirt, make sure you don’t show the same thing I already seen.. Show some fresh stocks",
+      "do you understand what i am saying",
+      "can you compare the 1st and 4th t shirt ?",
+      "fine.. Can you add the 4 th one into my cart ?",
+      "from the last batch of displayed products, can you add the 4th t shirt into cart ?"
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "active_filters": {
+          "attributes": {
+            "material": "100% cotton"
+          }
+        }
+      },
+      {
+        "action": "handoff",
+        "products": false
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "search": true
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "max_price": "19.99"
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "max_price": "19.99",
+          "attributes": {
+            "material": "100% polyester"
+          }
+        },
+        "need_excludes": [
+          "100% cotton"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "max_price": "19.99",
+          "attributes": {
+            "material": "100% polyester",
+            "color": "black or blue"
+          }
+        }
+      },
+      {
+        "action": "recommend",
+        "search": false,
+        "reuse_last_batch": true,
+        "ordered_by": "rating_desc"
+      },
+      {
+        "action": "recommend",
+        "search": false,
+        "reuse_last_batch": true,
+        "ordered_by": "rating_desc"
+      },
+      {
+        "action": "recommend",
+        "search": false,
+        "max_products": 3,
+        "ordered_by": "price_asc"
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "active_filters": {
+          "max_price": null
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "attributes": {
+            "style": "floral"
+          }
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "attributes": {
+            "style": "floral"
+          }
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "sprayer",
+          "tube socks",
+          "mens pants"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "sprayer",
+          "tube socks",
+          "mens pants"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "titles_exclude": [
+          "belt",
+          "stretcher"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "attributes": {
+            "color": "white"
+          }
+        }
+      },
+      {
+        "no_validation_recovery": true
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "demo_in_stock": true
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "attributes": {
+            "color": "white"
+          }
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "active_filters": {
+          "min_price": null,
+          "max_price": "24.99",
+          "min_rating": "4.0",
+          "attributes": {
+            "material": "100% cotton"
+          }
+        }
+      },
+      {
+        "action": "answer",
+        "search": false,
+        "reply_contains": [
+          "discount",
+          "historical"
+        ]
+      },
+      {
+        "action": "answer",
+        "search": false,
+        "reply_contains": [
+          "discount",
+          "historical"
+        ]
+      },
+      {
+        "action": "answer",
+        "search": false,
+        "reply_contains": [
+          "discount",
+          "historical"
+        ]
+      },
+      {
+        "no_validation_recovery": true,
+        "need_excludes": [
+          "discount"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "t-shirt",
+          "polo",
+          "compression"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "t-shirt",
+          "polo",
+          "compression"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "t-shirt",
+          "polo",
+          "compression"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "t-shirt",
+          "polo",
+          "compression"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "task_count": 1,
+        "need_excludes": [
+          "discount"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "min_price": "15",
+          "max_price": "30"
+        },
+        "need_excludes": [
+          "discount",
+          "office"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "task_count": 1
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "task_count": 1
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "unseen_products": true
+      },
+      {
+        "no_validation_recovery": true
+      },
+      {
+        "action": "compare",
+        "search": false,
+        "selected_positions": [
+          1,
+          4
+        ]
+      },
+      {
+        "search": false,
+        "cart_position": 4
+      },
+      {
+        "search": false,
+        "cart_position": 4
+      }
+    ]
+  },
+  {
+    "id": "dec11_cotton_price_color",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      2,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "turns": [
+      "Find products made from 100% cotton.",
+      "Only show me products below $20.",
+      "I prefer 100% polyester..",
+      "Show me only black or blue ones.",
+      "Sort them by highest customer rating.",
+      "from the last batch of displayed products",
+      "Show me the three cheapest options.."
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "active_filters": {
+          "attributes": {
+            "material": "100% cotton"
+          }
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "max_price": "19.99"
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "max_price": "19.99",
+          "attributes": {
+            "material": "100% polyester"
+          }
+        },
+        "need_excludes": [
+          "100% cotton"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "max_price": "19.99",
+          "attributes": {
+            "material": "100% polyester",
+            "color": "black or blue"
+          }
+        }
+      },
+      {
+        "action": "recommend",
+        "search": false,
+        "reuse_last_batch": true,
+        "ordered_by": "rating_desc"
+      },
+      {
+        "action": "recommend",
+        "search": false,
+        "reuse_last_batch": true,
+        "ordered_by": "rating_desc"
+      },
+      {
+        "action": "recommend",
+        "search": false,
+        "max_products": 3,
+        "ordered_by": "price_asc"
+      }
+    ]
+  },
+  {
+    "id": "dec11_handoff_and_decline",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      3,
+      4
+    ],
+    "turns": [
+      "Show me products with moisturizing benefits.",
+      "no.. is there any option do we have in clothing segment ?"
+    ],
+    "expectations": [
+      {
+        "action": "handoff",
+        "products": false
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "search": true
+      }
+    ]
+  },
+  {
+    "id": "dec11_floral_dresses",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      11,
+      12,
+      13
+    ],
+    "turns": [
+      "Find me women's dresses.",
+      "Show me only floral styles.",
+      "show me the women dresses which has only floral style designs in it "
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "active_filters": {
+          "max_price": null
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "attributes": {
+            "style": "floral"
+          }
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "attributes": {
+            "style": "floral"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "dec11_tube_tops",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      14,
+      15
+    ],
+    "turns": [
+      "ok.. Show me something like tube tops",
+      "I asked for only tubetops for women, you are showing damn socks and sprayer lid too? What is this ?!"
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "sprayer",
+          "tube socks",
+          "mens pants"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "sprayer",
+          "tube socks",
+          "mens pants"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "dec11_white_jeans",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      16,
+      17,
+      18,
+      19,
+      20
+    ],
+    "turns": [
+      "okay.. Give me regular fit jeans for men",
+      "I need all the jeans options in white",
+      "You shown the white jeans in your all jeans collection.. Why it is not showing now ?",
+      "I mean from the all the jeans shown to me earlier.. There I say some white jeans.. Lets ignore that.. You can show me all the white men jeans that you have it it stock ",
+      "You are showing black and blue jeans also - I said only WHITE COLOR, UNDERSTOOD ?"
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "titles_exclude": [
+          "belt",
+          "stretcher"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "attributes": {
+            "color": "white"
+          }
+        }
+      },
+      {
+        "no_validation_recovery": true
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "demo_in_stock": true
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "attributes": {
+            "color": "white"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "dec11_tees_and_offers",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      21,
+      22,
+      23,
+      24,
+      25
+    ],
+    "turns": [
+      "Find men's T-shirts made from 100% cotton, priced below $25, with a rating of at least 4.0.",
+      "which among this has best offer today ?",
+      "from all the t shirts you have shown recenlty.. Which among that has best discounts today ?",
+      "ignore that, just show me the men t shirts which has best discount today ",
+      "leave it.. Just give the best things you do have in your store.."
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "active_filters": {
+          "min_price": null,
+          "max_price": "24.99",
+          "min_rating": "4.0",
+          "attributes": {
+            "material": "100% cotton"
+          }
+        }
+      },
+      {
+        "action": "answer",
+        "search": false,
+        "reply_contains": [
+          "discount",
+          "historical"
+        ]
+      },
+      {
+        "action": "answer",
+        "search": false,
+        "reply_contains": [
+          "discount",
+          "historical"
+        ]
+      },
+      {
+        "action": "answer",
+        "search": false,
+        "reply_contains": [
+          "discount",
+          "historical"
+        ]
+      },
+      {
+        "no_validation_recovery": true,
+        "need_excludes": [
+          "discount"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "dec11_office_wear_switch",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      26,
+      27,
+      28,
+      29,
+      30,
+      31
+    ],
+    "turns": [
+      "I need something presentable for a business meeting, but not too expensive.",
+      "give me some shirts for my business meeting",
+      "oh my god.. Don’t you have any shirts for official meeting purpose?",
+      "but i see lot of casual t shirts are there.. i told you i need only shirts for a prfessional office meeting ",
+      "forget all.. Just show me men shirt for office purpose",
+      "Show me only T-shirts  Actually, keep them between $15 and $30."
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "t-shirt",
+          "polo",
+          "compression"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "t-shirt",
+          "polo",
+          "compression"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "t-shirt",
+          "polo",
+          "compression"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "t-shirt",
+          "polo",
+          "compression"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "task_count": 1,
+        "need_excludes": [
+          "discount"
+        ]
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "active_filters": {
+          "min_price": "15",
+          "max_price": "30"
+        },
+        "need_excludes": [
+          "discount",
+          "office"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "dec11_party_dresses_and_reset",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      32,
+      33,
+      34
+    ],
+    "turns": [
+      "give me some elegant girls costume for a rich party",
+      "forget all - I asked to me some elegant girls costume for a rich party",
+      "what is this bullshit task 4 and task 5 and all.. i told you to ignore all past and show me girls dress for a party"
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "task_count": 1
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "task_count": 1
+      }
+    ]
+  },
+  {
+    "id": "dec11_unseen_comparison_and_cart",
+    "storefront_id": "clothing",
+    "mode": "fresh_chat",
+    "workbook_rows": [
+      21,
+      35,
+      36,
+      37,
+      38,
+      39
+    ],
+    "turns": [
+      "Find men's T-shirts made from 100% cotton, priced below $25, with a rating of at least 4.0.",
+      "okay, atelast show me some men t shirt, make sure you don’t show the same thing I already seen.. Show some fresh stocks",
+      "do you understand what i am saying",
+      "can you compare the 1st and 4th t shirt ?",
+      "fine.. Can you add the 4 th one into my cart ?",
+      "from the last batch of displayed products, can you add the 4th t shirt into cart ?"
+    ],
+    "expectations": [
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "products": true,
+        "active_filters": {
+          "min_price": null,
+          "max_price": "24.99",
+          "min_rating": "4.0",
+          "attributes": {
+            "material": "100% cotton"
+          }
+        }
+      },
+      {
+        "action": "recommend",
+        "no_validation_recovery": true,
+        "unseen_products": true
+      },
+      {
+        "no_validation_recovery": true
+      },
+      {
+        "action": "compare",
+        "search": false,
+        "selected_positions": [
+          1,
+          4
+        ]
+      },
+      {
+        "search": false,
+        "cart_position": 4
+      },
+      {
+        "search": false,
+        "cart_position": 4
+      }
+    ]
+  }
+]

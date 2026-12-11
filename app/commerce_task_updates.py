@@ -147,6 +147,7 @@ def update_task(state, plan, message, old_pending):
         match = re.search(pattern, message, re.I)
         if (
             match
+            and not (match[0].casefold() == "in stock" and task.filters.demo_in_stock)
             and not any(evidence_ok(match[0], evidence) for evidence in rating_evidence)
             and not any(evidence_ok(match[0], saved) for saved in task.unsupported)
         ):

@@ -4,6 +4,9 @@ import math
 from collections import Counter, defaultdict
 from statistics import median
 
+from app.portal_shop import price_in_usd
+from app.sales_decision import listing_rating
+
 
 def dialogue_metrics(cases):
     actions, generation, durations = Counter(), Counter(), []
@@ -107,7 +110,7 @@ def dialogue_metrics(cases):
     }
 
 
-def check_turn_expectations(response, expected, previous=None):
+def check_turn_expectations(response, expected, previous=None, *, history=()):
     """Scenario assertions are observable behaviour, never a relevance judgment."""
     old = (previous or {}).get("commerce", {})
     if alternate := expected.get("when_fewer_prior_products"):
@@ -130,15 +133,62 @@ def check_turn_expectations(response, expected, previous=None):
         "titles_exclude",
         "reply_contains",
         "service_topics",
+        "max_products",
+        "ordered_by",
+        "unseen_products",
+        "reuse_last_batch",
+        "selected_positions",
+        "cart_position",
     }
     if unknown:
         raise ValueError(f"Unknown scenario expectations: {sorted(unknown)}")
     commerce = response.get("commerce", {})
     checks = {}
+    products = commerce.get("products", [])
     if "action" in expected:
         checks["action"] = commerce.get("action") == expected["action"]
     if "products" in expected:
-        checks["products"] = bool(commerce.get("products")) == expected["products"]
+        checks["products"] = bool(products) == expected["products"]
+    if "max_products" in expected:
+        checks["max_products"] = len(products) <= expected["max_products"]
+    if "ordered_by" in expected:
+        metric = {"rating_desc": listing_rating, "price_asc": price_in_usd}[expected["ordered_by"]]
+        values = [value for row in products if (value := metric(row)) is not None]
+        checks["ordered_by"] = bool(values) and values == sorted(
+            values, reverse=expected["ordered_by"] == "rating_desc"
+        )
+    if "unseen_products" in expected:
+        seen = {
+            row["product_id"]
+            for item in history
+            for row in item.get("commerce", {}).get("products", [])
+        }
+        checks["unseen_products"] = all(row["product_id"] not in seen for row in products)
+    if {"reuse_last_batch", "selected_positions", "cart_position"} & expected.keys():
+        last_batch = next(
+            (
+                turn["products"]
+                for item in reversed(history)
+                if (turn := item.get("commerce", {})).get("products")
+                and turn.get("action") in {"recommend", "multi"}
+            ),
+            [],
+        )
+        positions = {pos: row["product_id"] for pos, row in enumerate(last_batch, 1)}
+        if "reuse_last_batch" in expected:
+            checks["reuse_last_batch"] = bool(positions) and set(positions.values()) == {
+                row["product_id"] for row in products
+            }
+        if "selected_positions" in expected:
+            checks["selected_positions"] = [
+                positions.get(pos) for pos in expected["selected_positions"]
+            ] == [row["product_id"] for row in products]
+        if "cart_position" in expected:
+            target = positions.get(expected["cart_position"])
+            selected = [row["product_id"] for row in commerce.get("basket_items", [])] or [
+                row["product"]["product_id"] for row in commerce.get("sales_variants", [])
+            ]
+            checks["cart_position"] = target is not None and selected == [target]
     if "titles_exclude" in expected:
         products = commerce.get("products", [])
         checks["titles_exclude"] = bool(products) and all(

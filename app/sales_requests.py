@@ -45,6 +45,11 @@ class SalesAction:
         "remove_priciest",
         "variant",
         "cancel",
+        "sort_rating",
+        "cheapest",
+        "current_offer",
+        "repeat_batch_operation",
+        "acknowledge_unseen",
     ]
     subject: str = ""
     counts: tuple[tuple[str, int], ...] = ()
@@ -74,14 +79,51 @@ ADD_CART = re.compile(
     r"^(?:add|put|place)\s+(.+?)\s+(?:to|in|into)\s+(?:(?:my|the|teh)\s+)?"
     r"(?:shopping\s+)?(?:cart|car)$"
 )
+LAST_BATCH = r"(?:the )?(?:last|latest|previous) (?:batch|set|list)(?: of (?:displayed |shown )?(?:products|items|options|results))?"
 
 
 def sales_action(message, has_variant_selection):
     if has_variant_selection:
         return SalesAction("variant")
     text = normalized(message).strip(" .!?")
+    text = re.sub(r"^(?:(?:fine|okay|ok|sure|then)\b[\s,.!]+)+", "", text)
+    text = re.sub(
+        rf"^from {LAST_BATCH}\s*,\s*(?=(?:please |can |could |would )?(?:you )?(?:add|put|place)\b)",
+        "",
+        text,
+    )
     text = re.sub(r"^(?:(?:please|can you|could you|would you)\s*[, ]\s*)+", "", text)
     text = re.sub(r"\s*,?\s+please$", "", text)
+    text = re.sub(r"\b(\d+)\s+(st|nd|rd|th)\b", r"\1\2", text)
+    if re.fullmatch(
+        r"(?:sort|order|rank)(?: (?:them|these|the (?:options|results|products)))? "
+        r"(?:by|from) (?:highest |best |top )?(?:customer )?(?:ratings?|stars?)(?: (?:first|highest first|high to low))?",
+        text,
+    ):
+        return SalesAction("sort_rating")
+    if match := re.fullmatch(
+        rf"(?:show(?: me)?|give me|pick) (?:the )?({NUMBER}) (?:cheapest|lowest[- ]priced) "
+        r"(?:options?|choices?|products?|items?)(?: from (?:these|this list|the last batch))?",
+        text,
+    ):
+        count = int(match[1]) if match[1].isdigit() else NUMBERS[match[1]]
+        return SalesAction("cheapest", position=count)
+    if re.fullmatch(rf"from {LAST_BATCH}", text):
+        return SalesAction("repeat_batch_operation")
+    if re.fullmatch(
+        r"(?:do you understand|did you get) what i (?:am saying|asked|said|mean)", text
+    ):
+        return SalesAction("acknowledge_unseen")
+    if (
+        re.search(r"\b(?:today|right now|current(?:ly)?)\b", text)
+        and re.search(
+            r"\b(?:best|biggest|highest|top|current|any)\s+(?:offers?|deals?|discounts?)\b", text
+        )
+        and not re.search(
+            r"\b(?:don't|do not|ignore)\s+(?:the )?(?:offers?|deals?|discounts?)\b", text
+        )
+    ):
+        return SalesAction("current_offer")
     # A compiled conditional add is safe because the executor checks demo stock.
     conditional = re.search(r",? if (?:it(?:'s| is) )?(?:available|in stock)$", text)
     if conditional:

@@ -17,7 +17,7 @@ from app.commerce_preferences import (
     preserve_literal_preferences,
     preserve_unextracted_concerns,
 )
-from app.commerce_task_history import task_limit_reply
+from app.commerce_task_history import make_search_room, task_limit_reply
 from app.commerce_text import (
     evidence_ok,
     matching_families,
@@ -242,7 +242,7 @@ def select_task(state, plan, message):
             return state, question(
                 state, "Which new product type would you like to look for?", "product_type"
             )
-        if len(state.tasks) >= ACTIVE_TASK_LIMIT:
+        if len(state.tasks) >= ACTIVE_TASK_LIMIT and not make_search_room(state, 1):
             return task_limit_reply(state, message, plan)
         task = state.add_task()
         state.active_task_id = task.id

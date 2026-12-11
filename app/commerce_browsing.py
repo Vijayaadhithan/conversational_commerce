@@ -3,7 +3,7 @@
 import re
 from difflib import SequenceMatcher
 
-from app.commerce_text import evidence_ok
+from app.commerce_text import REPEATED_PRODUCTS, evidence_ok
 from app.search_normalization import normalize_search
 from app.storefronts import FAMILY_STOREFRONT, STOREFRONTS
 
@@ -62,6 +62,7 @@ def reconcile_concerns(task, plan, message):
 
 
 def browsing_paused(message):
+    message = REPEATED_PRODUCTS.sub("", message)
     return bool(
         re.fullmatch(r"\s*(?:please )?(?:wait|pause|hold on|stop)[.!\s]*", message, re.I)
         or re.search(
@@ -191,7 +192,11 @@ def retrieval_avoid_terms(task):
 
 def discover_goal(state, task, plan, message):
     """Browse the selected section for an expressed goal without inventing a product."""
-    if task.query or plan.recommendation_requested is not True or not task.need:
+    if (
+        task.query
+        or plan.recommendation_requested is not True
+        or not (task.need or task.filters.attributes)
+    ):
         return
     scope = state.storefront_id or FAMILY_STOREFRONT.get(task.filters.family)
     section = STOREFRONTS.get(scope)

@@ -1,0 +1,152 @@
+"""Regressions for state, display order, and cart actions in the clothing QA."""
+
+from support.portal import conversation, make_tester, send_portal_message
+
+from app.commerce_models import ShoppingState, ShoppingTask, preference_view
+from app.commerce_text import budget_overrides
+from app.product_search import ProductSearch
+
+
+def tee(number, price, rating):
+    asin = f"B{number:09d}"
+    return {
+        "product_id": f"amazon:{asin}",
+        "title": f"Men’s cotton T-shirt {number}",
+        "category": {"domain": "fashion", "family": "apparel"},
+        "attributes": {},
+        "price": {"amount": str(price), "currency": "USD"},
+        "rating": {"average": rating, "count": 20},
+        "demo_inventory": {
+            "variants": [
+                {
+                    "sku": f"DEMO-{asin}-{1:016X}",
+                    "options": {"size": "M"},
+                    "quantity": 6,
+                }
+            ]
+        },
+    }
+
+
+def portal_clothing(monkeypatch, request):
+    monkeypatch.setenv("COMMERCE_SALES_SHORTLISTS", "1")
+    monkeypatch.setenv("COMMERCE_NATURAL", "0")
+    portal = request.getfixturevalue("portal")
+    client, store, _, _ = portal
+    _, shopper = make_tester(portal, grants=["clothing"])
+    cid = conversation(client, shopper, "clothing").json()["id"]
+
+    def turn(message):
+        response = send_portal_message(client, cid, shopper, message)
+        assert response.status_code == 200, response.text
+        return response.json()["commerce"]
+
+    return store, cid, turn
+
+
+def seed(store, cid, rows, *, tasks=None):
+    task = ShoppingTask(id=1, query="Men’s cotton T-shirts", shown=rows)
+    state = ShoppingState(
+        storefront_id="clothing",
+        tasks=[task, *(tasks or [])],
+        active_task_id=1,
+        displayed_task_ids=[1],
+    )
+    store.commit_commerce_turn(
+        cid,
+        "Show me men's cotton T-shirts",
+        state,
+        {
+            "action": "recommend",
+            "products": rows,
+            "preferences": preference_view(state),
+            "reply": "Here are four T-shirts.",
+        },
+        0,
+    )
+
+
+def test_rating_sort_and_price_choices_use_the_displayed_products(monkeypatch, request):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    rows = [tee(1, 20, 4.1), tee(2, 15, 4.9), tee(3, 17, 4.5), tee(4, 23, 4.8)]
+    seed(store, cid, rows)
+
+    def unexpected_search(*_args):
+        raise AssertionError("A displayed-batch operation must not search the catalog")
+
+    monkeypatch.setattr(ProductSearch, "search", unexpected_search)
+    sorted_result = turn("Sort them by highest customer rating.")
+    assert [p["product_id"] for p in sorted_result["products"]] == [
+        rows[i]["product_id"] for i in (1, 3, 2, 0)
+    ]
+    assert [p["display_position"] for p in sorted_result["products"]] == [1, 2, 3, 4]
+    assert (
+        turn("from the last batch of displayed products")["products"] == sorted_result["products"]
+    )
+    cheapest = turn("Show me the three cheapest options..")
+    assert [p["price"]["amount"] for p in cheapest["products"]] == ["15", "17", "20"]
+    assert store.get(cid)["shopping_state"]["tasks"][0]["filters"]["max_price"] is None
+
+
+def test_add_fourth_after_a_comparison_keeps_the_original_position(monkeypatch, request):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    rows = [tee(number, 12 + number, 4.0) for number in range(1, 5)]
+    seed(store, cid, rows)
+
+    def load(_, ids):
+        return {row["product_id"]: ("clothing", row) for row in rows if row["product_id"] in ids}
+
+    monkeypatch.setattr("app.sales_cart.load_shop_products", load)
+    comparison = turn("Can you compare the 1st and 4th t shirt?")
+    assert comparison["action"] == "compare"
+    assert [p["product_id"] for p in comparison["products"]] == [
+        rows[0]["product_id"],
+        rows[3]["product_id"],
+    ]
+    added = turn("Fine.. Can you add the 4 th one into my cart?")
+    assert added["action"] == "basket"
+    assert added["basket_target"]["product_id"] == rows[3]["product_id"]
+    added_again = turn(
+        "From the last batch of displayed products, can you add the 4th t shirt into cart?"
+    )
+    assert added_again["basket_target"]["product_id"] == rows[3]["product_id"]
+
+
+def test_reset_and_search_discards_previous_filters_and_keeps_the_new_batch(monkeypatch, request):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    rows = [tee(1, 21, 4.0)]
+    seed(
+        store,
+        cid,
+        rows,
+        tasks=[
+            ShoppingTask(id=index, query=query, filters={"min_rating": "4.0", "max_price": "25"})
+            for index, query in enumerate(["skirts", "jackets", "dresses", "jeans"], 2)
+        ],
+    )
+    fresh = {**tee(2, 22, 3.5), "title": "Women’s evening dress"}
+
+    def search(self, request):
+        assert request.filters.min_rating is None
+        assert request.filters.max_price is None
+        return {
+            "results": [fresh],
+            "query": request.query,
+            "filters_applied": request.filters.model_dump(mode="json"),
+        }
+
+    monkeypatch.setattr(ProductSearch, "search", search)
+    result = turn("Forget all.. Show me women's dresses")
+    assert result["shopping_reset"] is True
+    assert len(result["preferences"]["tasks"]) == 1
+    assert [p["product_id"] for p in result["products"]] == [fresh["product_id"]]
+    assert len(store.shopping_dialogue(cid)) == 2
+    assert (
+        turn("Sort them by highest customer rating.")["products"][0]["product_id"]
+        == fresh["product_id"]
+    )
+
+
+def test_rating_threshold_never_becomes_a_price_floor():
+    prompt = "Find men's T-shirts priced below $25, with a rating of at least 4.0."
+    assert budget_overrides(prompt) == {"max_price": "24.99"}

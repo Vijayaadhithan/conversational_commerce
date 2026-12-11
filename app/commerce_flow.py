@@ -17,9 +17,20 @@ from app.commerce_shared_refinement import (
     shared_targets,
 )
 from app.commerce_single_turn import _handle_single_turn
-from app.commerce_task_history import archive_task, restore_archived_task, task_limit_reply
+from app.commerce_task_history import (
+    archive_task,
+    make_search_room,
+    restore_archived_task,
+    task_limit_reply,
+)
 from app.commerce_task_updates import update_task
-from app.commerce_text import evidence_ok, product_mentions, referenced_product_ids, task_matches
+from app.commerce_text import (
+    evidence_ok,
+    product_keys,
+    product_mentions,
+    referenced_product_ids,
+    task_matches,
+)
 from app.search_models import ProductFilters
 
 
@@ -232,7 +243,7 @@ def handle_turn(saved, plan, message, search):
                 )
             targets.append(matches[0].id if len(matches) == 1 and not fresh else None)
         slots = len(state.tasks) + targets.count(None) - ACTIVE_TASK_LIMIT
-        if slots > 0:
+        if slots > 0 and not make_search_room(state, slots, targets):
             state.turns += 1
             return task_limit_reply(state, message, plan, slots)
         groups = []
@@ -286,8 +297,39 @@ def handle_turn(saved, plan, message, search):
     fresh = (
         not explicit_task
         and plan.intent in {"search", "refine", "new_task", "clarify"}
-        and bool(re.search(r"\b(?:new|another|also|separate)\b", message, re.I))
+        and bool(
+            re.search(r"\b(?:new|another|also|separate)\b", message, re.I)
+            or plan.intent == "new_task"
+            and state.storefront_id
+            and (
+                re.search(r"\bignore that\b", message, re.I)
+                or any(
+                    change.field == "demo_in_stock" and change.value is True
+                    for change in plan.changes
+                )
+                and re.search(r"\ball\b", message, re.I)
+            )
+        )
     )
+    if (
+        not fresh
+        and state.storefront_id
+        and state.active()
+        and len(state.displayed_task_ids) <= 1
+        and not explicit_task
+        and plan.intent in {"search", "refine", "new_task"}
+        and re.match(
+            r"\s*(?:(?:please|okay|ok|now|just)[\s,.!]+)*(?:show me|find(?: me)?|give me)\b",
+            message,
+            re.I,
+        )
+        and not re.search(r"\b(?:back to|return to|earlier|previous|last batch)\b", message, re.I)
+    ):
+        requested = product_keys(message, storefront_id=state.storefront_id)
+        current = product_keys(state.active().query, storefront_id=state.storefront_id)
+        fresh = len(requested) == 1 and bool(current) and not requested & current
+        if fresh:
+            plan.intent = "new_task"
     if len(targets) > 1 and not fresh:
         state.turns += 1
         return state, question(

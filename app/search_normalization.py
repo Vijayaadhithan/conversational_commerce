@@ -28,6 +28,9 @@ def normalize_search(text, *, storefront_id=None):
         r"\b(?:cleaning|microfiber|dish|wipe|polish|wash)\w*\b", text, re.I
     ):
         text = re.sub(r"\bcloths\b", "clothing", text, flags=re.I)
+    if storefront_id == "clothing":
+        text = re.sub(r"\bt[ -]?shirt(s?)\b", r"t-shirt\1", text, flags=re.I)
+        text = re.sub(r"\btube[ -]?top(s?)\b", r"tube top\1", text, flags=re.I)
     return re.sub(
         r"\b(?:" + "|".join(ALIASES) + r")\b",
         lambda match: ALIASES[match.group().lower()],

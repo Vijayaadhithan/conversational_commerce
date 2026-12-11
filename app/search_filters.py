@@ -3,8 +3,8 @@
 import re
 
 from app.clothing_sizes import waist_size, waist_size_pattern
-from app.commerce_goals import CLOSED_FOOTWEAR, snow_footwear
-from app.commerce_text import bundle_request
+from app.commerce_goals import CLOSED_FOOTWEAR, OFFICE_USE, PARTY_USE, snow_footwear
+from app.commerce_text import CLOTHING_COLOR, PURE_FABRIC, bundle_request
 from app.demo_inventory import normalize_demo_size
 from app.storefronts import STOREFRONTS
 
@@ -55,6 +55,19 @@ def filter_sql(filters):
         if key == "material":
             clauses.append("NOT coalesce((p.document #> '{quality,warnings}') ? %s, false)")
             values.append("conflicting_material_composition")
+            if re.fullmatch(PURE_FABRIC, value, re.I):
+                clauses.append(
+                    "regexp_replace(lower(p.attributes #>> '{material,value}'), '[[:space:]]', '', 'g') = %s"
+                )
+                values.append(re.sub(r"\s+", "", value.lower()))
+                continue
+        if filters.storefront_id == "clothing" and key == "style" and value.casefold() == "floral":
+            clauses.append(
+                "concat_ws(' ', p.title, p.attributes #>> '{style,value}', "
+                "p.attributes #>> '{pattern,value}') ~* %s"
+            )
+            values.append(r"\mfloral\M")
+            continue
         if isinstance(value, bool):
             clauses.append("p.attributes #> ARRAY[%s,'value'] = %s::jsonb")
             values.extend((key, "true" if value else "false"))
@@ -107,6 +120,31 @@ def filter_sql(filters):
                         "CASE WHEN jsonb_array_length(d.variants) = 1 THEN p.title END) ~* %s"
                     )
                     values.append(waist_size_pattern(*waist))
+                elif (
+                    key == "color"
+                    and filters.storefront_id == "clothing"
+                    and re.fullmatch(
+                        rf"(?:{CLOTHING_COLOR})(?:\s+or\s+(?:{CLOTHING_COLOR}))*", value, re.I
+                    )
+                ):
+                    colors = re.split(r"\s+or\s+", value.lower())
+                    shade = "(?:" + "|".join(colors) + ")"
+                    # Only a specific variant or a selected color in the title qualifies.
+                    # A color in a brand name or a multicolor print is not that evidence.
+                    title = (
+                        r"(^|[[:space:],(-])"
+                        + shade
+                        + r"(?:[[:space:]]+(?:size[[:space:]]+)?[0-9]+(?:[xX][0-9]+)?|"
+                        r"[[:space:]]+(?:XS|S|M|L|XL|[2-5]XL))?[[:space:])]*$"
+                    )
+                    variant_color = "= lower(%s)" if len(colors) == 1 else "= ANY(%s)"
+                    clauses_for_color = (
+                        f"(lower(v.option #>> '{{options,color}}') {variant_color} "
+                        "OR (nullif(v.option #>> '{options,color}', '') IS NULL "
+                        "AND jsonb_array_length(d.variants) = 1 AND p.title ~* %s))"
+                    )
+                    conditions.append(clauses_for_color)
+                    values.extend((colors[0] if len(colors) == 1 else colors, title))
                 else:
                     conditions.append("lower(v.option #>> ARRAY['options', %s]) = lower(%s)")
                     values.extend((key, value))
@@ -136,6 +174,9 @@ def product_goal_sql(goal):
     Title/type wording is required, with description/features allowed for facial
     moisturizer aliases. This is textual listing support, not suitability inference.
     """
+    clothing_benefit = goal.endswith(" with a moisturizing claim")
+    if clothing_benefit:
+        goal = goal.removesuffix(" with a moisturizing claim")
     bundle = bundle_request(goal)
     if bundle:
         full_text = "concat_ws(' ', p.title, p.document #>> '{content,features}', p.document #>> '{content,description}')"
@@ -161,6 +202,9 @@ def product_goal_sql(goal):
         (r"\bsunglasses?\b", r"\m(sunglasses?|sun glasses|shades)\M"),
         (r"\bmoisturi\w*|\bface cream\b", r"\m(moisturi[sz][a-z]*|emulsions?|creams?)\M"),
         (r"\bcleanser\b", r"\mcleansers?\M"),
+        (r"\btube[ -]?tops?\b", r"\m(tube[ -]?tops?|strapless (?:tops?|blouses?))\M"),
+        (r"\bt[ -]?shirts?\b|\btees?\b", r"\m(t[ -]?shirts?|tees?)\M"),
+        (r"\bdress(?:es)?\b(?!\s+(?:shirts?|pants?|shoes?)\b)", r"\m(dress(es)?|gowns?)\M"),
         (r"\bshirts?\b", r"\mshirts?\M"),
         (r"\bjeans\b", r"\mjeans\M"),
         (r"\b(?:pants|trousers)\b", r"\m(pants|trousers|jeans|chinos)\M"),
@@ -193,6 +237,46 @@ def product_goal_sql(goal):
         clauses.append("p.title !~* %s")
         values.append(r"\m" + open_footwear + r"\M(?![- ]resistant)")
     full_text = "concat_ws(' ', p.title, p.document #>> '{content,features}', p.document #>> '{content,description}')"
+    if clothing_benefit:
+        clauses.append(full_text + " ~* %s")
+        values.append(r"\mmoisturi[sz](ing|es|e)\M")
+    if re.search(r"\btube[ -]?tops?\b", goal, re.I):
+        clauses.append("p.title !~* %s")
+        values.append(r"\m(socks?|sprayers?|pants?|trousers?)\M")
+    if re.search(r"\b(?:t[ -]?shirts?|tees?)\b", goal, re.I) and not re.search(
+        r"\b(?:polo|tank|compression)\b", goal, re.I
+    ):
+        clauses.append("p.title !~* %s")
+        values.append(r"\m(polos?|tank tops?|compression|costumes?)\M")
+    if re.search(r"\bjeans\b", goal, re.I):
+        clauses.append("p.title !~* %s")
+        values.append(r"\m(belts?|stretchers?|leather jeans)\M")
+        if re.search(r"\bregular[ -]fit\b", goal, re.I):
+            clauses.append(full_text + " ~* %s")
+            values.append(r"\mregular[ -]+fit\M")
+    if re.search(r"\bdress(?:es)?\b", goal, re.I) and not re.search(
+        r"\bdress shirts?\b", goal, re.I
+    ):
+        clauses.append("p.title !~* %s")
+        values.append(r"\m(dress shirts?|dress pants?|dress shoes?)\M")
+    if re.search(PARTY_USE, goal, re.I) and re.search(
+        r"\b(?:dress(?:es)?|costumes?|outfits?)\b", goal, re.I
+    ):
+        clauses.extend(["p.title ~* %s", "p.title ~* %s"])
+        values.extend(
+            [
+                r"\m(dress(es)?|gowns?|costumes?|outfits?|suits?|rompers?|jumpsuits?)\M",
+                r"\m(party|birthday|cocktail|prom|pageant|evening|formal|special occasion|flower girl)\M",
+            ]
+        )
+    if re.search(OFFICE_USE, goal, re.I):
+        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\m(dress shirts?|button[ -](down|up)|business casual|formal shirts?|office (shirts?|blouses?)|work blouses?)\M",
+                r"\m(t[ -]?shirts?|tees?|polos?|compression|jerseys?|merchandise)\M",
+            ]
+        )
     if snow_use:
         # Narrow eligibility before embeddings or reranking run.
         clauses.append(full_text + " ~* %s")

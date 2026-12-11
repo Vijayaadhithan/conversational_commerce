@@ -163,6 +163,7 @@ def main():
                 session = created.json()["id"]
                 observed = {**case, "observations": []}
                 previous = None
+                history = []
                 for turn_index, message in enumerate(case["turns"]):
                     response, seconds = client.timed_turn(session, message)
                     payload = response.json()
@@ -176,6 +177,7 @@ def main():
                                 payload,
                                 case.get("expectations", [{}] * len(case["turns"]))[turn_index],
                                 previous,
+                                history=history,
                             ),
                             "storefront_checks": check_storefront_response(
                                 case["storefront_id"],
@@ -190,6 +192,7 @@ def main():
                         }
                     )
                     previous = payload
+                    history.append(payload)
                     print(f"{case['id']}: HTTP {response.status_code}: {message}", flush=True)
                 report["cases"].append(observed)
                 report["mechanical_metrics"] = dialogue_metrics(report["cases"])

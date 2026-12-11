@@ -17,6 +17,7 @@ from app.storefronts import StorefrontID
 
 MAX_SEARCH_RESULTS = 20
 MAX_EXCLUDED_BRANDS = 100
+MAX_EXCLUDED_PRODUCTS = 5000
 
 AttributeName = Literal[
     "color",
@@ -73,7 +74,9 @@ class ProductFilters(BaseModel):
     )
     demo_in_stock: StrictBool | None = None
     attributes: dict[AttributeName, AttributeValue] = Field(default_factory=dict)
-    exclude_product_ids: list[ProductID] = Field(default_factory=list, max_length=100)
+    exclude_product_ids: list[ProductID] = Field(
+        default_factory=list, max_length=MAX_EXCLUDED_PRODUCTS
+    )
     exclude_brands: list[
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
     ] = Field(default_factory=list, max_length=MAX_EXCLUDED_BRANDS)

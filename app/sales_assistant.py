@@ -7,7 +7,12 @@ from fastapi import HTTPException
 
 from app.catalog import CatalogError
 from app.commerce_errors import IntentError
-from app.commerce_models import IntentPlan, preference_view, shopping_state_for
+from app.commerce_models import (
+    RECENT_PRODUCT_LIMIT,
+    IntentPlan,
+    preference_view,
+    shopping_state_for,
+)
 from app.commerce_storefront import handle_storefront_turn
 from app.portal_shop import allowed_sections, owned_shop_chat, price_in_usd
 from app.portal_shop_chat import MAX_TURN_ITEMS
@@ -17,8 +22,11 @@ from app.sales_cart import (
     update_saved_products,
     variant_choices,
 )
+from app.sales_decision import listing_rating
 from app.sales_requests import CHEAPER, NUMBER, NUMBERS, PLURAL, sales_action
 from app.sales_results import (
+    GARMENT_REFERENCE,
+    ORDINAL_REFERENCE,
     compare_candidates,
     comparison_winners,
     decision_reply,
@@ -31,6 +39,108 @@ from app.sales_results import (
     single_selection,
     subject_key,
 )
+from app.search_models import MAX_SEARCH_RESULTS
+
+
+def batch_turn(store, db, record, body, identity, action, latest):
+    if action.kind == "current_offer":
+        return shopping_response(
+            store,
+            db,
+            record,
+            body,
+            identity,
+            "I have historical listing prices. I can’t verify today’s offers or discounts. "
+            "Would you like to see the lowest-priced options?",
+            action="answer",
+        )
+    products = latest.get("products", [])
+    if not products or len(latest.get("groups", [])) > 1:
+        return shopping_response(
+            store,
+            db,
+            record,
+            body,
+            identity,
+            "Which results should I use? Name the product group or ask me to find options first.",
+        )
+    if action.kind == "repeat_batch_operation":
+        if not latest.get("batch_operation"):
+            return shopping_response(
+                store,
+                db,
+                record,
+                body,
+                identity,
+                "What would you like me to do with those results?",
+            )
+        reply = latest["reply"]
+    elif action.kind == "sort_rating":
+        products = sorted(products, key=lambda row: listing_rating(row) or 0, reverse=True)
+        reply = "I’ve sorted these options by highest customer rating."
+        if any(listing_rating(row) is None for row in products):
+            reply += " Listings without a rating are at the end."
+    else:
+        if not 1 <= action.position <= MAX_SEARCH_RESULTS:
+            return shopping_response(
+                store,
+                db,
+                record,
+                body,
+                identity,
+                f"Choose between 1 and {MAX_SEARCH_RESULTS} options from these results.",
+            )
+        priced = [row for row in products if price_in_usd(row) is not None]
+        products = sorted(priced, key=price_in_usd)[: action.position]
+        if not products:
+            return shopping_response(
+                store,
+                db,
+                record,
+                body,
+                identity,
+                "These listings have no recorded USD prices. I can look for other options.",
+                action="answer",
+            )
+        reply = (
+            f"I found {len(products)} {'option' if len(products) == 1 else 'options'} "
+            "with the lowest listed prices in this batch."
+        )
+        if len(products) < action.position:
+            reply += f" Only {len(products)} had a recorded USD price."
+    products = [{**row, "display_position": index} for index, row in enumerate(products, 1)]
+    state = shopping_state_for(record)
+    source = product_groups(latest)
+    task_id = source[0]["task_id"] if source else state.active_task_id
+    task = next((task for task in state.tasks if task.id == task_id), None)
+    if task:
+        shown = {row["product_id"] for row in products}
+        previous = {
+            row["product_id"]: row
+            for row in [*task.recently_shown, *task.shown]
+            if row["product_id"] not in shown
+        }
+        task.recently_shown = list(previous.values())[-RECENT_PRODUCT_LIMIT:]
+        task.shown = products
+        task.focused_positions = []
+        task.focused_product_ids = []
+        state.active_task_id = task.id
+        state.displayed_task_ids = [task.id]
+        state.turns += 1
+    return shopping_response(
+        store,
+        db,
+        record,
+        body,
+        identity,
+        reply,
+        action="recommend",
+        batch_operation=latest.get("batch_operation")
+        if action.kind == "repeat_batch_operation"
+        else action.kind,
+        products=products,
+        shopping_state=state if task else None,
+    )
 
 
 def make_shortlist(store, db, record, body, identity, selections):
@@ -196,6 +306,20 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         reset_id, _ = latest_saved(db, cid, "reset")
         latest_id, latest = latest_saved(db, cid, "catalog", reset_id or 0)
         shortlist_id, shortlist = latest_saved(db, cid, "shortlist", reset_id or 0)
+        if action.kind == "acknowledge_unseen":
+            if not latest.get("unseen_results"):
+                return None
+            return shopping_response(
+                store,
+                db,
+                record,
+                body,
+                identity,
+                "Yes. You asked for options you haven’t seen in this chat. I left out the earlier products.",
+                action="answer",
+            )
+        if action.kind in {"sort_rating", "cheapest", "current_offer", "repeat_batch_operation"}:
+            return batch_turn(store, db, record, body, identity, action, latest)
         focus = last.get("sales_focus_id") if last.get("sales_focus_result") == latest_id else None
         size = action.size
         criterion = action.criterion
@@ -412,7 +536,11 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         snapshot, action.subject, body.sales_result_sort, focus=focus
                     )
                 if len(selected) != 1:
-                    if price_choice or size or len(selected) > 1:
+                    ordinal = re.fullmatch(
+                        rf"{ORDINAL_REFERENCE}(?: (?:one|option|item|pair|{GARMENT_REFERENCE}))?",
+                        action.subject,
+                    )
+                    if price_choice or size or len(selected) > 1 or ordinal:
                         return shopping_response(
                             store,
                             db,

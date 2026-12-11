@@ -5,6 +5,9 @@ import re
 from app.commerce_text import evidence_ok, matching_families, negated, normalized
 from app.storefronts import STOREFRONTS
 
+OFFICE_USE = r"(?:business|official|professional|prfessional|office)(?:\s+office)?\s+meeting|office (?:wear|purpose)"
+PARTY_USE = r"\b(?:a |an )?(?:rich |fancy |formal )?(?:party|special occasion)\b"
+
 CONTEXT_WORDS = set(
     "a an the some something anything item items product products thing things stuff nice good "
     "winter summer spring autumn fall season seasonal warm cold weather rainy monsoon "

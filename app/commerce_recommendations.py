@@ -18,7 +18,7 @@ from app.commerce_feedback import (
     rejected_ids,
     resolved_products,
 )
-from app.commerce_goals import snow_footwear
+from app.commerce_goals import OFFICE_USE, PARTY_USE, snow_footwear
 from app.commerce_intent import named_similarity_target
 from app.commerce_models import RECENT_PRODUCT_LIMIT
 from app.commerce_replies import (
@@ -253,6 +253,23 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             "query_size",
         )
     product_goal = task.query
+    moisturizing_use = state.storefront_id == "clothing" and re.search(
+        r"\bmoisturi[sz]ing\b", task.need, re.I
+    )
+    if moisturizing_use and not filters.attributes.get("material"):
+        product_goal += " with a moisturizing claim"
+    if state.storefront_id == "clothing" and not re.search(
+        r"\b(?:less formal|more casual|less dressy)\b", task.need, re.I
+    ):
+        office = re.search(OFFICE_USE, task.need, re.I)
+        if office and not re.search(OFFICE_USE, product_goal, re.I):
+            product_goal += f" for {office.group()}"
+    if state.storefront_id == "clothing" and re.search(
+        r"\b(?:dress(?:es)?|costumes?|outfits?)\b", product_goal, re.I
+    ):
+        party = re.search(PARTY_USE, task.need, re.I)
+        if party and not re.search(PARTY_USE, product_goal, re.I):
+            product_goal += f" for {party.group()}"
     snow_use = snow_footwear(product_goal, task.need)
     if snow_use and not snow_footwear(product_goal):
         product_goal += " for snow"
@@ -329,12 +346,21 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             "I couldn’t find footwear with listing evidence for snow use under your current filters. "
             "Would you like to change a filter or keep looking for the same kind of footwear?"
         )
+    elif not products and filters.demo_in_stock:
+        color = filters.attributes.get("color")
+        color_text = f" in {color}" if color else ""
+        reply = (
+            f"I didn’t find any {task.query}{color_text} in stock in the demo with these requirements. "
+            "Would you like to see matching listings that are sold out?"
+        )
     elif not products:
         reply = no_results_reply(task, more=plan.intent == "more", message=message)
     else:
         reply = recommendation_reply(
             task, products, plan, cards_in_ui=bool(state.storefront_id), message=message
         )
+        if moisturizing_use and filters.attributes.get("material"):
+            reply += " Check individual listings for moisturizing claims."
         if requested and requested > limit:
             reply += f"\nI can show up to {limit} in this batch. Ask for more to continue."
         elif requested and len(products) < requested:

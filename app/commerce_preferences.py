@@ -17,6 +17,7 @@ from app.commerce_taxonomy import FAMILIES
 from app.commerce_text import (
     FOREIGN_CURRENCY,
     MATERIAL_FREE_TERM,
+    PURE_FABRIC,
     amounts,
     budget_overrides,
     budget_text,
@@ -153,7 +154,7 @@ def _apply_attribute_preference(fields, change, message, quote, size_evidence):
         fields["attributes"][name] = value
 
 
-def _apply_literal_filters(task, fields, plan, message):
+def _apply_literal_filters(task, fields, plan, message, scope):
     # Deterministic numeric bounds override any LLM interpretation of the comparator.
     for key, value in budget_overrides(message).items():
         if plan.recommendation_requested is False and not any(
@@ -175,6 +176,31 @@ def _apply_literal_filters(task, fields, plan, message):
         for key, value in rating_filters.items():
             fields[key] = value
             task.sources[key] = {"value": str(value), "evidence": message, "source": "user"}
+    if (
+        scope == "clothing"
+        and plan.recommendation_requested is not False
+        and plan.intent in {"search", "refine", "new_task", "switch_task"}
+        and not re.search(r"\b(?:lining|shell|trim|blend)\b", message, re.I)
+    ):
+        fabrics = [
+            match.group()
+            for match in re.finditer(PURE_FABRIC, message, re.I)
+            if not negated(match.group(), message)
+        ]
+        if len(fabrics) == 1:
+            value = re.sub(r"\s+", " ", fabrics[0].lower()).replace(" %", "%")
+            fields["attributes"]["material"] = value
+            task.needs = [
+                item for item in task.needs if not re.search(PURE_FABRIC, item.value, re.I)
+            ]
+            task.need = "; ".join(item.value for item in task.needs)
+            if not task.need:
+                task.sources.pop("need", None)
+            task.sources["attribute.material"] = {
+                "value": value,
+                "evidence": fabrics[0],
+                "source": "explicit_composition",
+            }
     free_from = re.findall(rf"\b{MATERIAL_FREE_TERM}\b", message, re.I)
     if (
         len(free_from) == 1
@@ -424,6 +450,12 @@ def apply_changes(task, plan, message, *, storefront_id=None):
             fields[key] = value
             if value is None:
                 fields["exclude_brands"] = []
+        elif key == "demo_in_stock":
+            if scope is None or value not in (True, None):
+                raise IntentError("Availability filters require a demo storefront")
+            if value is True and not re.search(r"\b(?:in|it) stock\b", quote):
+                raise IntentError("In-stock requirement was not stated")
+            fields[key] = value
         else:
             _apply_attribute_preference(fields, change, message, quote, size_evidence)
         task.sources[key] = (
@@ -437,7 +469,7 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         )
         effective.append(change)
     plan.changes = effective
-    _apply_literal_filters(task, fields, plan, message)
+    _apply_literal_filters(task, fields, plan, message, scope)
     if fields.get("min_price") is not None and fields.get("max_price") is not None:
         low, high = Decimal(fields["min_price"]), Decimal(fields["max_price"])
         if low.is_finite() and high.is_finite() and low >= 0 and high >= 0 and low > high:
