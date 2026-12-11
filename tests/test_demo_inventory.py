@@ -2,7 +2,7 @@ import pytest
 from support.catalog import make_source, product
 
 from app import catalog
-from app.catalog_browse import catalog_browse
+from app.catalog_browse import catalog_browse, catalog_product
 from app.commerce_flow import handle_turn
 from app.commerce_intent import filter_edit_plan
 from app.commerce_models import IntentPlan
@@ -10,6 +10,17 @@ from app.demo_inventory import inventory_payload, inventory_question, seeded_inv
 from app.portal_shop import load_shop_products
 from app.search_filters import filter_sql, product_goal_sql
 from app.search_models import ProductFilters
+
+
+def test_catalog_product_limits_gallery_images_without_changing_browse_payload():
+    record = product()
+    photos = [f"https://example.com/photo-{index}.jpg" for index in range(10)]
+    record["image_urls"] = photos
+    product_id = record["product_id"]
+    assert catalog_product(product_id, record, None, None)["image_urls"] == photos[:1]
+    assert (
+        catalog_product(product_id, record, None, None, image_limit=8)["image_urls"] == photos[:8]
+    )
 
 
 def test_inventory_is_repeatable_and_preserves_listing_option_boundaries():

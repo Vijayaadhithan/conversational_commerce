@@ -79,14 +79,14 @@ class CatalogChanged(Exception):
     pass
 
 
-def catalog_product(product_id, document, quantity, variants):
+def catalog_product(product_id, document, quantity, variants, *, image_limit=1):
     return {
         "product_id": product_id,
         "title": document["title"],
         "brand": {"value": document["brand"]["value"]} if document["brand"] else None,
         "price": {key: document["price"][key] for key in ("amount", "currency")},
         "attributes": document["attributes"],
-        "image_urls": document["image_urls"][:1],
+        "image_urls": document["image_urls"][:image_limit],
         "demo_inventory": inventory_payload(quantity, variants),
         **listing_presentation(document),
     }

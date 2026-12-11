@@ -51,7 +51,7 @@ class ShopClear(BaseModel):
     conversation_id: UUID | None = None
 
 
-def load_shop_products(database_url, product_ids):
+def load_shop_products(database_url, product_ids, *, image_limit=1):
     if not product_ids:
         return {}
     with connect_database(database_url, options="-c statement_timeout=5000") as db:
@@ -74,7 +74,7 @@ def load_shop_products(database_url, product_ids):
         if storefront and STOREFRONTS[storefront]["domain"] == domain:
             products[product_id] = (
                 storefront,
-                catalog_product(product_id, document, quantity, variants),
+                catalog_product(product_id, document, quantity, variants, image_limit=image_limit),
             )
     return products
 
@@ -96,7 +96,7 @@ def available_product(products, product_id, allowed):
 def shop_product(store, database_url, owner, product_id):
     with store.connect() as db:
         allowed = allowed_sections(store, db, owner)
-    products = load_shop_products(database_url, (product_id,))
+    products = load_shop_products(database_url, (product_id,), image_limit=8)
     return available_product(products, product_id, allowed)[1]
 
 

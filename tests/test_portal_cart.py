@@ -16,6 +16,7 @@ def test_portal_shop_persists_and_validates_account_cart(portal, monkeypatch):
     product = {
         "title": "Fixture shirt",
         "product_id": product_id,
+        "image_urls": ["https://example.com/front.jpg", "https://example.com/back.jpg"],
         "price": {"amount": "15.50", "currency": "USD"},
         "attributes": {},
         "demo_inventory": {
@@ -25,10 +26,15 @@ def test_portal_shop_persists_and_validates_account_cart(portal, monkeypatch):
             ]
         },
     }
-    monkeypatch.setattr(
-        "app.portal_shop.load_shop_products",
-        lambda _, ids: {product_id: ("clothing", product)} if product_id in ids else {},
-    )
+
+    def load_products(_, ids, *, image_limit=1):
+        if product_id not in ids:
+            return {}
+        return {
+            product_id: ("clothing", {**product, "image_urls": product["image_urls"][:image_limit]})
+        }
+
+    monkeypatch.setattr("app.portal_shop.load_shop_products", load_products)
 
     def change(action, headers=alice, operation_id=None, **fields):
         return client.post(
@@ -43,6 +49,9 @@ def test_portal_shop_persists_and_validates_account_cart(portal, monkeypatch):
         )
 
     assert client.get("/portal/shop", headers=service).status_code == 403
+    listing = client.get("/portal/shop/product", headers=alice, params={"product_id": product_id})
+    assert listing.status_code == 200
+    assert listing.json()["image_urls"] == product["image_urls"]
     assert (
         client.get(
             "/portal/shop/product", headers=bob, params={"product_id": product_id}
