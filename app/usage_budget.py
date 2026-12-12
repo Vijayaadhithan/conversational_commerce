@@ -66,7 +66,7 @@ class UsageBudget:
                 CREATE INDEX IF NOT EXISTS usage_day_owner ON provider_usage(day,owner);
             """)
 
-    def reserve(self, owner, provider, model, operation):
+    def reserve(self, owner, provider, model, operation, *, provider_limit=None):
         check_deadline()
         day = datetime.now(timezone.utc).date().isoformat()
         reserve = math.ceil(self.reserve_usd[operation] * 1_000_000)
@@ -85,6 +85,13 @@ class UsageBudget:
                 or (self.user_usd and row[3] + reserve > self.user_usd * 1_000_000)
             ):
                 raise HTTPException(429, "Daily provider usage budget reached")
+            if provider_limit is not None:
+                provider_calls = db.execute(
+                    "SELECT count(*) FROM provider_usage WHERE day=? AND provider=?",
+                    (day, provider),
+                ).fetchone()[0]
+                if provider_calls >= provider_limit:
+                    raise HTTPException(429, "Daily Google usage budget reached")
             identity = str(uuid4())
             db.execute(
                 "INSERT INTO provider_usage VALUES (?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
@@ -148,13 +155,13 @@ class UsageBudget:
             }
 
 
-def reserve_call(provider, model, operation):
+def reserve_call(provider, model, operation, *, provider_limit=None):
     check_deadline()
     context = usage_context.get()
     if context is None:
         return None
     budget, owner = context
-    return budget, budget.reserve(owner, provider, model, operation)
+    return budget, budget.reserve(owner, provider, model, operation, provider_limit=provider_limit)
 
 
 def finish_call(ticket, usage=None):

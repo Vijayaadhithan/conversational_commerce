@@ -3,20 +3,25 @@
 import asyncio
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from support.commerce import APPROVED, Search, fake_chat, frames, new, plan, seeded, sentence
 
 from app.commerce_answer import natural_answer, select_listing_highlight
 from app.commerce_answer_context import GroundedAnswer, answer_facts, validate_answer
 from app.commerce_discovery import question
+from app.commerce_google import decisions, flash_lite_answer
 from app.commerce_models import IntentPlan, ShoppingState
 from app.commerce_performance import StageTimer
 from app.commerce_replies import recommendation_reply
 from app.config import Settings
-from app.main import create_app
+from app.main import Store, create_app
+from app.request_runtime import usage_context
+from app.usage_budget import UsageBudget
 
 
 def recommendation():
@@ -76,6 +81,99 @@ def test_semantic_review_rejection_never_changes_reply_or_state(field):
     assert value["answer_generation"]["failure_stage"] == "review_verdict"
 
 
+@pytest.mark.parametrize("nvidia_failure", [None, 503, 504])
+@pytest.mark.parametrize("approved", [True, False])
+def test_decision_reviews_primary_or_backup_and_rejects_uncertain_answers(nvidia_failure, approved):
+    state, value = recommendation()
+    candidate = sentence("Option 1 has listing wording about dry skin.", "p1")
+    primary = HTTPException(nvidia_failure) if nvidia_failure else candidate
+    chat, calls = fake_chat(
+        [primary], provider="nvidia", commerce_decision_review=True, commerce_flash_lite_backup=True
+    )
+    google_calls = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        google_calls.append(request.url.path)
+        if request.url.path.endswith(":generateContent"):
+            assert "recent_dialogue" not in body["contents"][0]["parts"][0]["text"]
+            assert body["generationConfig"]["responseMimeType"] == "application/json"
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {"parts": [{"text": json.dumps(candidate)}]},
+                            "finishReason": "STOP",
+                        }
+                    ],
+                    "usageMetadata": {"promptTokenCount": 30, "candidatesTokenCount": 12},
+                },
+            )
+        assert json.loads(body["input"])["candidate"] == candidate
+        assert set(body["questions"]) == set(APPROVED)
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    key: {"type": "noul", "noul": 0.95 if key != "supported" or approved else 0.79}
+                    for key in body["questions"]
+                },
+                "usage": {"total_input_tokens": 40, "total_output_tokens": 0},
+            },
+        )
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="https://google.example/v1beta/", transport=httpx.MockTransport(respond)
+        ) as client:
+            chat.state = SimpleNamespace(commerce_google=client)
+            return await natural_answer(chat, state, "Why these?", value)
+
+    usage = asyncio.run(run())
+    assert [call["format"]["title"] for call in calls] == ["GroundedAnswer"]
+    assert google_calls[-1] == "/v1beta/decisions"
+    assert len(google_calls) == (2 if nvidia_failure else 1)
+    assert value["answer_generation"]["status"] == ("generated" if approved else "fallback")
+    assert (value["reply"] == "Original grounded result") is not approved
+    assert any(row.get("eval_count") == 0 for row in usage)
+
+
+def test_google_quota_blocks_flash_and_the_daily_cap_survives_a_new_budget(tmp_path):
+    store = Store(tmp_path / "local.sqlite3")
+    budget = UsageBudget(store)
+    chat, _ = fake_chat([], commerce_google_daily_calls=1)
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        return httpx.Response(429, headers={"Retry-After": "5"})
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="https://google.example/v1beta/", transport=httpx.MockTransport(respond)
+        ) as client:
+            chat.state = SimpleNamespace(commerce_google=client)
+            context = usage_context.set((budget, "shopper"))
+            try:
+                with pytest.raises(HTTPException, match="Gemini quota reached"):
+                    await decisions(chat, {}, {})
+                with pytest.raises(HTTPException, match="Provider temporarily unavailable"):
+                    await flash_lite_answer(chat, "", {}, 50)
+                assert budget.reserve("shopper", "nvidia", "primary", "llm")
+            finally:
+                usage_context.reset(context)
+            context = usage_context.set((UsageBudget(store), "another-shopper"))
+            try:
+                with pytest.raises(HTTPException, match="Daily Google usage budget reached"):
+                    await flash_lite_answer(chat, "", {}, 50)
+            finally:
+                usage_context.reset(context)
+
+    asyncio.run(run())
+    assert calls == ["/v1beta/decisions"]
+
+
 def test_budget_and_timeout_fall_back_without_partial_text():
     state, value = recommendation()
     chat, calls = fake_chat([], context_size=2100)
@@ -116,18 +214,49 @@ def test_one_question_limit_is_checked_without_trusting_the_reviewer():
         )
 
 
-@pytest.mark.parametrize("provider", ["ollama", "google", "groq", "openrouter", "nvidia"])
+@pytest.mark.parametrize(
+    "provider,decision_review",
+    [
+        ("ollama", False),
+        ("google", False),
+        ("groq", False),
+        ("openrouter", False),
+        ("nvidia", False),
+        ("nvidia", True),
+    ],
+)
 @pytest.mark.parametrize("accepted", [True, False])
 def test_natural_sse_replay_and_history_use_only_the_reviewed_reply(
-    tmp_path, monkeypatch, provider, accepted
+    tmp_path, monkeypatch, provider, decision_review, accepted
 ):
     calls = []
     if provider != "ollama":
         monkeypatch.setenv(provider.upper() + "_API_KEY", "test-only-key")
         monkeypatch.delenv(provider.upper() + "_API_KEY_FILE", raising=False)
+    if decision_review:
+        monkeypatch.setenv("GOOGLE_API_KEY", "separate-test-key")
+        monkeypatch.delenv("GOOGLE_API_KEY_FILE", raising=False)
 
     def handler(request):
         body = json.loads(request.content)
+        if decision_review and request.url.path == "/v1beta/decisions":
+            assert request.url.host == "generativelanguage.googleapis.com"
+            assert request.headers["x-goog-api-key"] == "separate-test-key"
+            assert "authorization" not in request.headers
+            calls.append("AnswerReview")
+            return httpx.Response(
+                200,
+                json={
+                    "answers": {
+                        key: {
+                            "type": "noul",
+                            "noul": 0.99 if key != "supported" or accepted else 0.04,
+                        }
+                        for key in body["questions"]
+                    }
+                },
+            )
+        assert "x-goog-api-key" not in request.headers
         title = (
             body["format"]["title"]
             if provider == "ollama"
@@ -157,6 +286,7 @@ def test_natural_sse_replay_and_history_use_only_the_reviewed_reply(
         database=str(tmp_path / "natural.sqlite3"),
         commerce_natural=True,
         commerce_fast_path=False,
+        commerce_decision_review=decision_review,
         provider=provider,
     )
     with TestClient(create_app(config, httpx.MockTransport(handler))) as client:
@@ -217,8 +347,13 @@ def test_recommendation_writing_is_bounded_but_inspection_keeps_selected_evidenc
     )
 
 
-@pytest.mark.parametrize("selection", [{"highlight": "h2"}, {"highlight": "invented"}])
-def test_one_call_selects_a_listing_quote_and_keeps_the_stream_prefix(selection):
+@pytest.mark.parametrize(
+    "selection,confidence",
+    [("h2", None), ("invented", None), ("h2", 0.94), ("h2", 0.6), ("none", 0.94)],
+)
+def test_one_call_selects_a_listing_quote_and_keeps_the_stream_prefix(
+    monkeypatch, selection, confidence
+):
     state, commerce = recommendation()
     task = state.active()
     message = "something softer instead"
@@ -239,7 +374,20 @@ def test_one_call_selects_a_listing_quote_and_keeps_the_stream_prefix(selection)
         + "\nAdditional committed note."
     )
     commerce["reply"] = original
-    chat, calls = fake_chat([selection])
+    chat, calls = fake_chat(
+        [{"highlight": selection}], commerce_decision_highlights=confidence is not None
+    )
+    if confidence is not None:
+
+        async def decide(_chat, context, questions):
+            assert context["request"] == message
+            assert set(questions["highlight"]["criteria"]) == {"h1", "h2", "none"}
+            calls.append({"format": {"title": "ListingHighlight"}})
+            return {
+                "highlight": {"type": "choice", "choice": selection, "confidence": confidence}
+            }, {"prompt_eval_count": 10}
+
+        monkeypatch.setattr("app.commerce_answer.decisions", decide)
     emitted = []
 
     def emit(name, value):
@@ -255,10 +403,14 @@ def test_one_call_selects_a_listing_quote_and_keeps_the_stream_prefix(selection)
     assert commerce["reply"].startswith(emitted[0][1]["text"])
     assert commerce["reply"].endswith("Additional committed note.")
     assert "I've left out the options you rejected." in commerce["reply"]
-    if selection["highlight"] == "h2":
+    if selection == "h2" and (confidence is None or confidence >= 0.7):
         assert commerce["answer_generation"]["method"] == "selected_listing_highlight"
         assert "Soft, brushed cotton." in commerce["reply"]
         assert "Cotton fabric." not in commerce["reply"]
+    elif selection == "none":
+        assert commerce["answer_generation"]["reason"] == "no_relevant_highlight"
+        assert "Cotton fabric." not in commerce["reply"]
+        assert "Soft, brushed cotton." not in commerce["reply"]
     else:
         assert commerce["answer_generation"]["status"] == "fallback"
         assert commerce["reply"] == original

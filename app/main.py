@@ -5,7 +5,7 @@ import fcntl
 import logging
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -19,6 +19,7 @@ from app.api_access import RequestAccess
 from app.api_schema import configure_schema
 from app.chat_service import ChatService
 from app.commerce_flow import handle_turn
+from app.commerce_google import google_client_options
 from app.config import ROOT as ROOT
 from app.config import Settings as Settings
 from app.conversation_service import ConversationService
@@ -50,6 +51,7 @@ def create_app(
     operations = operations or OperationsSettings.from_env()
     settings = settings or Settings()
     validate_llm(settings)
+    google_options = google_client_options() if settings.commerce_google_enabled else None
     profile = os.getenv("DEPLOYMENT_PROFILE", "local")
     if profile not in {"local", "demo"}:
         raise ValueError("DEPLOYMENT_PROFILE must be local or demo")
@@ -98,14 +100,21 @@ def create_app(
             app.state.health_lock = asyncio.Lock()
             app.state.health_checked = float("-inf")
             app.state.health_ok = False
-            async with httpx.AsyncClient(
-                **llm_client_options(settings),
-                timeout=httpx.Timeout(settings.timeout, connect=5),
-                transport=transport,
-                trust_env=False,
-                limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
-            ) as client:
+            async with (
+                httpx.AsyncClient(
+                    **llm_client_options(settings),
+                    timeout=httpx.Timeout(settings.timeout, connect=5),
+                    transport=transport,
+                    trust_env=False,
+                    limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+                ) as client,
+                AsyncExitStack() as optional_clients,
+            ):
                 app.state.ollama = client
+                if google_options is not None:
+                    app.state.commerce_google = await optional_clients.enter_async_context(
+                        httpx.AsyncClient(**google_options, transport=transport, trust_env=False)
+                    )
                 app.state.llm_provider = settings.provider
                 app.state.search_warmup = {"status": "disabled"}
                 if os.getenv("SEARCH_WARMUP", "0") == "1":

@@ -73,15 +73,27 @@ class CircuitBreaker:
             if failures >= self.threshold:
                 self.states[provider] = (failures, until, True)
 
+    def rate_limited(self, provider, retry_after):
+        with self.lock:
+            _, until, _ = self.states.get(provider, (0, 0, False))
+            self.states[provider] = (
+                self.threshold,
+                max(until, time.monotonic() + retry_after),
+                False,
+            )
+
     def finish(self, provider, successful):
         with self.lock:
+            failures, until, _ = self.states.get(provider, (0, 0, False))
             if successful is None:
                 # A caller's optional-work deadline says nothing about provider
                 # health. Release a half-open probe without clearing real failures.
-                failures, until, _ = self.states.get(provider, (0, 0, False))
                 self.states[provider] = (failures, until, False)
                 return
-            failures = 0 if successful else self.states.get(provider, (0, 0, False))[0] + 1
+            # A request already in flight when another hit a quota must not clear it.
+            if until > time.monotonic():
+                return
+            failures = 0 if successful else failures + 1
             self.states[provider] = (
                 failures,
                 time.monotonic() + self.cooldown if failures >= self.threshold else 0,
