@@ -194,12 +194,14 @@ def compare_candidates(snapshot, subject, sort=None, *, focus=None):
 
 def comparison_reply(products):
     positions = [p.get("display_position", i) for i, p in enumerate(products, 1)]
-    return (
-        compare_prices(products, positions)
-        + "\n"
-        + card_reply(products, compare=True, compact=True)
-        + "\nPrices are historical USD."
-    )
+    summary = compare_prices(products, positions)
+    ratings = [listing_rating(p) for p in products]
+    if len(products) == 2 and all(ratings) and ratings[0] != ratings[1]:
+        best = ratings.index(max(ratings))
+        count = products[best]["rating"].get("count")
+        detail = f" from {count:,} ratings" if count else ""
+        summary += f" Option {positions[best]} has the higher customer rating at {ratings[best]:g}/5{detail}."
+    return summary + "\n" + card_reply(products, compact=True) + "\nPrices are historical USD."
 
 
 def decision_reply(products, criterion):

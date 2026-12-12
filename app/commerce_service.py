@@ -18,7 +18,7 @@ from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
 from app.commerce_goals import DROP_MOISTURIZING, TOP_RATED_CLOTHING
 from app.commerce_intent import direct_plan, filter_edit_plan, fresh_search_request
-from app.commerce_literal_search import explicit_catalog_filter_plan, focused_clothing_request
+from app.commerce_literal_search import explicit_catalog_filter_plan, focused_catalog_request
 from app.commerce_models import (
     Change,
     IntentPlan,
@@ -164,7 +164,7 @@ class CommerceTurnService:
             message = restart
             state = ShoppingState(storefront_id=state.storefront_id, turns=state.turns)
             dialogue = []
-        elif focused := focused_clothing_request(state, message):
+        elif focused := focused_catalog_request(state, message):
             original_message = original_message or message
             message = focused
         repair_reason, inference, result = "", [], {}

@@ -163,6 +163,32 @@ def test_accepting_price_alternative_ranks_original_batch(monkeypatch, request):
     ]
 
 
+def test_like_a_garment_after_dresses_is_a_new_search(monkeypatch, request):
+    from app.commerce_literal_search import focused_catalog_request
+
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    seed(store, cid, [tee(1, 12, 4.2)])
+
+    def search(self, query):
+        assert query.product_goal.lower() == "tube tops"
+        assert "like" not in query.query.lower()
+        return {
+            "results": [{**tee(2, 15, 4.3), "title": "Women's tube top"}],
+            "filters_applied": query.filters.model_dump(mode="json"),
+        }
+
+    monkeypatch.setattr(ProductSearch, "search", search)
+    result = turn("ok.. Show me something like tube tops")
+    assert result["action"] == "recommend" and result["products"]
+    state = ShoppingState(storefront_id="clothing")
+    assert focused_catalog_request(state, "show me something like the fourth one") is None
+    assert focused_catalog_request(state, "show me something like Acme Special Shirt") is None
+    assert (
+        focused_catalog_request(state, "show me something like dresses under $20")
+        == "show me dresses under $20"
+    )
+
+
 def test_repeated_discount_question_offers_a_real_price_without_inventing_a_discount(
     monkeypatch, request
 ):

@@ -53,8 +53,22 @@ STOCK_CLOTHING = re.compile(
 )
 
 
-def focused_clothing_request(state, message):
+def focused_catalog_request(state, message):
     """Retain the operative shopping clause when a user corrects earlier results."""
+    if not state.storefront_id:
+        return None
+    # Strip conversational filler only if the entire remaining request is
+    # a literal catalog search. Preserve named items and prior-card references.
+    lead = re.fullmatch(
+        r"\s*(?:(?:ok(?:ay)?|alright|fine|now|please)[\s,.!]+)*"
+        r"(show(?: me)?|find(?: me)?|give me|suggest|recommend) something like (.+)",
+        message,
+        re.I,
+    )
+    if lead:
+        request = f"{lead[1]} {lead[2]}"
+        if literal_search_plan(state, request):
+            return request
     if state.storefront_id != "clothing":
         return None
     if re.search(r"\bignore that\b", message, re.I) and (stock := STOCK_CLOTHING.search(message)):
