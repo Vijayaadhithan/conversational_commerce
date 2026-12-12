@@ -14,6 +14,7 @@ from app.commerce_models import (
     shopping_state_for,
 )
 from app.commerce_storefront import handle_storefront_turn
+from app.commerce_text import product_keys
 from app.portal_shop import allowed_sections, owned_shop_chat, price_in_usd
 from app.portal_shop_chat import MAX_TURN_ITEMS
 from app.sales_cart import (
@@ -327,6 +328,40 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         reset_id, _ = latest_saved(db, cid, "reset")
         latest_id, latest = latest_saved(db, cid, "catalog", reset_id or 0)
         shortlist_id, shortlist = latest_saved(db, cid, "shortlist", reset_id or 0)
+        if action.kind == "explain_filter":
+            _, batch = latest_saved(db, cid, "batch", reset_id or 0)
+            groups = product_groups(batch)
+            if record.get("storefront_id") != "clothing" or len(groups) != 1:
+                return None
+            task = shopping_state_for(record).active()
+            color = task.filters.attributes.get("color") if task else None
+            rows = batch.get("products", [])
+            if not (
+                color
+                and rows
+                and groups[0]["task_id"] == task.id
+                and re.search(r"\b" + re.escape(color) + r"\b", body.message, re.I)
+                and product_keys(task.query, storefront_id="clothing")
+                & product_keys(body.message, storefront_id="clothing")
+                and (batch.get("search") or {})
+                .get("filters_applied", {})
+                .get("attributes", {})
+                .get("color")
+                == color
+            ):
+                return None
+            count = len(rows)
+            return shopping_response(
+                store,
+                db,
+                record,
+                body,
+                identity,
+                f"I narrowed {task.query} to {color}. The current selection has {count} matching "
+                f"{'listing' if count == 1 else 'listings'} after applying your filters.",
+                action="details",
+                products=rows,
+            )
         if action.kind == "acknowledge_unseen":
             if not latest.get("unseen_results"):
                 return None

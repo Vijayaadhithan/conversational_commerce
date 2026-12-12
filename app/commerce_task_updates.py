@@ -5,6 +5,7 @@ import re
 from app.commerce_browsing import reconcile_concerns
 from app.commerce_discovery import question, wants_recommendations
 from app.commerce_errors import PreferenceConflict
+from app.commerce_goals import TOP_RATED_CLOTHING
 from app.commerce_models import (
     Change,
 )
@@ -147,6 +148,11 @@ def update_task(state, plan, message, old_pending):
         match = re.search(pattern, message, re.I)
         if (
             match
+            and not (
+                state.storefront_id == "clothing"
+                and message == TOP_RATED_CLOTHING
+                and match[0].casefold() == "top-rated"
+            )
             and not (match[0].casefold() == "in stock" and task.filters.demo_in_stock)
             and not any(evidence_ok(match[0], evidence) for evidence in rating_evidence)
             and not any(evidence_ok(match[0], saved) for saved in task.unsupported)

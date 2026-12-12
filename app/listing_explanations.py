@@ -30,6 +30,12 @@ TOPICS = (
     (r"\bcasual\b", r"\bcasual\b", "casual style wording"),
     (r"\boffice\b", r"\boffice\b|\bworkwear\b|\bbusiness (?:casual|attire)\b", "office wording"),
     (r"\bwedding\b", r"\b(?:wedding|bridal|bridesmaid)\b", "wedding wording"),
+    (r"\bmoisturi[sz]ing\b", r"\bmoisturi[sz](?:ing|es|e)\b", "moisturizing wording"),
+    (
+        r"\b(?:party|special occasion)\b",
+        r"\b(?:party|birthday|pageant|special occasion|evening|formal)\b",
+        "occasion wording",
+    ),
     (r"\bbreathable\b", r"\bbreathab\w*\b", "breathability wording"),
     (
         r"\b(?:understated|minimalist)\b",

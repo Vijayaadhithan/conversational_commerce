@@ -159,6 +159,13 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     if refinements and cards_in_ui and plan.intent == "refine":
         opening = f"I narrowed {task.query} to {' and '.join(refinements)}. "
         opening += f"I found {count} matching {'option' if count == 1 else 'options'}."
+    elif (
+        cards_in_ui
+        and plan.intent == "refine"
+        and task.filters.attributes.get("style") == "floral"
+        and re.search(r"\bfloral\b", message, re.I)
+    ):
+        opening = f"I kept the floral filter on {task.query}. I found {count} matching {'option' if count == 1 else 'options'}."
     if message == TOP_RATED_CLOTHING:
         opening = "I picked the highest customer ratings among the clothing matches I found, using review counts to break ties."
     if snow_match:

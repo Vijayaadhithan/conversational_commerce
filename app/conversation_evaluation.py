@@ -230,8 +230,11 @@ def check_turn_expectations(response, expected, previous=None, *, history=()):
 
     def subset(actual, wanted):
         return isinstance(actual, dict) and all(
-            key in actual
-            and (subset(actual[key], value) if isinstance(value, dict) else actual[key] == value)
+            (
+                subset(actual.get(key), value)
+                if isinstance(value, dict)
+                else actual.get(key) == value
+            )
             for key, value in wanted.items()
         )
 

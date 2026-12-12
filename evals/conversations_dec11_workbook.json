@@ -202,7 +202,10 @@
             "style": "floral"
           }
         },
-        "products": true
+        "products": true,
+        "reply_contains": [
+          "floral"
+        ]
       },
       {
         "action": "recommend",
@@ -249,7 +252,13 @@
         }
       },
       {
-        "no_validation_recovery": true
+        "no_validation_recovery": true,
+        "action": "details",
+        "products": true,
+        "search": false,
+        "reply_contains": [
+          "white"
+        ]
       },
       {
         "action": "recommend",
@@ -308,7 +317,11 @@
         "no_validation_recovery": true,
         "need_excludes": [
           "discount"
-        ]
+        ],
+        "action": "recommend",
+        "products": true,
+        "ordered_by": "rating_desc",
+        "max_products": 3
       },
       {
         "action": "recommend",
@@ -583,7 +596,10 @@
             "style": "floral"
           }
         },
-        "products": true
+        "products": true,
+        "reply_contains": [
+          "floral"
+        ]
       }
     ]
   },
@@ -666,7 +682,13 @@
         }
       },
       {
-        "no_validation_recovery": true
+        "no_validation_recovery": true,
+        "action": "details",
+        "products": true,
+        "search": false,
+        "reply_contains": [
+          "white"
+        ]
       },
       {
         "action": "recommend",
@@ -746,7 +768,11 @@
         "no_validation_recovery": true,
         "need_excludes": [
           "discount"
-        ]
+        ],
+        "action": "recommend",
+        "products": true,
+        "ordered_by": "rating_desc",
+        "max_products": 3
       }
     ]
   },
