@@ -139,6 +139,49 @@ def test_catalog_eligibility_requires_department_waist_and_both_rating_minimums(
                 assert [row[0] for row in matches] == expected
 
 
+def test_selected_color_accepts_pack_units_and_rejects_ambiguous_titles(scratch_database, tmp_path):
+    from app.product_search import available_relaxation
+
+    rows = []
+    for index, title in enumerate(
+        [
+            "Socks, Blue 1 pr",
+            "Blue Brand Socks",
+            "Socks White/Blue",
+            "Socks striped Blue",
+            "Socks BLACK XL",
+        ],
+        1,
+    ):
+        row = product(f"B{index:09d}")
+        row.update(
+            title=title,
+            category={**row["category"], "domain": "fashion", "family": "apparel"},
+            attributes={},
+        )
+        rows.append(row)
+    make_source(tmp_path, rows)
+    with (
+        catalog.connect_database(scratch_database) as db,
+        catalog.validated_source(tmp_path) as source,
+    ):
+        with db.transaction(force_rollback=True):
+            catalog.apply_migrations(db)
+            catalog.import_catalog(db, source)
+            filters = ProductFilters(
+                storefront_id="clothing", attributes={"color": "black or blue"}
+            )
+            clause, params = filter_sql(filters)
+            found = db.execute(
+                "SELECT p.title FROM commerce.catalog_products p WHERE p.import_id=%s" + clause,
+                [source.import_id, *params],
+            ).fetchall()
+            assert {r[0] for r in found} == {"Socks, Blue 1 pr", "Socks BLACK XL"}
+            filters.attributes["color"] = "red"
+            assert available_relaxation(db, source.import_id, filters, "", []) == "color"
+            assert available_relaxation(db, source.import_id, filters, " AND false", []) is None
+
+
 def test_catalog_import_and_backfill_share_inventory_with_browse_and_filters(
     scratch_database, tmp_path
 ):

@@ -1,7 +1,9 @@
 """Mechanical conversation measures, kept separate from human quality judgments."""
 
 import math
+import re
 from collections import Counter, defaultdict
+from decimal import Decimal
 from statistics import median
 
 from app.portal_shop import price_in_usd
@@ -148,6 +150,9 @@ def check_turn_expectations(response, expected, previous=None, *, history=()):
         "service_topics",
         "max_products",
         "ordered_by",
+        "exact_cheapest",
+        "title_pattern",
+        "verify_values",
         "unseen_products",
         "reuse_last_batch",
         "selected_positions",
@@ -164,6 +169,36 @@ def check_turn_expectations(response, expected, previous=None, *, history=()):
         checks["products"] = bool(products) == expected["products"]
     if "max_products" in expected:
         checks["max_products"] = len(products) <= expected["max_products"]
+    if "exact_cheapest" in expected:
+        prior = [row for row in old.get("products", []) if price_in_usd(row) is not None]
+        cheapest = sorted(prior, key=price_in_usd)[: expected["exact_cheapest"]]
+        checks["exact_cheapest"] = bool(cheapest) and [p["product_id"] for p in products] == [
+            p["product_id"] for p in cheapest
+        ]
+    if "title_pattern" in expected:
+        checks["title_pattern"] = bool(products) and all(
+            re.search(expected["title_pattern"], p["title"], re.I) for p in products
+        )
+    if "verify_values" in expected:
+        spec = expected["verify_values"]
+
+        def verified(row):
+            price = price_in_usd(row)
+            if "max_price" in spec and (price is None or price > Decimal(spec["max_price"])):
+                return False
+            if "min_price" in spec and (price is None or price < Decimal(spec["min_price"])):
+                return False
+            if "min_rating" in spec and (listing_rating(row) or 0) < Decimal(spec["min_rating"]):
+                return False
+            if "material" in spec:
+                material = (row["attributes"].get("material") or {}).get("value", "")
+                if str(material).lower().replace(" ", "") != spec["material"].lower().replace(
+                    " ", ""
+                ):
+                    return False
+            return True
+
+        checks["verify_values"] = bool(products) and all(map(verified, products))
     if "ordered_by" in expected:
         metric = {"rating_desc": listing_rating, "price_asc": price_in_usd}[expected["ordered_by"]]
         values = [value for row in products if (value := metric(row)) is not None]
@@ -176,7 +211,9 @@ def check_turn_expectations(response, expected, previous=None, *, history=()):
             for item in history
             for row in item.get("commerce", {}).get("products", [])
         }
-        checks["unseen_products"] = all(row["product_id"] not in seen for row in products)
+        checks["unseen_products"] = bool(products) and all(
+            row["product_id"] not in seen for row in products
+        )
     if {"reuse_last_batch", "selected_positions", "cart_position"} & expected.keys():
         last_batch = next(
             (

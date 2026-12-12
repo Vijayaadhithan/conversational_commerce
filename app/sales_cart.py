@@ -154,6 +154,17 @@ def update_saved_products(
                     )
                     choice = " and ".join(axes) or "variant"
                     prompt = f"Which {choice} would you like for {item['title']}?"
+                    if len(axes) == 1:
+                        choices = list(
+                            dict.fromkeys(str(o[choice]) for o in options if o.get(choice))
+                        )
+                        if 1 < len(choices) <= 8:
+                            prompt += " Available in the demo: " + ", ".join(choices) + "."
+                    _, prior = latest_saved(db, cid)
+                    if (prior.get("sales_pending") or {}).get("ids") == ids:
+                        prompt = (
+                            "I still have that item selected. It isn't in your cart yet. " + prompt
+                        )
                 return shopping_response(
                     store,
                     db,

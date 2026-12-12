@@ -134,17 +134,25 @@ def filter_sql(filters):
                     title = (
                         r"(^|[[:space:],(-])"
                         + shade
-                        + r"(?:[[:space:]]+(?:size[[:space:]]+)?[0-9]+(?:[xX][0-9]+)?|"
+                        + r"(?:[[:space:]]+(?:size[[:space:]]+)?[0-9]+(?:[xX][0-9]+|[[:space:]]*(?:pr|pairs?|pk|packs?))?|"
                         r"[[:space:]]+(?:XS|S|M|L|XL|[2-5]XL))?[[:space:])]*$"
                     )
                     variant_color = "= lower(%s)" if len(colors) == 1 else "= ANY(%s)"
                     clauses_for_color = (
                         f"(lower(v.option #>> '{{options,color}}') {variant_color} "
                         "OR (nullif(v.option #>> '{options,color}', '') IS NULL "
-                        "AND jsonb_array_length(d.variants) = 1 AND p.title ~* %s))"
+                        "AND jsonb_array_length(d.variants) = 1 "
+                        f"AND (lower(p.attributes #>> '{{color,value}}') {variant_color} "
+                        "OR (nullif(p.attributes #>> '{color,value}', '') IS NULL "
+                        "AND p.title ~* %s AND p.title !~* %s))))"
                     )
                     conditions.append(clauses_for_color)
-                    values.extend((colors[0] if len(colors) == 1 else colors, title))
+                    chosen = colors[0] if len(colors) == 1 else colors
+                    conflict = (
+                        rf"\m({CLOTHING_COLOR})\M[[:space:]]*([/&+,-]|and|or)[[:space:]]*"
+                        rf"\m({CLOTHING_COLOR})\M|\m(multicolou?r(ed)?|assorted|striped)\M"
+                    )
+                    values.extend((chosen, chosen, title, conflict))
                 else:
                     conditions.append("lower(v.option #>> ARRAY['options', %s]) = lower(%s)")
                     values.extend((key, value))
@@ -252,10 +260,12 @@ def product_goal_sql(goal):
         r"\b(?:polo|tank|compression)\b", goal, re.I
     ):
         clauses.append("p.title !~* %s")
-        values.append(r"\m(polos?|tank tops?|compression|costumes?)\M")
+        values.append(
+            r"\m(polos?|tank tops?|compression|costumes?|clips?|extenders?|stays?|hangers?|decals?)\M"
+        )
     if re.search(r"\bjeans\b", goal, re.I):
         clauses.append("p.title !~* %s")
-        values.append(r"\m(belts?|stretchers?|leather jeans)\M")
+        values.append(r"\m(belts?|stretchers?|leather jeans|extenders?|patches|repair kits?)\M")
         if re.search(r"\bregular[ -]fit\b", goal, re.I):
             clauses.append(full_text + " ~* %s")
             values.append(r"\mregular[ -]+fit\M")
@@ -263,7 +273,9 @@ def product_goal_sql(goal):
         r"\bdress shirts?\b", goal, re.I
     ):
         clauses.append("p.title !~* %s")
-        values.append(r"\m(dress shirts?|dress pants?|dress shoes?)\M")
+        values.append(
+            r"\m(dress shirts?|dress pants?|dress shoes?|dress clips?|dress belts?|dress forms?)\M"
+        )
     if re.search(PARTY_USE, goal, re.I) and re.search(
         r"\b(?:dress(?:es)?|costumes?|outfits?)\b", goal, re.I
     ):

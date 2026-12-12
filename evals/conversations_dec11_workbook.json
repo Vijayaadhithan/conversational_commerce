@@ -92,6 +92,9 @@
           "attributes": {
             "material": "100% cotton"
           }
+        },
+        "verify_values": {
+          "material": "100% cotton"
         }
       },
       {
@@ -101,12 +104,17 @@
       {
         "action": "recommend",
         "no_validation_recovery": true,
-        "search": true
+        "search": true,
+        "products": true
       },
       {
         "action": "recommend",
         "no_validation_recovery": true,
         "active_filters": {
+          "max_price": "19.99"
+        },
+        "products": true,
+        "verify_values": {
           "max_price": "19.99"
         }
       },
@@ -121,7 +129,12 @@
         },
         "need_excludes": [
           "100% cotton"
-        ]
+        ],
+        "products": true,
+        "verify_values": {
+          "max_price": "19.99",
+          "material": "100% polyester"
+        }
       },
       {
         "action": "recommend",
@@ -132,49 +145,31 @@
             "material": "100% polyester",
             "color": "black or blue"
           }
+        },
+        "products": true,
+        "verify_values": {
+          "max_price": "19.99",
+          "material": "100% polyester"
         }
       },
       {
         "action": "recommend",
         "search": false,
         "reuse_last_batch": true,
-        "ordered_by": "rating_desc",
-        "when_empty_batch": {
-          "action": "answer",
-          "search": false,
-          "products": false,
-          "reply_contains": [
-            "no matches to sort"
-          ]
-        }
+        "ordered_by": "rating_desc"
       },
       {
         "action": "recommend",
         "search": false,
         "reuse_last_batch": true,
-        "ordered_by": "rating_desc",
-        "when_empty_batch": {
-          "action": "answer",
-          "search": false,
-          "products": false,
-          "reply_contains": [
-            "no matches to sort"
-          ]
-        }
+        "ordered_by": "rating_desc"
       },
       {
         "action": "recommend",
         "search": false,
         "max_products": 3,
         "ordered_by": "price_asc",
-        "when_empty_batch": {
-          "action": "answer",
-          "search": false,
-          "products": false,
-          "reply_contains": [
-            "no matches to sort"
-          ]
-        }
+        "exact_cheapest": 3
       },
       {
         "action": "recommend",
@@ -218,7 +213,8 @@
           "maternity dress",
           "skirt set",
           "summer dresses"
-        ]
+        ],
+        "title_pattern": "\\b(tube[ -]?tops?|strapless (tops?|blouses?))\\b"
       },
       {
         "action": "recommend",
@@ -231,7 +227,8 @@
           "maternity dress",
           "skirt set",
           "summer dresses"
-        ]
+        ],
+        "title_pattern": "\\b(tube[ -]?tops?|strapless (tops?|blouses?))\\b"
       },
       {
         "action": "recommend",
@@ -240,7 +237,8 @@
         "titles_exclude": [
           "belt",
           "stretcher"
-        ]
+        ],
+        "title_pattern": "\\bjeans\\b"
       },
       {
         "action": "recommend",
@@ -249,7 +247,9 @@
           "attributes": {
             "color": "white"
           }
-        }
+        },
+        "products": true,
+        "title_pattern": "\\bjeans\\b"
       },
       {
         "no_validation_recovery": true,
@@ -264,7 +264,10 @@
         "action": "recommend",
         "no_validation_recovery": true,
         "active_filters": {
-          "demo_in_stock": true
+          "demo_in_stock": true,
+          "attributes": {
+            "color": "white"
+          }
         }
       },
       {
@@ -273,7 +276,8 @@
         "active_filters": {
           "attributes": {
             "color": "white"
-          }
+          },
+          "demo_in_stock": true
         }
       },
       {
@@ -287,6 +291,11 @@
           "attributes": {
             "material": "100% cotton"
           }
+        },
+        "verify_values": {
+          "max_price": "24.99",
+          "material": "100% cotton",
+          "min_rating": "4"
         }
       },
       {
@@ -390,7 +399,11 @@
         "need_excludes": [
           "discount",
           "office"
-        ]
+        ],
+        "verify_values": {
+          "min_price": "15",
+          "max_price": "30"
+        }
       },
       {
         "action": "recommend",
@@ -424,7 +437,8 @@
       {
         "action": "recommend",
         "no_validation_recovery": true,
-        "unseen_products": true
+        "unseen_products": true,
+        "products": true
       },
       {
         "no_validation_recovery": true
@@ -445,7 +459,8 @@
         "search": false,
         "cart_position": 4
       }
-    ]
+    ],
+    "verify_cart": true
   },
   {
     "id": "dec11_cotton_price_color",
@@ -478,12 +493,19 @@
           "attributes": {
             "material": "100% cotton"
           }
+        },
+        "verify_values": {
+          "material": "100% cotton"
         }
       },
       {
         "action": "recommend",
         "no_validation_recovery": true,
         "active_filters": {
+          "max_price": "19.99"
+        },
+        "products": true,
+        "verify_values": {
           "max_price": "19.99"
         }
       },
@@ -498,7 +520,12 @@
         },
         "need_excludes": [
           "100% cotton"
-        ]
+        ],
+        "products": true,
+        "verify_values": {
+          "max_price": "19.99",
+          "material": "100% polyester"
+        }
       },
       {
         "action": "recommend",
@@ -509,6 +536,11 @@
             "material": "100% polyester",
             "color": "black or blue"
           }
+        },
+        "products": true,
+        "verify_values": {
+          "max_price": "19.99",
+          "material": "100% polyester"
         }
       },
       {
@@ -527,7 +559,8 @@
         "action": "recommend",
         "search": false,
         "max_products": 3,
-        "ordered_by": "price_asc"
+        "ordered_by": "price_asc",
+        "exact_cheapest": 3
       }
     ]
   },
@@ -551,7 +584,8 @@
       {
         "action": "recommend",
         "no_validation_recovery": true,
-        "search": true
+        "search": true,
+        "products": true
       }
     ]
   },
@@ -627,7 +661,8 @@
           "maternity dress",
           "skirt set",
           "summer dresses"
-        ]
+        ],
+        "title_pattern": "\\b(tube[ -]?tops?|strapless (tops?|blouses?))\\b"
       },
       {
         "action": "recommend",
@@ -640,7 +675,8 @@
           "maternity dress",
           "skirt set",
           "summer dresses"
-        ]
+        ],
+        "title_pattern": "\\b(tube[ -]?tops?|strapless (tops?|blouses?))\\b"
       }
     ]
   },
@@ -670,7 +706,8 @@
         "titles_exclude": [
           "belt",
           "stretcher"
-        ]
+        ],
+        "title_pattern": "\\bjeans\\b"
       },
       {
         "action": "recommend",
@@ -679,7 +716,9 @@
           "attributes": {
             "color": "white"
           }
-        }
+        },
+        "products": true,
+        "title_pattern": "\\bjeans\\b"
       },
       {
         "no_validation_recovery": true,
@@ -694,7 +733,10 @@
         "action": "recommend",
         "no_validation_recovery": true,
         "active_filters": {
-          "demo_in_stock": true
+          "demo_in_stock": true,
+          "attributes": {
+            "color": "white"
+          }
         }
       },
       {
@@ -703,7 +745,8 @@
         "active_filters": {
           "attributes": {
             "color": "white"
-          }
+          },
+          "demo_in_stock": true
         }
       }
     ]
@@ -738,6 +781,11 @@
           "attributes": {
             "material": "100% cotton"
           }
+        },
+        "verify_values": {
+          "max_price": "24.99",
+          "material": "100% cotton",
+          "min_rating": "4"
         }
       },
       {
@@ -864,7 +912,11 @@
         "need_excludes": [
           "discount",
           "office"
-        ]
+        ],
+        "verify_values": {
+          "min_price": "15",
+          "max_price": "30"
+        }
       }
     ]
   },
@@ -946,12 +998,18 @@
           "attributes": {
             "material": "100% cotton"
           }
+        },
+        "verify_values": {
+          "max_price": "24.99",
+          "material": "100% cotton",
+          "min_rating": "4"
         }
       },
       {
         "action": "recommend",
         "no_validation_recovery": true,
-        "unseen_products": true
+        "unseen_products": true,
+        "products": true
       },
       {
         "no_validation_recovery": true
@@ -972,6 +1030,7 @@
         "search": false,
         "cart_position": 4
       }
-    ]
+    ],
+    "verify_cart": true
   }
 ]

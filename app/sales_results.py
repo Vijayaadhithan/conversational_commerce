@@ -76,6 +76,9 @@ def shortlisted_groups(result, counts):
 def displayed_products(products, sort):
     if sort is None:
         return products
+    if sort == "rating-desc":
+        ranked = sorted(products, key=lambda item: listing_rating(item) or 0, reverse=True)
+        return [{**row, "display_position": i} for i, row in enumerate(ranked, 1)]
     priced = [item for item in products if price_in_usd(item) is not None]
     missing = [item for item in products if price_in_usd(item) is None]
     ordered = sorted(priced, key=price_in_usd, reverse=sort == "price-desc") + missing

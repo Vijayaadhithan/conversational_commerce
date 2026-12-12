@@ -138,14 +138,27 @@ def clothing_refinement_plan(state, message):
     if active and active.query and (match := re.search(r"\b(?:i said|i asked for)\s+(.+)$", text)):
         text = match[1]
     if active and active.query:
-        text = re.sub(r"^(?:show me|i need|i prefer|only|just|please)\s+", "", text)
+        text = re.sub(
+            r"^(?:(?:actually|sorry|no|please|instead|just|only|show me|i need|i prefer|make (?:it|them))[\s,.!]+)+",
+            "",
+            text,
+        )
+        text = re.sub(r"\s+(?:instead|please|only)$", "", text)
         text = re.sub(r"^only\s+", "", text)
         # Strip the garment only when the trailing phrase is itself a filter.
         # In "floral designs in it", the pronoun belongs to the restatement.
         if " in " in text and text.rpartition(" in ")[2] not in {"it", "them"}:
             name, _, value = text.rpartition(" in ")
-            if product_keys(name, storefront_id="clothing") & product_keys(
-                active.query, storefront_id="clothing"
+            if (
+                product_keys(name, storefront_id="clothing")
+                & product_keys(active.query, storefront_id="clothing")
+                and not re.search(
+                    rf"\b(?:{COLORS}|{PURE_FABRIC}|floral|size|under|below|over)\b|\$", name, re.I
+                )
+                and (
+                    not (who := recipient_evidence(name))
+                    or who[1] == active.filters.attributes.get("department")
+                )
             ):
                 text = value
         text = re.sub(r"\s+(?:ones?|styles?|patterns?|colou?r)(?:,.*)?$", "", text)

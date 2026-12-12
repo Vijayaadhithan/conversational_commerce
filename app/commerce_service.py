@@ -17,7 +17,7 @@ from app.commerce_answer import natural_answer, select_listing_highlight
 from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
 from app.commerce_goals import DROP_MOISTURIZING, TOP_RATED_CLOTHING
-from app.commerce_intent import direct_plan, fresh_search_request
+from app.commerce_intent import direct_plan, filter_edit_plan, fresh_search_request
 from app.commerce_literal_search import explicit_catalog_filter_plan, focused_clothing_request
 from app.commerce_models import (
     Change,
@@ -69,6 +69,20 @@ class CommerceTurnService:
             state = shopping_state_for(record)
             dialogue = await self.state.db_call(self.state.store.shopping_dialogue, key, True)
         previous_state = state
+        offer = dialogue[-1].get("offered_filter_removal") if dialogue else None
+        if (
+            offer
+            and not validated_plan
+            and state.active()
+            and offer["task_id"] == state.active_task_id
+            and re.fullmatch(
+                r"\s*(?:yes(?:[, ]+please)?|sure|okay|ok|go ahead)[.!?\s]*", message, re.I
+            )
+        ):
+            edit = f"For task {state.active_task_id}, remove {offer['field']}"
+            if validated_plan := filter_edit_plan(edit):
+                original_message = original_message or message
+                message = edit
         if (
             state.storefront_id == "clothing"
             and state.active()
@@ -293,7 +307,11 @@ class CommerceTurnService:
             intent_attempts=len(inference),
         )
         products_ready = timings.elapsed() if commerce.get("products") else None
-        if commerce.get("planner_outcome") == "deadline":
+        if unseen:
+            commerce.pop("offered_filter_removal", None)
+        if commerce.get("offered_filter_removal"):
+            route = {"mode": "fast", "reason": "verified_alternative"}
+        elif commerce.get("planner_outcome") == "deadline":
             route = {"mode": "fast", "reason": "planner_deadline"}
         elif (
             (catalog_plan or validated_plan)

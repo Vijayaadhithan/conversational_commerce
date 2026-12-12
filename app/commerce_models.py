@@ -28,6 +28,7 @@ FieldName = Literal[
     "min_price",
     "max_price",
     "demo_in_stock",
+    "min_rating",
     "unsupported",
     "attribute.color",
     "attribute.size",

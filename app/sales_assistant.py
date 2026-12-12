@@ -51,7 +51,7 @@ def batch_turn(store, db, record, body, identity, action, latest):
             record,
             body,
             identity,
-            "The last search had no matches to sort. " + latest["reply"],
+            "There are no matching items to sort. You can change a filter or ask me to use the previous list.",
             action="answer",
         )
     if action.kind == "current_offer":
@@ -376,6 +376,20 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             )
         if action.kind in {"sort_rating", "cheapest", "current_offer", "repeat_batch_operation"}:
             _, batch = latest_saved(db, cid, "batch", reset_id or 0)
+            if (
+                action.kind == "repeat_batch_operation"
+                and not batch.get("products")
+                and latest.get("products")
+            ):
+                # An explicit reference to a displayed batch can cross a failed
+                # refinement, never a reset or a change of product.
+                current = (batch.get("preferences") or {}).get("active_task_id")
+                if current and current == (latest.get("preferences") or {}).get("active_task_id"):
+                    batch = {
+                        **latest,
+                        "batch_operation": "previous_list",
+                        "reply": "Here’s the previous list. These items may not match your latest filters.",
+                    }
             return batch_turn(store, db, record, body, identity, action, batch)
         focus = last.get("sales_focus_id") if last.get("sales_focus_result") == latest_id else None
         size = action.size

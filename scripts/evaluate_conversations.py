@@ -52,6 +52,47 @@ def provider_token_usage(store):
     return summary
 
 
+def verify_cart(client, session, last):
+    """Complete a pending selection only in the temporary portal and verify persistence."""
+    commerce = last.get("commerce", {})
+    picker = commerce.get("sales_variants", [])
+    target = commerce.get("basket_target") or {}
+    expected = None
+    if len(picker) == 1:
+        product = picker[0]["product"]
+        choice = next((v for v in product["demo_inventory"]["variants"] if v["quantity"] > 0), None)
+        if not choice:
+            return {"passed": False, "reason": "no available variant"}
+        expected = (product["product_id"], choice["sku"])
+        prior = client.get("/portal/shop").json()["cart"]
+        result = client.post(
+            f"/conversations/{session}/messages",
+            json={
+                "message": "Use these variants for my cart",
+                "cart_variants": {
+                    "turn_id": last["message_id"],
+                    "choices": {expected[0]: expected[1]},
+                },
+            },
+        )
+        result.raise_for_status()
+        target = result.json()["commerce"].get("basket_target") or {}
+    if not target:
+        return {"passed": False, "reason": "no basket mutation"}
+    key = (target["product_id"], target["sku"])
+
+    def quantity(lines):
+        return sum(r["quantity"] for r in lines if (r["product_id"], r["sku"]) == key)
+
+    count = quantity(client.get("/portal/shop").json()["cart"])
+    return {
+        "passed": (expected == key and count == quantity(prior) + 1) if expected else count >= 1,
+        "product_id": key[0],
+        "sku": key[1],
+        "quantity": count,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True)
@@ -116,6 +157,11 @@ def main():
             name: hashlib.sha256((ROOT / "app" / name).read_bytes()).hexdigest()
             for name in (
                 "commerce.py",
+                "search_filters.py",
+                "catalog_enrichment.py",
+                "commerce_literal_search.py",
+                "commerce_task_updates.py",
+                "product_reranking.py",
                 "commerce_models.py",
                 "commerce_prompts.py",
                 "commerce_answer.py",
@@ -194,6 +240,12 @@ def main():
                     previous = payload
                     history.append(payload)
                     print(f"{case['id']}: HTTP {response.status_code}: {message}", flush=True)
+                if portal and case.get("verify_cart"):
+                    proof = verify_cart(client, session, previous)
+                    observed["cart_verification"] = proof
+                    checks = observed["observations"][-1]["scenario_checks"]
+                    checks["checks"]["persisted_cart"] = proof["passed"]
+                    checks["passed"] = all(checks["checks"].values())
                 report["cases"].append(observed)
                 report["mechanical_metrics"] = dialogue_metrics(report["cases"])
                 report["provider_token_usage"] = provider_token_usage(client.app.state.store)

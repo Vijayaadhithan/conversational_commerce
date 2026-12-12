@@ -450,6 +450,10 @@ def apply_changes(task, plan, message, *, storefront_id=None):
             fields[key] = value
             if value is None:
                 fields["exclude_brands"] = []
+        elif key == "min_rating":
+            # Free text is parsed separately by rating_requirements. A planner
+            # cannot invent a rating or clear one using a generic change.
+            raise IntentError("Use an explicit rating request or filter edit")
         elif key == "demo_in_stock":
             if scope is None or value not in (True, None):
                 raise IntentError("Availability filters require a demo storefront")

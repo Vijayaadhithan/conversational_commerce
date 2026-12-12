@@ -225,7 +225,7 @@ def filter_edit_plan(message):
     # Explicit, task-scoped preference edits from the composer use the same
     # validation and search as a spoken refinement. Preserve case in sizes.
     edit = re.fullmatch(
-        r"For task ([1-9]\d{0,2}), (remove|set) (maximum price|minimum price|availability|color|size|material|style|scent|volume)"
+        r"For task ([1-9]\d{0,2}), (remove|set) (maximum price|minimum price|minimum rating|availability|color|size|material|style|scent|volume)"
         r"(?: to (.{1,120}))?",
         message,
         re.I,
@@ -240,7 +240,14 @@ def filter_edit_plan(message):
                 "maximum price": "max_price",
                 "minimum price": "min_price",
                 "availability": "demo_in_stock",
+                "minimum rating": "min_rating",
             }.get(label, "attribute." + label)
+            if (
+                field == "min_rating"
+                and value is not None
+                and not re.fullmatch(r"[0-4](?:\.\d{1,2})?|5(?:\.0{1,2})?", value)
+            ):
+                return None
             if (
                 value is None
                 or field == "demo_in_stock"

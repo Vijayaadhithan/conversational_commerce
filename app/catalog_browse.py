@@ -5,6 +5,7 @@ from typing import NamedTuple
 import psycopg
 
 from app.catalog import CatalogError
+from app.catalog_enrichment import apparel_claims
 from app.demo_inventory import inventory_payload, listing_presentation
 from app.storefronts import STOREFRONTS
 
@@ -85,7 +86,7 @@ def catalog_product(product_id, document, quantity, variants, *, image_limit=1):
         "title": document["title"],
         "brand": {"value": document["brand"]["value"]} if document["brand"] else None,
         "price": {key: document["price"][key] for key in ("amount", "currency")},
-        "attributes": document["attributes"],
+        "attributes": apparel_claims(document),
         "image_urls": document["image_urls"][:image_limit],
         "demo_inventory": inventory_payload(quantity, variants),
         **listing_presentation(document),

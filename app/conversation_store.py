@@ -148,7 +148,8 @@ class Store(SecurityStore):
             rows = db.execute(
                 """SELECT m.role,m.content,json_extract(c.metadata,'$.intent.intent') AS intent,
                           json_extract(c.metadata,'$.shopping_reset') AS shopping_reset,
-                          json_extract(c.metadata,'$.action') AS action
+                          json_extract(c.metadata,'$.action') AS action,
+                          json_extract(c.metadata,'$.offered_filter_removal') AS removal
                    FROM messages m LEFT JOIN commerce_turns c ON c.message_id=m.id
                    WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 6""",
                 (conversation_id,),
@@ -160,6 +161,8 @@ class Store(SecurityStore):
             item = {"role": row["role"], "content": row["content"]}
             if include_action:
                 item["action"] = row["action"]
+                if row["removal"]:
+                    item["offered_filter_removal"] = json.loads(row["removal"])
             recent.append(item)
             if row["shopping_reset"]:
                 # Keep the fresh request and response, then stop at its reset boundary.

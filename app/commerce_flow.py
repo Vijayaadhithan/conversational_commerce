@@ -41,6 +41,8 @@ def grouped_results(state, groups):
         for group in groups
     )
     reply += "\n\nName the product or task number when asking for changes, more options, or product details."
+    if state.storefront_id:
+        reply = "\n\n".join(f"{group['query']} — {group['reply']}" for group in groups)
     return state, {
         "action": "multi",
         "reply": reply,

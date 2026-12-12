@@ -149,7 +149,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         else f"for {task.query}"
     )
     opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} {subject}"
-    opening += ", based on your saved preferences." if task.need else "."
+    opening += "."
     refinements = [
         str(task.filters.attributes[key])
         for key in ("style", "color", "material")
@@ -235,7 +235,9 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         and len(change.value) <= 100
         and change.value in task.need
     ]
-    if plan.intent == "refine" and additions:
+    if office and task.filters.max_price is None and not department:
+        opening += " Do you have a budget or a preferred fit in mind?"
+    if plan.intent == "refine" and additions and not office:
         opening += f" I've included ‘{additions[-1]}’ in this search."
     if snow_match:
         warm = next((row for row in products if row["footwear_weather"]["warmth"]), None)
@@ -251,6 +253,13 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         opening += " " + highlight
         if cards_in_ui:
             opening += price_alternative(products, highlight)
+    if cards_in_ui and not (highlight or snow_match or office) and count > 1:
+        priced = [
+            (price_in_usd(p), i) for i, p in enumerate(products, 1) if price_in_usd(p) is not None
+        ]
+        if len(priced) == count and min(priced)[0] != max(priced)[0]:
+            amount, position = min(priced)
+            opening += f" For the lowest price here, I'd pick option {position} at ${amount:.2f}."
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):
         opening += " Some listings still mention properties related to your feedback; check their cautions."
     if task.need and not snow_match:

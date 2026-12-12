@@ -31,7 +31,8 @@ def search_with_recovery(search, request, literal_query):
         or bool(summary["returned"] and summary["feedback_conflicts"] == summary["returned"])
     )
     if (
-        not weak
+        first.get("eligible_products") == 0
+        or not weak
         or not fallback
         or fallback == normalize_search(request.query, storefront_id=request.filters.storefront_id)
         or len(fallback.encode()) > 1000

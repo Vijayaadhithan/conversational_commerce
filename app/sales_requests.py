@@ -27,7 +27,7 @@ class SalesMessage(ChatRequest):
     cart_variants: CartVariantSelection | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    sales_result_sort: Literal["price-asc", "price-desc"] | None = Field(
+    sales_result_sort: Literal["price-asc", "price-desc", "rating-desc"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -116,7 +116,7 @@ def sales_action(message, has_variant_selection):
     ):
         count = int(match[1]) if match[1].isdigit() else NUMBERS[match[1]]
         return SalesAction("cheapest", position=count)
-    if re.fullmatch(rf"from {LAST_BATCH}", text):
+    if re.fullmatch(rf"(?:from|use|show(?: me)?) {LAST_BATCH}", text):
         return SalesAction("repeat_batch_operation")
     if re.fullmatch(
         r"(?:do you understand|did you get) what i (?:am saying|asked|said|mean)", text

@@ -38,6 +38,13 @@ def task_limit_reply(state, message, plan, slots=1):
             "task_limit",
         )
     state.pending_request = PendingSearch(message=message, plan=plan.model_copy(deep=True))
+    if state.storefront_id:
+        return state, question(
+            state,
+            "Which search should I put aside? You can reopen it later. "
+            + ", ".join(task.query for task in state.tasks if task.query),
+            "task_limit",
+        )
     tasks = ", ".join(f"task {task.id} ({task.query or 'untitled search'})" for task in state.tasks)
     return state, question(
         state,

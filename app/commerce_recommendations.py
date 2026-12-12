@@ -362,7 +362,24 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         task.focused_positions = []
         task.focused_product_ids = []
         task.last_search = search_metadata
-    if not products and snow_use:
+    alternative = response.get("available_relaxation")
+    if not products and alternative and plan.intent != "more" and not named_reference:
+        if alternative == "availability":
+            shade = filters.attributes.get("color")
+            name = f"{shade} {task.query}" if shade else task.query
+            reply = f"The matching {name} listings are sold out in the demo. Would you like to see them anyway?"
+        else:
+            value = (
+                filters.min_rating
+                if alternative == "minimum rating"
+                else filters.attributes[alternative]
+            )
+            reply = (
+                f"I couldn't find {task.query} with all your requirements. "
+                f"I found candidates without the {alternative} filter ({value}). "
+                f"Would you like to remove just that filter?"
+            )
+    elif not products and snow_use:
         reply = (
             "I couldn’t find footwear with listing evidence for snow use under your current filters. "
             "Would you like to change a filter or keep looking for the same kind of footwear?"
@@ -372,7 +389,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         color_text = f" in {color}" if color else ""
         reply = (
             f"I didn’t find any {task.query}{color_text} in stock in the demo with these requirements. "
-            "Would you like to see matching listings that are sold out?"
+            "Would you like to try a different size or colour?"
         )
     elif not products and moisturizing_use:
         material = filters.attributes.get("material")
@@ -393,10 +410,17 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             reply += f"\nThis search returned {len(products)} of the {requested} you requested."
     if correction:
         reply = "I checked the snow footwear again. " + reply
+    elif state.storefront_id and re.search(r"\bi (?:said|asked for|told you)\b", message, re.I):
+        reply = "Thanks for clarifying. " + reply
     return state, {
         "action": "recommend",
         "reply": reply,
         "products": products,
         "search": search_metadata,
+        **(
+            {"offered_filter_removal": {"task_id": task.id, "field": alternative}}
+            if not products and alternative and plan.intent != "more" and not named_reference
+            else {}
+        ),
         **({"answer_source": "snow_results_correction"} if correction else {}),
     }

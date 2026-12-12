@@ -10,7 +10,7 @@ from html import unescape
 
 from app.listing_quality import title_product_type
 
-VERSION = "listing-enrichment-v2"
+VERSION = "listing-enrichment-v3"
 DETAIL_ALIASES = {
     "ingredients": ("ingredients", "ingredient list"),
     "inactive_ingredients": ("inactive ingredients",),
@@ -23,6 +23,10 @@ DETAIL_ALIASES = {
     "color": ("color", "colour"),
     "volume": ("item volume", "liquid volume", "volume"),
     "style": ("style",),
+    "pattern": ("pattern", "print pattern"),
+    "fit": ("fit", "fit type"),
+    "occasion": ("occasion",),
+    "formality": ("dress code", "formality"),
     "material": ("material", "fabric type", "fabric composition", "material composition"),
     "department": ("department", "target gender"),
     "age_range": ("age range", "age range (description)"),
@@ -91,6 +95,33 @@ def unique_claim(candidates):
     """A disagreement stays unknown; no arbitrary first-value choice."""
     values = {item["value"].casefold() for item in candidates}
     return candidates[0] if len(values) == 1 else None
+
+
+APPAREL_PATTERNS = {
+    "fit": r"\b(?:regular|relaxed|slim|straight|loose)[ -]fit\b",
+    "pattern": r"\b(?:floral|striped|plaid|polka dot|paisley)\b",
+    "occasion": r"\b(?:office|business meeting|party|wedding|prom)\b",
+    "formality": r"\b(?:business casual|smart casual|formal|casual)\b",
+    "size": r"\bsize\s+([2-5]?XL|XS|S|M|L|\d{1,2}(?:x\d{1,2})?)\s*$",
+}
+
+
+def apparel_claims(record):
+    """Fill only unambiguous listing gaps, both on import and for existing snapshots."""
+    attrs = dict(record["attributes"])
+    title = record["title"]
+    if record.get("category", {}).get("family") != "apparel" or NEGATION.search(title):
+        return attrs
+    for name, pattern in APPAREL_PATTERNS.items():
+        if attrs.get(name):
+            continue
+        matches = [
+            claim(m[1] if m.lastindex else m[0], "/title")
+            for m in re.finditer(pattern, title, re.I)
+        ]
+        if matches and (item := unique_claim(matches)):
+            attrs[name] = item
+    return attrs
 
 
 def enrich_record(record, raw):
@@ -218,4 +249,5 @@ def enrich_record(record, raw):
         product["quality"]["warnings"].append("conflicting_material_composition")
     elif compositions and not attributes.get("material"):
         attributes["material"] = compositions[0][1]
+    product["attributes"] = apparel_claims(product)
     return product

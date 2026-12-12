@@ -5,6 +5,7 @@ import re
 import time
 
 from app.catalog import CatalogError, connect_database
+from app.catalog_enrichment import apparel_claims
 from app.commerce_goals import snow_footwear
 from app.commerce_text import bundle_request
 from app.demo_inventory import VERSION as DEMO_INVENTORY_VERSION
@@ -145,6 +146,32 @@ def bundle_evidence(record, components):
     return None
 
 
+def available_relaxation(db, import_id, filters, goal_sql, goal_params):
+    """Only suggest changes supported by a same-snapshot eligibility check."""
+    if not filters.storefront_id:
+        return None
+    options = []
+    if filters.demo_in_stock:
+        options.append(("availability", {"demo_in_stock": None}))
+    for name in ("color", "size", "style"):
+        if name in filters.attributes:
+            remaining = {k: v for k, v in filters.attributes.items() if k != name}
+            options.append((name, {"attributes": remaining}))
+    if filters.min_rating is not None:
+        options.append(("minimum rating", {"min_rating": None}))
+    for label, patch in options[:2]:
+        sql, params = filter_sql(filters.model_copy(update=patch))
+        if db.execute(
+            "SELECT 1 FROM commerce.catalog_products p WHERE p.import_id=%s"
+            + sql
+            + goal_sql
+            + " LIMIT 1",
+            [import_id, *params, *goal_params],
+        ).fetchone():
+            return label
+    return None
+
+
 def search_catalog(
     db,
     request,
@@ -214,6 +241,10 @@ def search_catalog(
         "results": [],
     }
     if not eligible_count:
+        if alternative := available_relaxation(
+            db, pinned["import_id"], request.filters, goal_sql, goal_params
+        ):
+            base["available_relaxation"] = alternative
         return base
     phase_started = time.perf_counter()
     embedder.verify_identity(config["model_digest"])
@@ -252,6 +283,8 @@ def search_catalog(
         record, quantity, variants = records[product_id]
         if not category_allowed(record.get("category"), request.filters.storefront_id):
             raise CatalogError("Catalog category does not match the requested storefront")
+        if request.filters.storefront_id == "clothing":
+            record = {**record, "attributes": apparel_claims(record)}
         contents = bundle_evidence(record, bundle[2]) if bundle else None
         if bundle and not contents:
             continue

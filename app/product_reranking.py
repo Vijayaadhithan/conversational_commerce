@@ -28,6 +28,14 @@ def rerank_document(record):
 
 def rerank_candidates(response, documents, request, engine, *, defer_limit=False):
     candidates = response["results"]
+    if len(candidates) == 1 and request.filters.storefront_id:
+        response["reranking"] = {
+            "requested": True,
+            "applied": False,
+            "reason": "single_candidate",
+            "candidate_count": 1,
+        }
+        return response
     if not candidates:
         response["reranking"] = {
             "requested": True,

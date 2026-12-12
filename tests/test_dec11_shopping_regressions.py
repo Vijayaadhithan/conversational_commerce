@@ -163,6 +163,55 @@ def test_accepting_price_alternative_ranks_original_batch(monkeypatch, request):
     ]
 
 
+def test_only_remove_the_offered_filter_after_confirmation(monkeypatch, request):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    seed(store, cid, [tee(1, 15, 4.6)])
+
+    def search(self, query):
+        assert str(query.filters.min_rating) == "4.5"
+        empty = bool(query.filters.attributes.get("color"))
+        return {
+            "results": [] if empty else [tee(1, 15, 4.6)],
+            "eligible_products": 0 if empty else 1,
+            "filters_applied": query.filters.model_dump(mode="json"),
+            **({"available_relaxation": "color"} if empty else {}),
+        }
+
+    monkeypatch.setattr(ProductSearch, "search", search)
+    turn("For task 1, set minimum rating to 4.5")
+    result = turn("For task 1, set color to red")
+    assert result["offered_filter_removal"] == {"task_id": 1, "field": "color"}
+    assert result["preferences"]["tasks"][0]["filters"]["attributes"]["color"] == "red"
+    assert turn("yes, please")["products"][0]["product_id"] == tee(1, 15, 4.6)["product_id"]
+
+
+def test_storefront_rating_order_keeps_stable_positions():
+    from app.sales_results import displayed_products
+
+    rows = [tee(1, 10, 3.1), tee(2, 13, 4.9), tee(3, 9, 4.9), tee(4, 30, None)]
+    sorted_rows = displayed_products(rows, "rating-desc")
+    assert [row["price"]["amount"] for row in sorted_rows] == ["13", "9", "10", "30"]
+    assert sorted_rows[3]["display_position"] == 4
+
+
+def test_title_enrichment_does_not_fill_conflicting_or_negated_claims():
+    from app.catalog_enrichment import apparel_claims
+
+    row = tee(1, 10, 4)
+    row["title"] = "Regular fit floral party dress size M"
+    attrs = apparel_claims(row)
+    assert {k: v["value"] for k, v in attrs.items()} == {
+        "fit": "Regular fit",
+        "pattern": "floral",
+        "occasion": "party",
+        "size": "M",
+    }
+    row["title"] = "Floral or striped shirt"
+    assert "pattern" not in apparel_claims(row)
+    row["title"] = "Not floral"
+    assert not apparel_claims(row)
+
+
 def test_flower_pattern_restatement_preserves_additional_instructions():
     from app.commerce_literal_search import clothing_refinement_plan
 
