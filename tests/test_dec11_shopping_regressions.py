@@ -150,3 +150,33 @@ def test_reset_and_search_discards_previous_filters_and_keeps_the_new_batch(monk
 def test_rating_threshold_never_becomes_a_price_floor():
     prompt = "Find men's T-shirts priced below $25, with a rating of at least 4.0."
     assert budget_overrides(prompt) == {"max_price": "24.99"}
+
+
+def test_accepting_price_alternative_ranks_original_batch(monkeypatch, request):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    rows = [tee(n, price, 4) for n, price in enumerate([20, 9, 12, 8], 1)]
+    seed(store, cid, rows)
+    assert turn("Which has the best discount today?")["offered_price_sort"]
+    cheapest = turn("Yes, please.")
+    assert [r["product_id"] for r in cheapest["products"]] == [
+        rows[i]["product_id"] for i in (3, 1, 2)
+    ]
+
+
+def test_flower_pattern_restatement_preserves_additional_instructions():
+    from app.commerce_literal_search import clothing_refinement_plan
+
+    state = ShoppingState(
+        storefront_id="clothing",
+        active_task_id=1,
+        tasks=[
+            ShoppingTask(
+                id=1, query="women's dresses", filters={"attributes": {"department": "womens"}}
+            )
+        ],
+    )
+    plan = clothing_refinement_plan(
+        state, "Show me the women dresses which has only floral style designs in it"
+    )
+    assert [(c.field, c.value) for c in plan.changes] == [("attribute.style", "floral")]
+    assert clothing_refinement_plan(state, "Show me red dresses with only floral designs") is None

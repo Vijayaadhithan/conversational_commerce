@@ -138,19 +138,43 @@
         "action": "recommend",
         "search": false,
         "reuse_last_batch": true,
-        "ordered_by": "rating_desc"
+        "ordered_by": "rating_desc",
+        "when_empty_batch": {
+          "action": "answer",
+          "search": false,
+          "products": false,
+          "reply_contains": [
+            "no matches to sort"
+          ]
+        }
       },
       {
         "action": "recommend",
         "search": false,
         "reuse_last_batch": true,
-        "ordered_by": "rating_desc"
+        "ordered_by": "rating_desc",
+        "when_empty_batch": {
+          "action": "answer",
+          "search": false,
+          "products": false,
+          "reply_contains": [
+            "no matches to sort"
+          ]
+        }
       },
       {
         "action": "recommend",
         "search": false,
         "max_products": 3,
-        "ordered_by": "price_asc"
+        "ordered_by": "price_asc",
+        "when_empty_batch": {
+          "action": "answer",
+          "search": false,
+          "products": false,
+          "reply_contains": [
+            "no matches to sort"
+          ]
+        }
       },
       {
         "action": "recommend",
@@ -167,7 +191,8 @@
           "attributes": {
             "style": "floral"
           }
-        }
+        },
+        "products": true
       },
       {
         "action": "recommend",
@@ -176,7 +201,8 @@
           "attributes": {
             "style": "floral"
           }
-        }
+        },
+        "products": true
       },
       {
         "action": "recommend",
@@ -184,7 +210,11 @@
         "titles_exclude": [
           "sprayer",
           "tube socks",
-          "mens pants"
+          "mens pants",
+          "sundress",
+          "maternity dress",
+          "skirt set",
+          "summer dresses"
         ]
       },
       {
@@ -193,7 +223,11 @@
         "titles_exclude": [
           "sprayer",
           "tube socks",
-          "mens pants"
+          "mens pants",
+          "sundress",
+          "maternity dress",
+          "skirt set",
+          "summer dresses"
         ]
       },
       {
@@ -282,7 +316,9 @@
         "titles_exclude": [
           "t-shirt",
           "polo",
-          "compression"
+          "compression",
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -291,7 +327,9 @@
         "titles_exclude": [
           "t-shirt",
           "polo",
-          "compression"
+          "compression",
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -300,7 +338,9 @@
         "titles_exclude": [
           "t-shirt",
           "polo",
-          "compression"
+          "compression",
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -309,7 +349,9 @@
         "titles_exclude": [
           "t-shirt",
           "polo",
-          "compression"
+          "compression",
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -318,6 +360,10 @@
         "task_count": 1,
         "need_excludes": [
           "discount"
+        ],
+        "titles_exclude": [
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -325,7 +371,8 @@
         "no_validation_recovery": true,
         "active_filters": {
           "min_price": "15",
-          "max_price": "30"
+          "max_price": "30",
+          "min_rating": null
         },
         "need_excludes": [
           "discount",
@@ -334,17 +381,32 @@
       },
       {
         "action": "recommend",
-        "no_validation_recovery": true
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "dresses for women",
+          "women’s cocktail",
+          "women's cocktail"
+        ]
       },
       {
         "action": "recommend",
         "no_validation_recovery": true,
-        "task_count": 1
+        "task_count": 1,
+        "titles_exclude": [
+          "dresses for women",
+          "women’s cocktail",
+          "women's cocktail"
+        ]
       },
       {
         "action": "recommend",
         "no_validation_recovery": true,
-        "task_count": 1
+        "task_count": 1,
+        "titles_exclude": [
+          "dresses for women",
+          "women’s cocktail",
+          "women's cocktail"
+        ]
       },
       {
         "action": "recommend",
@@ -510,7 +572,8 @@
           "attributes": {
             "style": "floral"
           }
-        }
+        },
+        "products": true
       },
       {
         "action": "recommend",
@@ -519,7 +582,8 @@
           "attributes": {
             "style": "floral"
           }
-        }
+        },
+        "products": true
       }
     ]
   },
@@ -542,7 +606,11 @@
         "titles_exclude": [
           "sprayer",
           "tube socks",
-          "mens pants"
+          "mens pants",
+          "sundress",
+          "maternity dress",
+          "skirt set",
+          "summer dresses"
         ]
       },
       {
@@ -551,7 +619,11 @@
         "titles_exclude": [
           "sprayer",
           "tube socks",
-          "mens pants"
+          "mens pants",
+          "sundress",
+          "maternity dress",
+          "skirt set",
+          "summer dresses"
         ]
       }
     ]
@@ -705,7 +777,9 @@
         "titles_exclude": [
           "t-shirt",
           "polo",
-          "compression"
+          "compression",
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -714,7 +788,9 @@
         "titles_exclude": [
           "t-shirt",
           "polo",
-          "compression"
+          "compression",
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -723,7 +799,9 @@
         "titles_exclude": [
           "t-shirt",
           "polo",
-          "compression"
+          "compression",
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -732,7 +810,9 @@
         "titles_exclude": [
           "t-shirt",
           "polo",
-          "compression"
+          "compression",
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -741,6 +821,10 @@
         "task_count": 1,
         "need_excludes": [
           "discount"
+        ],
+        "titles_exclude": [
+          "collar support",
+          "collar stays"
         ]
       },
       {
@@ -748,7 +832,8 @@
         "no_validation_recovery": true,
         "active_filters": {
           "min_price": "15",
-          "max_price": "30"
+          "max_price": "30",
+          "min_rating": null
         },
         "need_excludes": [
           "discount",
@@ -774,17 +859,32 @@
     "expectations": [
       {
         "action": "recommend",
-        "no_validation_recovery": true
+        "no_validation_recovery": true,
+        "titles_exclude": [
+          "dresses for women",
+          "women’s cocktail",
+          "women's cocktail"
+        ]
       },
       {
         "action": "recommend",
         "no_validation_recovery": true,
-        "task_count": 1
+        "task_count": 1,
+        "titles_exclude": [
+          "dresses for women",
+          "women’s cocktail",
+          "women's cocktail"
+        ]
       },
       {
         "action": "recommend",
         "no_validation_recovery": true,
-        "task_count": 1
+        "task_count": 1,
+        "titles_exclude": [
+          "dresses for women",
+          "women’s cocktail",
+          "women's cocktail"
+        ]
       }
     ]
   },

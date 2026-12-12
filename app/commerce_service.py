@@ -16,6 +16,7 @@ from app.chat_service import ChatService
 from app.commerce_answer import natural_answer, select_listing_highlight
 from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
+from app.commerce_goals import DROP_MOISTURIZING, TOP_RATED_CLOTHING
 from app.commerce_intent import direct_plan, fresh_search_request
 from app.commerce_literal_search import explicit_catalog_filter_plan, focused_clothing_request
 from app.commerce_models import (
@@ -68,6 +69,32 @@ class CommerceTurnService:
             state = shopping_state_for(record)
             dialogue = await self.state.db_call(self.state.store.shopping_dialogue, key, True)
         previous_state = state
+        if (
+            state.storefront_id == "clothing"
+            and state.active()
+            and dialogue
+            and dialogue[-1]["content"].rstrip().endswith(DROP_MOISTURIZING)
+            and re.fullmatch(
+                r"\s*(?:yes(?:[, ]+please)?|sure|okay|ok|go ahead)[.!?\s]*", message, re.I
+            )
+        ):
+            benefit = next(
+                (
+                    need.value
+                    for need in state.active().needs
+                    if re.fullmatch(r"moisturi[sz]ing(?: benefits?)?", need.value, re.I)
+                ),
+                None,
+            )
+            if benefit:
+                original_message = original_message or message
+                message = f"Remove the concern about {benefit}"
+                validated_plan = IntentPlan(
+                    intent="refine",
+                    evidence=message,
+                    recommendation_requested=True,
+                    changes=[Change(field="need", value=None, evidence=message)],
+                )
         unseen = bool(state.storefront_id and unseen_products_requested(message))
         unseen_stock = unseen and bool(re.search(r"\bfresh stocks?\b", message, re.I))
         if (
@@ -109,7 +136,7 @@ class CommerceTurnService:
             re.I,
         ):
             original_message = original_message or message
-            message = "Show me new clothing options"
+            message = TOP_RATED_CLOTHING
             validated_plan = IntentPlan(
                 intent="new_task",
                 scope="shopping",

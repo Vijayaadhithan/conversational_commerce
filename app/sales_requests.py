@@ -48,6 +48,7 @@ class SalesAction:
         "sort_rating",
         "cheapest",
         "current_offer",
+        "accept_offer",
         "repeat_batch_operation",
         "acknowledge_unseen",
     ]
@@ -86,6 +87,8 @@ def sales_action(message, has_variant_selection):
     if has_variant_selection:
         return SalesAction("variant")
     text = normalized(message).strip(" .!?")
+    if re.fullmatch(r"yes(?:[, ]+please)?|sure|okay|ok|go ahead", text):
+        return SalesAction("accept_offer")
     text = re.sub(r"^(?:(?:fine|okay|ok|sure|then)\b[\s,.!]+)+", "", text)
     text = re.sub(
         rf"^from {LAST_BATCH}\s*,\s*(?=(?:please |can |could |would )?(?:you )?(?:add|put|place)\b)",

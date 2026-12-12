@@ -23,7 +23,7 @@ from app.sales_cart import (
     variant_choices,
 )
 from app.sales_decision import listing_rating
-from app.sales_requests import CHEAPER, NUMBER, NUMBERS, PLURAL, sales_action
+from app.sales_requests import CHEAPER, NUMBER, NUMBERS, PLURAL, SalesAction, sales_action
 from app.sales_results import (
     GARMENT_REFERENCE,
     ORDINAL_REFERENCE,
@@ -43,7 +43,23 @@ from app.search_models import MAX_SEARCH_RESULTS
 
 
 def batch_turn(store, db, record, body, identity, action, latest):
+    if latest and not latest.get("products") and action.kind != "current_offer":
+        return shopping_response(
+            store,
+            db,
+            record,
+            body,
+            identity,
+            "The last search had no matches to sort. " + latest["reply"],
+            action="answer",
+        )
     if action.kind == "current_offer":
+        has_batch = bool(latest.get("products") and len(latest.get("groups", [])) <= 1)
+        question = (
+            "Would you like to see the three lowest-priced options from these results?"
+            if has_batch
+            else "Which products would you like me to look for?"
+        )
         return shopping_response(
             store,
             db,
@@ -51,8 +67,9 @@ def batch_turn(store, db, record, body, identity, action, latest):
             body,
             identity,
             "I have historical listing prices. I can’t verify today’s offers or discounts. "
-            "Would you like to see the lowest-priced options?",
+            + question,
             action="answer",
+            offered_price_sort=has_batch,
         )
     products = latest.get("products", [])
     if not products or len(latest.get("groups", [])) > 1:
@@ -291,7 +308,12 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
     cid = record["id"]
     operation = "save" if action.kind in {"compare_and_save", "save_compared"} else "add"
     with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         last_id, last = latest_saved(db, cid)
+        if action.kind == "accept_offer":
+            if not last.get("offered_price_sort"):
+                return None
+            action = SalesAction("cheapest", position=3)
         if action.kind in {"variant", "cancel"}:
             pending = last.get("sales_pending")
             if not pending:
@@ -301,7 +323,6 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                 if not variant_choices(last["sales_variants"], action.subject):
                     if not re.search(r"\b(?:size|color|colour|variant)\b", body.message, re.I):
                         return None
-        db.execute("BEGIN IMMEDIATE")
         record = owned_shop_chat(db, owner, cid, allowed_sections(store, db, owner))
         reset_id, _ = latest_saved(db, cid, "reset")
         latest_id, latest = latest_saved(db, cid, "catalog", reset_id or 0)
@@ -319,7 +340,8 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                 action="answer",
             )
         if action.kind in {"sort_rating", "cheapest", "current_offer", "repeat_batch_operation"}:
-            return batch_turn(store, db, record, body, identity, action, latest)
+            _, batch = latest_saved(db, cid, "batch", reset_id or 0)
+            return batch_turn(store, db, record, body, identity, action, batch)
         focus = last.get("sales_focus_id") if last.get("sales_focus_result") == latest_id else None
         size = action.size
         criterion = action.criterion

@@ -139,13 +139,28 @@ def update_saved_products(
             if picker := required_variants(changes, catalog, allowed):
                 if size:
                     picker = size_variant_picker(picker, available)
+                prompt = "Choose an available variant for each item and I’ll add them."
+                if len(picker) == 1:
+                    item = picker[0]["product"]
+                    options = [
+                        v["options"]
+                        for v in product_variants(item)
+                        if v["quantity"] >= picker[0]["units"]
+                    ]
+                    axes = sorted(
+                        key
+                        for key in {key for row in options for key in row}
+                        if len({row.get(key) for row in options}) > 1
+                    )
+                    choice = " and ".join(axes) or "variant"
+                    prompt = f"Which {choice} would you like for {item['title']}?"
                 return shopping_response(
                     store,
                     db,
                     record,
                     body,
                     identity,
-                    "Choose the available variants and I’ll add these items.",
+                    prompt,
                     sales_variants=picker,
                     sales_pending={
                         "result_id": result_id,

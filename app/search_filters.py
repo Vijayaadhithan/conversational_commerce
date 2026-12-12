@@ -11,8 +11,8 @@ from app.storefronts import STOREFRONTS
 DEPARTMENT_CONFLICTS = {
     "men": r"\m(women|womens|women['’]s|ladies|boys?|boy['’]s|girls?|girl['’]s)\M",
     "women": r"\m(men|mens|men['’]s|boys?|boy['’]s|girls?|girl['’]s)\M",
-    "boy": r"\m(girls?|girl['’]s|women|womens|women['’]s|ladies)\M",
-    "girl": r"\m(boys?|boy['’]s|men|mens|men['’]s)\M",
+    "boy": r"\m(girls?|girl['’]s|men|mens|men['’]s|women|womens|women['’]s|ladies|adults?)\M",
+    "girl": r"\m(boys?|boy['’]s|men|mens|men['’]s|women|womens|women['’]s|ladies|adults?)\M",
 }
 DEPARTMENT_TITLE = {
     "men": r"\m(men|mens|men['’]s)\M",
@@ -241,8 +241,13 @@ def product_goal_sql(goal):
         clauses.append(full_text + " ~* %s")
         values.append(r"\mmoisturi[sz](ing|es|e)\M")
     if re.search(r"\btube[ -]?tops?\b", goal, re.I):
-        clauses.append("p.title !~* %s")
-        values.append(r"\m(socks?|sprayers?|pants?|trousers?)\M")
+        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\m(tube[ -]?tops?|strapless (tops?|blouses?))\M",
+                r"\m(socks?|sprayers?|pants?|trousers?|dress(es)?|sundresses?|skirts?|sets?|jumpsuits?)\M",
+            ]
+        )
     if re.search(r"\b(?:t[ -]?shirts?|tees?)\b", goal, re.I) and not re.search(
         r"\b(?:polo|tank|compression)\b", goal, re.I
     ):
@@ -270,11 +275,20 @@ def product_goal_sql(goal):
             ]
         )
     if re.search(OFFICE_USE, goal, re.I):
-        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        # "Collar support for dress shirts" describes the garment an accessory
+        # fits. The item being sold must itself have a garment name.
+        clauses.extend(
+            [
+                "regexp_replace(p.title, '\\s+for\\s+.*$', '', 'i') ~* %s",
+                "p.title ~* %s",
+                "p.title !~* %s",
+            ]
+        )
         values.extend(
             [
+                r"\m(shirts?|blouses?|blazers?|jackets?|suits?|pants|trousers|skirts?|dresses|tops?)\M",
                 r"\m(dress shirts?|button[ -](down|up)|business casual|formal shirts?|office (shirts?|blouses?)|work blouses?)\M",
-                r"\m(t[ -]?shirts?|tees?|polos?|compression|jerseys?|merchandise)\M",
+                r"\m(t[ -]?shirts?|tees?|polos?|compression|jerseys?|merchandise|collar (stays?|supports?|extenders?)|shirt stays?|cufflinks?)\M",
             ]
         )
     if snow_use:

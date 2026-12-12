@@ -113,6 +113,19 @@ def dialogue_metrics(cases):
 def check_turn_expectations(response, expected, previous=None, *, history=()):
     """Scenario assertions are observable behaviour, never a relevance judgment."""
     old = (previous or {}).get("commerce", {})
+    empty_case = expected.get("when_empty_batch")
+    if empty_case:
+        expected = {k: v for k, v in expected.items() if k != "when_empty_batch"}
+        latest_batch = next(
+            (
+                item["commerce"]
+                for item in reversed(history)
+                if item.get("commerce", {}).get("action") in {"recommend", "multi"}
+            ),
+            None,
+        )
+        if latest_batch is not None and not latest_batch.get("products"):
+            expected = empty_case
     if alternate := expected.get("when_fewer_prior_products"):
         expected = {
             key: value for key, value in expected.items() if key != "when_fewer_prior_products"

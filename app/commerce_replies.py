@@ -4,8 +4,24 @@ import re
 from copy import deepcopy
 from decimal import Decimal
 
+from app.commerce_goals import OFFICE_USE, TOP_RATED_CLOTHING
 from app.commerce_text import budget_overrides
 from app.listing_explanations import concern_evidence, concern_reasons
+from app.portal_shop import price_in_usd
+
+FORMAL_STYLE = re.compile(
+    r"\b(dress shirt|formal shirt|blazer|button[- ]down|button[- ]up)\b", re.I
+)
+
+
+def office_shortlist(rows):
+    """Include a price choice and a listing with an identifiable formal style."""
+    if len(rows) <= 3:
+        return rows
+    priced = [row for row in rows if price_in_usd(row) is not None]
+    formal = next((row for row in rows if FORMAL_STYLE.search(row["title"])), rows[0])
+    choices = [formal, *([min(priced, key=price_in_usd)] if priced else []), *rows]
+    return list({row["product_id"]: row for row in choices}.values())[:3]
 
 
 def concise_reasons(row):
@@ -134,6 +150,17 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     )
     opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} {subject}"
     opening += ", based on your saved preferences." if task.need else "."
+    refinements = [
+        str(task.filters.attributes[key])
+        for key in ("style", "color", "material")
+        if key in task.filters.attributes
+        and any(change.field == "attribute." + key for change in plan.changes)
+    ]
+    if refinements and cards_in_ui and plan.intent == "refine":
+        opening = f"I narrowed {task.query} to {' and '.join(refinements)}. "
+        opening += f"I found {count} matching {'option' if count == 1 else 'options'}."
+    if message == TOP_RATED_CLOTHING:
+        opening = "I picked the highest customer ratings among the clothing matches I found, using review counts to break ties."
     if snow_match:
         more = "more " if plan.intent == "more" else ""
         options = "option" if count == 1 else "options"
@@ -171,6 +198,28 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         opening += f" At least {task.filters.min_rating_count:,} customer ratings."
     if recipient and not snow_match:
         opening += f" For {recipient}."
+    office = cards_in_ui and re.search(OFFICE_USE, f"{task.query} {task.need}", re.I)
+    if office:
+        formal = next(
+            (
+                (i, FORMAL_STYLE.search(row["title"]))
+                for i, row in enumerate(products, 1)
+                if FORMAL_STYLE.search(row["title"])
+            ),
+            None,
+        )
+        if formal:
+            opening += (
+                f" For a dressier look, option {formal[0]} is listed as a {formal[1][0].lower()}."
+            )
+        priced = [
+            (price_in_usd(row), i)
+            for i, row in enumerate(products, 1)
+            if price_in_usd(row) is not None
+        ]
+        if priced:
+            amount, position = min(priced)
+            opening += f" Option {position} has the lowest listed price here at ${amount:.2f}."
     additions = [
         change.value
         for change in plan.changes
@@ -191,26 +240,36 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             opening += " What shoe size should I look for?"
     elif highlight is None:
         highlight = recommendation_highlight(products)
-    if highlight and not snow_match:
+    if highlight and not snow_match and not office:
         opening += " " + highlight
         if cards_in_ui:
             opening += price_alternative(products, highlight)
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):
         opening += " Some listings still mention properties related to your feedback; check their cautions."
     if task.need and not snow_match:
-        incomplete = any(
-            not all(
+        incomplete = [
+            concern
+            for concern in task_concerns(task)
+            if not all(
                 any(
                     item.get("concern") == concern and item.get("support") == "positive"
                     for item in row.get("concern_evidence", [])
                 )
                 for row in products
             )
-            for concern in task_concerns(task)
-        )
+        ]
+        if office:
+            incomplete = [
+                c
+                for c in incomplete
+                if not re.search(OFFICE_USE, c, re.I)
+                and c.casefold() not in {"affordable", "inexpensive", "not too expensive"}
+            ]
         if incomplete:
             opening += (
-                " These are partial matches; not every listing confirms all your preferences."
+                " These are partial matches. Some listings don’t confirm "
+                + ", ".join(incomplete)
+                + "."
             )
         ambiguous = next(
             (

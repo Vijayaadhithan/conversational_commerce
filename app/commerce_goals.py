@@ -7,6 +7,8 @@ from app.storefronts import STOREFRONTS
 
 OFFICE_USE = r"(?:business|official|professional|prfessional|office)(?:\s+office)?\s+meeting|office (?:wear|purpose)"
 PARTY_USE = r"\b(?:a |an )?(?:rich |fancy |formal )?(?:party|special occasion)\b"
+TOP_RATED_CLOTHING = "Show me top-rated clothing options"
+DROP_MOISTURIZING = "Would you like to drop the moisturizing requirement?"
 
 CONTEXT_WORDS = set(
     "a an the some something anything item items product products thing things stuff nice good "

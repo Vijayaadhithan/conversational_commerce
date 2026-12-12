@@ -18,7 +18,13 @@ from app.commerce_feedback import (
     rejected_ids,
     resolved_products,
 )
-from app.commerce_goals import OFFICE_USE, PARTY_USE, snow_footwear
+from app.commerce_goals import (
+    DROP_MOISTURIZING,
+    OFFICE_USE,
+    PARTY_USE,
+    TOP_RATED_CLOTHING,
+    snow_footwear,
+)
 from app.commerce_intent import named_similarity_target
 from app.commerce_models import RECENT_PRODUCT_LIMIT
 from app.commerce_replies import (
@@ -26,6 +32,7 @@ from app.commerce_replies import (
     compare_prices,
     explain_products,
     fragrance_reply,
+    office_shortlist,
     recommendation_reply,
     single_product_evaluation,
     task_concerns,
@@ -37,6 +44,7 @@ from app.commerce_text import (
     requested_product_count,
 )
 from app.demo_inventory import inventory_question, inventory_reply
+from app.sales_decision import listing_rating
 from app.search_models import (
     MAX_EXCLUDED_BRANDS,
     MAX_SEARCH_RESULTS,
@@ -256,7 +264,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
     moisturizing_use = state.storefront_id == "clothing" and re.search(
         r"\bmoisturi[sz]ing\b", task.need, re.I
     )
-    if moisturizing_use and not filters.attributes.get("material"):
+    if moisturizing_use:
         product_goal += " with a moisturizing claim"
     if state.storefront_id == "clothing" and not re.search(
         r"\b(?:less formal|more casual|less dressy)\b", task.need, re.I
@@ -307,6 +315,19 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         else search(request)
     )
     rows = response["results"]
+    if message == TOP_RATED_CLOTHING:
+        rated = [row for row in rows if listing_rating(row) is not None]
+        rows = sorted(
+            rated,
+            key=lambda row: (listing_rating(row), row["rating"].get("count") or 0),
+            reverse=True,
+        )[:3]
+    if (
+        state.storefront_id == "clothing"
+        and re.search(OFFICE_USE, product_goal, re.I)
+        and not requested
+    ):
+        rows = office_shortlist(rows)
     if named_reference:
         title = normalized(named_reference)
         rows = [row for row in rows if normalized(row["title"]) != title][:limit]
@@ -353,14 +374,19 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             f"I didn’t find any {task.query}{color_text} in stock in the demo with these requirements. "
             "Would you like to see matching listings that are sold out?"
         )
+    elif not products and moisturizing_use:
+        material = filters.attributes.get("material")
+        fabric = f" made of {material}" if material else ""
+        reply = (
+            f"I couldn’t find clothing{fabric} with a listed moisturizing benefit under these filters. "
+            + DROP_MOISTURIZING
+        )
     elif not products:
         reply = no_results_reply(task, more=plan.intent == "more", message=message)
     else:
         reply = recommendation_reply(
             task, products, plan, cards_in_ui=bool(state.storefront_id), message=message
         )
-        if moisturizing_use and filters.attributes.get("material"):
-            reply += " Check individual listings for moisturizing claims."
         if requested and requested > limit:
             reply += f"\nI can show up to {limit} in this batch. Ask for more to continue."
         elif requested and len(products) < requested:

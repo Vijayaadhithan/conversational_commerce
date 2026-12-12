@@ -14,6 +14,8 @@ GARMENT_REFERENCE = r"t[- ]?shirts?|tees?|shirts?|dresses|jeans|tube[ -]?tops?|j
 
 _TURN_FILTERS = {
     "any": "1=1",
+    "batch": "(json_extract(c.metadata,'$.action') IN ('recommend','multi') "
+    "OR json_extract(c.metadata,'$.sales_search_result') = 1)",
     "catalog": (
         "((json_extract(c.metadata,'$.action') IN ('recommend','multi') "
         "OR json_extract(c.metadata,'$.sales_search_result') = 1) "

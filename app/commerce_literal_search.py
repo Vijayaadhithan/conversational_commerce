@@ -135,26 +135,38 @@ def clothing_refinement_plan(state, message):
         if clause := re.search(r"\b(?:show me|find(?: me)?|give me) [^,.!?;]+", message, re.I):
             if literal := literal_search_plan(state, clause.group()):
                 return literal
-    if (
-        active
-        and active.query
-        and (match := re.search(r"\b(?:i said|i asked for)\s+(only\b.+)$", text))
-    ):
+    if active and active.query and (match := re.search(r"\b(?:i said|i asked for)\s+(.+)$", text)):
         text = match[1]
     if active and active.query:
         text = re.sub(r"^(?:show me|i need|i prefer|only|just|please)\s+", "", text)
         text = re.sub(r"^only\s+", "", text)
-        if " in " in text:
+        # Strip the garment only when the trailing phrase is itself a filter.
+        # In "floral designs in it", the pronoun belongs to the restatement.
+        if " in " in text and text.rpartition(" in ")[2] not in {"it", "them"}:
             name, _, value = text.rpartition(" in ")
             if product_keys(name, storefront_id="clothing") & product_keys(
                 active.query, storefront_id="clothing"
             ):
                 text = value
         text = re.sub(r"\s+(?:ones?|styles?|patterns?|colou?r)(?:,.*)?$", "", text)
-        if re.search(r"\bonly floral\b", text) and product_keys(
-            text, storefront_id="clothing"
-        ) & product_keys(active.query, storefront_id="clothing"):
-            text = "floral"
+        restated = re.fullmatch(
+            r"(?:the )?(?P<garment>[\w’' -]+?) (?:which (?:has|have)|that (?:has|have)|with|in) "
+            r"(?:only )?(?P<value>.+?)(?: styles?| patterns?| designs?)*(?: in (?:it|them))?",
+            text,
+        )
+        if restated and ACTIVE_CLOTHING_FILTER.fullmatch(restated["value"]):
+            garment = restated["garment"]
+            who = recipient_evidence(garment)
+            bare = garment.replace(who[0], "").strip() if who else garment
+            mentions = product_mentions(bare)
+            if (
+                len(mentions) == 1
+                and (mentions[0][0], mentions[0][1]) == (0, len(bare))
+                and product_keys(bare, storefront_id="clothing")
+                == product_keys(active.query, storefront_id="clothing")
+                and (not who or who[1] == active.filters.attributes.get("department"))
+            ):
+                text = restated["value"]
         if match := ACTIVE_CLOTHING_FILTER.fullmatch(text):
             change = Change(
                 field=f"attribute.{match.lastgroup}", value=match.group(), evidence=match.group()
