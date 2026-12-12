@@ -14,12 +14,19 @@ FORMAL_STYLE = re.compile(
 )
 
 
+def available(row):
+    return (row.get("demo_inventory") or {}).get("quantity", 1) != 0
+
+
 def office_shortlist(rows):
     """Include a price choice and a listing with an identifiable formal style."""
+    rows = sorted(rows, key=lambda row: not available(row))
     if len(rows) <= 3:
         return rows
-    priced = [row for row in rows if price_in_usd(row) is not None]
-    formal = next((row for row in rows if FORMAL_STYLE.search(row["title"])), rows[0])
+    priced = [row for row in rows if available(row) and price_in_usd(row) is not None]
+    formal = next(
+        (row for row in rows if available(row) and FORMAL_STYLE.search(row["title"])), rows[0]
+    )
     choices = [formal, *([min(priced, key=price_in_usd)] if priced else []), *rows]
     return list({row["product_id"]: row for row in choices}.values())[:3]
 
@@ -120,7 +127,7 @@ def price_alternative(products, highlight):
         (Decimal(row["price"]["amount"]), index, row) for index, row in enumerate(products, 1)
     ]
     amount, index, row = min(priced, key=lambda item: item[0])
-    if amount >= Decimal(featured["price"]["amount"]):
+    if not available(row) or amount >= Decimal(featured["price"]["amount"]):
         return ""
     position = row.get("display_position") or index
     return f" Option {position} is a lower-priced option at ${amount:.2f} USD."
@@ -211,7 +218,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             (
                 (i, FORMAL_STYLE.search(row["title"]))
                 for i, row in enumerate(products, 1)
-                if FORMAL_STYLE.search(row["title"])
+                if available(row) and FORMAL_STYLE.search(row["title"])
             ),
             None,
         )
@@ -224,7 +231,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             for i, row in enumerate(products, 1)
             if price_in_usd(row) is not None
         ]
-        if priced:
+        if priced and available(products[min(priced)[1] - 1]):
             amount, position = min(priced)
             opening += f" Option {position} has the lowest listed price here at ${amount:.2f}."
     additions = [
@@ -235,7 +242,12 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         and len(change.value) <= 100
         and change.value in task.need
     ]
-    if office and task.filters.max_price is None and not department:
+    if (
+        office
+        and task.filters.max_price is None
+        and not department
+        and not re.search(r"\bshirts?\b", task.query, re.I)
+    ):
         opening += " Do you have a budget or a preferred fit in mind?"
     if plan.intent == "refine" and additions and not office:
         opening += f" I've included ‘{additions[-1]}’ in this search."
@@ -257,7 +269,13 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         priced = [
             (price_in_usd(p), i) for i, p in enumerate(products, 1) if price_in_usd(p) is not None
         ]
-        if len(priced) == count and min(priced)[0] != max(priced)[0]:
+        if (
+            len(priced) == count
+            and min(priced)[0] != max(priced)[0]
+            and available(products[min(priced)[1] - 1])
+            and (new_price or plan.intent == "search")
+            and message != TOP_RATED_CLOTHING
+        ):
             amount, position = min(priced)
             opening += f" For the lowest price here, I'd pick option {position} at ${amount:.2f}."
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):

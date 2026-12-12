@@ -453,7 +453,15 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         elif key == "min_rating":
             # Free text is parsed separately by rating_requirements. A planner
             # cannot invent a rating or clear one using a generic change.
-            raise IntentError("Use an explicit rating request or filter edit")
+            minimum = rating_requirements(message)[0].get("min_rating")
+            if (
+                minimum is None
+                or not isinstance(value, str)
+                or not re.fullmatch(r"[0-5](?:\.\d{1,2})?", value)
+                or Decimal(value) != minimum
+            ):
+                raise IntentError("Use an explicit rating request or filter edit")
+            fields[key] = minimum
         elif key == "demo_in_stock":
             if scope is None or value not in (True, None):
                 raise IntentError("Availability filters require a demo storefront")

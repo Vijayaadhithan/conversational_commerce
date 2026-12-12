@@ -61,6 +61,31 @@ def batch_turn(store, db, record, body, identity, action, latest):
             if has_batch
             else "Which products would you like me to look for?"
         )
+        _, last = latest_saved(db, record["id"])
+        if has_batch and last.get("offered_price_sort"):
+            shown = displayed_products(latest["products"], body.sales_result_sort)
+            priced = [
+                (price_in_usd(row), i)
+                for i, row in enumerate(shown, 1)
+                if price_in_usd(row) is not None
+                and (row.get("demo_inventory") or {}).get("quantity", 1) > 0
+            ]
+            if priced:
+                amount, pos = min(priced)
+                reply = f"I can’t verify live discounts. Among the options in demo stock, option {pos} has the lowest historical price at ${amount:.2f}."
+                if last.get("offered_lowest"):
+                    reply = f"Option {pos} at ${amount:.2f} is the lowest historical price I can verify in demo stock. Today’s discounts aren't available in this catalog."
+                return shopping_response(
+                    store,
+                    db,
+                    record,
+                    body,
+                    identity,
+                    reply + " " + question,
+                    action="answer",
+                    offered_price_sort=True,
+                    offered_lowest=True,
+                )
         return shopping_response(
             store,
             db,
@@ -96,6 +121,8 @@ def batch_turn(store, db, record, body, identity, action, latest):
     elif action.kind == "sort_rating":
         products = sorted(products, key=lambda row: listing_rating(row) or 0, reverse=True)
         reply = "I’ve sorted these options by highest customer rating."
+        if len(products) == 1 and (rating := listing_rating(products[0])) is not None:
+            reply = f"Only one item matches. Its customer rating is {rating:g} out of 5."
         if any(listing_rating(row) is None for row in products):
             reply += " Listings without a rating are at the end."
     else:
@@ -124,6 +151,8 @@ def batch_turn(store, db, record, body, identity, action, latest):
             f"I found {len(products)} {'option' if len(products) == 1 else 'options'} "
             "with the lowest listed prices in this batch."
         )
+        if len(products) == 1:
+            reply = f"The lowest listed price here is ${price_in_usd(products[0]):.2f}."
         if len(products) < action.position:
             reply += f" Only {len(products)} had a recorded USD price."
     products = [{**row, "display_position": index} for index, row in enumerate(products, 1)]

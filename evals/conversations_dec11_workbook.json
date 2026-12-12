@@ -187,7 +187,13 @@
             "style": "floral"
           }
         },
-        "products": true
+        "products": true,
+        "titles_exclude": [
+          "polka dot",
+          "tie-dye",
+          "striped",
+          "plaid"
+        ]
       },
       {
         "action": "recommend",
@@ -200,6 +206,12 @@
         "products": true,
         "reply_contains": [
           "floral"
+        ],
+        "titles_exclude": [
+          "polka dot",
+          "tie-dye",
+          "striped",
+          "plaid"
         ]
       },
       {
@@ -330,7 +342,11 @@
         "action": "recommend",
         "products": true,
         "ordered_by": "rating_desc",
-        "max_products": 3
+        "max_products": 3,
+        "titles_exclude": [
+          "dress clip",
+          "hanger"
+        ]
       },
       {
         "action": "recommend",
@@ -403,7 +419,12 @@
         "verify_values": {
           "min_price": "15",
           "max_price": "30"
-        }
+        },
+        "titles_exclude": [
+          "cover-up",
+          "tank tee",
+          "bikini"
+        ]
       },
       {
         "action": "recommend",
@@ -438,7 +459,12 @@
         "action": "recommend",
         "no_validation_recovery": true,
         "unseen_products": true,
-        "products": true
+        "products": true,
+        "titles_exclude": [
+          "cover-up",
+          "tank tee",
+          "bikini"
+        ]
       },
       {
         "no_validation_recovery": true
@@ -620,7 +646,13 @@
             "style": "floral"
           }
         },
-        "products": true
+        "products": true,
+        "titles_exclude": [
+          "polka dot",
+          "tie-dye",
+          "striped",
+          "plaid"
+        ]
       },
       {
         "action": "recommend",
@@ -633,6 +665,12 @@
         "products": true,
         "reply_contains": [
           "floral"
+        ],
+        "titles_exclude": [
+          "polka dot",
+          "tie-dye",
+          "striped",
+          "plaid"
         ]
       }
     ]
@@ -820,7 +858,11 @@
         "action": "recommend",
         "products": true,
         "ordered_by": "rating_desc",
-        "max_products": 3
+        "max_products": 3,
+        "titles_exclude": [
+          "dress clip",
+          "hanger"
+        ]
       }
     ]
   },
@@ -916,7 +958,12 @@
         "verify_values": {
           "min_price": "15",
           "max_price": "30"
-        }
+        },
+        "titles_exclude": [
+          "cover-up",
+          "tank tee",
+          "bikini"
+        ]
       }
     ]
   },
@@ -1009,7 +1056,12 @@
         "action": "recommend",
         "no_validation_recovery": true,
         "unseen_products": true,
-        "products": true
+        "products": true,
+        "titles_exclude": [
+          "cover-up",
+          "tank tee",
+          "bikini"
+        ]
       },
       {
         "no_validation_recovery": true

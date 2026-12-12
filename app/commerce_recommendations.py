@@ -316,7 +316,12 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
     )
     rows = response["results"]
     if message == TOP_RATED_CLOTHING:
-        rated = [row for row in rows if listing_rating(row) is not None]
+        rated = [
+            row
+            for row in rows
+            if listing_rating(row) is not None
+            and (row.get("demo_inventory") or {}).get("quantity", 1) > 0
+        ]
         rows = sorted(
             rated,
             key=lambda row: (listing_rating(row), row["rating"].get("count") or 0),
@@ -367,7 +372,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         if alternative == "availability":
             shade = filters.attributes.get("color")
             name = f"{shade} {task.query}" if shade else task.query
-            reply = f"The matching {name} listings are sold out in the demo. Would you like to see them anyway?"
+            reply = f"I found {name}, but the matching options are sold out in the demo. Would you like to see them anyway?"
         else:
             value = (
                 filters.min_rating

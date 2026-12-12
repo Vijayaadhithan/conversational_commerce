@@ -307,7 +307,7 @@ class CommerceTurnService:
             intent_attempts=len(inference),
         )
         products_ready = timings.elapsed() if commerce.get("products") else None
-        if unseen:
+        if unseen or policy_reply or prepare_commit:
             commerce.pop("offered_filter_removal", None)
         if commerce.get("offered_filter_removal"):
             route = {"mode": "fast", "reason": "verified_alternative"}

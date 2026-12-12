@@ -7,7 +7,7 @@ import math
 import os
 import threading
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -31,6 +31,9 @@ class CpuFallbackReranker:
         self.session = None
         self.tokenizer = None
         self.lock = threading.Lock()
+        # The pinned model is immutable for this process. Retain only digests
+        # and numeric scores, never prompts, product text or customer state.
+        self._scores = OrderedDict()
 
     def check_available(self):
         if not all(
@@ -77,14 +80,24 @@ class CpuFallbackReranker:
         with self.lock:
             check_deadline()
             self._load()
-            scores = []
-            for start in range(0, len(documents), 2):
+            keys = [
+                hashlib.sha256(json.dumps([query, doc], ensure_ascii=False).encode()).digest()
+                for doc in documents
+            ]
+            cached = {key: self._scores[key] for key in keys if key in self._scores}
+            for key in cached:
+                self._scores.move_to_end(key)
+            missing = {
+                key: doc for key, doc in zip(keys, documents, strict=True) if key not in cached
+            }
+            pending = list(missing)
+            for start in range(0, len(pending), 2):
                 check_deadline()
                 # Truncate documents only. An oversized query fails instead of
                 # silently discarding the user's constraints.
                 try:
                     encoded = self.tokenizer.encode_batch(
-                        [(query, doc) for doc in documents[start : start + 2]]
+                        [(query, missing[key]) for key in pending[start : start + 2]]
                     )
                 except Exception:
                     raise RuntimeError("Query does not fit the CPU reranker context") from None
@@ -103,8 +116,13 @@ class CpuFallbackReranker:
                     math.isfinite(score) for score in batch_scores
                 ):
                     raise RuntimeError("CPU reranker returned invalid scores")
-                scores.extend(batch_scores)
+                cached.update(zip(pending[start : start + 2], batch_scores, strict=True))
             check_deadline()
+            for key in pending:
+                self._scores[key] = cached[key]
+            while len(self._scores) > 2048:
+                self._scores.popitem(last=False)
+            scores = [cached[key] for key in keys]
             indices = sorted(range(len(scores)), key=lambda i: (-scores[i], i))[:top_k]
             return {
                 "model": MODEL_ID,

@@ -163,6 +163,20 @@ def test_accepting_price_alternative_ranks_original_batch(monkeypatch, request):
     ]
 
 
+def test_repeated_discount_question_offers_a_real_price_without_inventing_a_discount(
+    monkeypatch, request
+):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    rows = [tee(1, 7, 4), tee(2, 14, 5), tee(3, 9, 3)]
+    rows[0]["demo_inventory"]["quantity"] = 0
+    seed(store, cid, rows)
+    first = turn("Which has the best discount today?")
+    again = turn("Which has the best discount today?")
+    assert first["reply"] != again["reply"]
+    assert "option 3" in again["reply"] and "$9.00" in again["reply"]
+    assert "historical" in again["reply"] and again["offered_price_sort"]
+
+
 def test_only_remove_the_offered_filter_after_confirmation(monkeypatch, request):
     store, cid, turn = portal_clothing(monkeypatch, request)
     seed(store, cid, [tee(1, 15, 4.6)])

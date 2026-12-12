@@ -162,6 +162,7 @@ def main():
                 "commerce_literal_search.py",
                 "commerce_task_updates.py",
                 "product_reranking.py",
+                "reranker_fallback.py",
                 "commerce_models.py",
                 "commerce_prompts.py",
                 "commerce_answer.py",

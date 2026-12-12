@@ -67,6 +67,10 @@ def filter_sql(filters):
                 "p.attributes #>> '{pattern,value}') ~* %s"
             )
             values.append(r"\mfloral\M")
+            clauses.append("p.title !~* %s")
+            values.append(
+                r"\m(non[- ]floral|polka[ -]dots?|striped|plaid|tie[- ]dye[d]?|colour? block)\M"
+            )
             continue
         if isinstance(value, bool):
             clauses.append("p.attributes #> ARRAY[%s,'value'] = %s::jsonb")
@@ -245,6 +249,11 @@ def product_goal_sql(goal):
         clauses.append("p.title !~* %s")
         values.append(r"\m" + open_footwear + r"\M(?![- ]resistant)")
     full_text = "concat_ws(' ', p.title, p.document #>> '{content,features}', p.document #>> '{content,description}')"
+    if goal.strip().lower() == "clothing":
+        clauses.append("p.title !~* %s")
+        values.append(
+            r"\m(clips?|clothespins?|extenders?|hangers?|sprayers?|canine|doggie|pet (clothes|outfits?|costumes?))\M"
+        )
     if clothing_benefit:
         clauses.append(full_text + " ~* %s")
         values.append(r"\mmoisturi[sz](ing|es|e)\M")
@@ -261,8 +270,10 @@ def product_goal_sql(goal):
     ):
         clauses.append("p.title !~* %s")
         values.append(
-            r"\m(polos?|tank tops?|compression|costumes?|clips?|extenders?|stays?|hangers?|decals?)\M"
+            r"\m(polos?|tank tops?|compression|costumes?|cover[- ]ups?|bikinis?|tank tees?|clips?|extenders?|stays?|hangers?|decals?)\M"
         )
+        clauses.append("p.title !~* %s")
+        values.append(r"\m(blouses?|hoodies?|sweatshirts?|tank tops?)\M.*\m(t[ -]?shirts?|tees?)\M")
     if re.search(r"\bjeans\b", goal, re.I):
         clauses.append("p.title !~* %s")
         values.append(r"\m(belts?|stretchers?|leather jeans|extenders?|patches|repair kits?)\M")
@@ -274,7 +285,7 @@ def product_goal_sql(goal):
     ):
         clauses.append("p.title !~* %s")
         values.append(
-            r"\m(dress shirts?|dress pants?|dress shoes?|dress clips?|dress belts?|dress forms?)\M"
+            r"\m(dress shirts?|dress pants?|dress shoes?|dress clips?|dress belts?|dress forms?|pleated skirts?)\M"
         )
     if re.search(PARTY_USE, goal, re.I) and re.search(
         r"\b(?:dress(?:es)?|costumes?|outfits?)\b", goal, re.I
@@ -286,6 +297,9 @@ def product_goal_sql(goal):
                 r"\m(party|birthday|cocktail|prom|pageant|evening|formal|special occasion|flower girl)\M",
             ]
         )
+        if re.search(r"\b(?:elegant|formal|rich|fancy)\b", goal, re.I):
+            clauses.append("p.title !~* %s")
+            values.append(r"\m(t[ -]?shirts?|birthday shirts?|tees?|sweatshirts?|hoodies?)\M")
     if re.search(OFFICE_USE, goal, re.I):
         # "Collar support for dress shirts" describes the garment an accessory
         # fits. The item being sold must itself have a garment name.

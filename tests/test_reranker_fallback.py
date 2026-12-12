@@ -53,6 +53,28 @@ def test_application_budget_and_deadline_not_bypassed(status):
     fallback.rank.assert_not_called()
 
 
+def test_fallback_reuses_only_identical_query_document_scores():
+    from types import SimpleNamespace
+
+    from app.reranker_fallback import CpuFallbackReranker
+
+    engine = CpuFallbackReranker()
+    engine.tokenizer = Mock()
+    engine.session = Mock()
+    engine.tokenizer.encode_batch.side_effect = lambda batch: [
+        SimpleNamespace(ids=[len(d)], attention_mask=[1], type_ids=[0]) for _, d in batch
+    ]
+    engine.session.get_inputs.return_value = [SimpleNamespace(name="input_ids")]
+    engine.session.run.side_effect = lambda _, data: [data["input_ids"]]
+    engine.rank("shirt", ["red", "blue"], 2)
+    ranked = engine.rank("shirt", ["blue", "red", "blue"], 3)
+    assert [row["index"] for row in ranked["results"]] == [0, 2, 1]
+    assert engine.session.run.call_count == 1
+    engine.rank("coat", ["blue"], 1)
+    engine.rank("shirt", ["light blue"], 1)
+    assert engine.session.run.call_count == 3
+
+
 def test_success_does_not_load_fallback():
     primary = Mock(model="voyage")
     primary.rank.return_value = {"results": []}
