@@ -1,4 +1,7 @@
 -r requirements.txt
 -c requirements.lock
+-c requirements-fallback.lock
+# The CPU reranker cache test uses real arrays with a mocked model session.
+numpy
 pytest>=8,<10
 ruff==0.14.14
