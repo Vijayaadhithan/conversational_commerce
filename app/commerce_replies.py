@@ -302,7 +302,15 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         if incomplete:
             opening += (
                 " These are partial matches. Some listings don’t confirm "
-                + ", ".join(incomplete)
+                + (
+                    ", ".join(incomplete)
+                    if all(
+                        len(c) <= 65
+                        and not re.search(r"\b(?:you|buddy|please|why|i am|i want)\b|[?!]", c, re.I)
+                        for c in incomplete
+                    )
+                    else "every requested detail"
+                )
                 + "."
             )
         ambiguous = next(

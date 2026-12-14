@@ -19,6 +19,7 @@ from app.commerce_answer_context import (
 from app.commerce_google import DECISION_MODEL, FLASH_LITE_MODEL, decisions, flash_lite_answer
 from app.commerce_performance import StageTimer
 from app.commerce_replies import recommendation_highlights, recommendation_reply
+from app.commerce_text import normalized
 from app.request_runtime import remaining_timeout
 from app.text_budget import byte_size, clip
 
@@ -338,6 +339,17 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
                 answer = GroundedAnswer.model_validate(strict_json(result["message"]["content"]))
             failure_stage = "evidence_validation"
             text = validate_answer(answer, facts, commerce["action"])
+            candidate = normalized(text).strip(" !?.")
+            if any(
+                quoted == candidate or (len(quoted.split()) >= 7 and quoted in candidate)
+                for quoted in [
+                    normalized(t["content"]).strip(" !?.")
+                    for t in [*dialogue, {"role": "user", "content": message}]
+                    if t["role"] == "user"
+                ]
+                if quoted
+            ):
+                raise ValueError("Answer echoed the shopper")
             review_context = {**context, "candidate": answer.model_dump()}
             if settings.commerce_decision_review:
                 model_metadata["review_model"] = DECISION_MODEL

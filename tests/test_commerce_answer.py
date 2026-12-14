@@ -426,3 +426,17 @@ def test_listing_reply_skips_the_model_when_no_highlight_can_improve_it():
     assert result is None and not calls
     assert commerce["answer_generation"]["status"] == "skipped"
     assert commerce["reply"] == "Original grounded result"
+
+
+def test_rejects_a_reply_that_repeats_an_earlier_complaint():
+    state, value = recommendation()
+    complaint = "Why are you still showing the same products again?"
+    chat, calls = fake_chat([sentence("You asked " + complaint, "p1")])
+    asyncio.run(
+        natural_answer(
+            chat, state, "Show different options", value, [{"role": "user", "content": complaint}]
+        )
+    )
+    assert value["reply"] == "Original grounded result"
+    assert value["answer_generation"]["failure_stage"] == "evidence_validation"
+    assert len(calls) == 1

@@ -20,12 +20,34 @@ from app.config import Settings
 from app.inference_usage import aggregate_usage
 from app.sales_assistant import sales_turn
 from app.sales_requests import SalesMessage
+from app.sales_results import latest_saved
 from app.sales_sequence import (
     ask_comparison_reference,
     comparison_reference,
     parse_search_sequence,
     prepare_sequence_commit,
 )
+
+
+def portal_context(store, record, body):
+    defaults = store.shopping_defaults(record["owner_id"])
+    context = body.result_context
+    if context:
+        with store.connect() as db:
+            reset, _ = latest_saved(db, record["id"], "reset")
+            turn, batch = latest_saved(db, record["id"], "batch", reset or 0)
+        known = {p["product_id"] for p in batch.get("products", [])}
+        if (
+            turn != context.turn_id
+            or not set(
+                context.marked
+                + context.failed_images
+                + ([context.viewed] if context.viewed else [])
+            )
+            <= known
+        ):
+            context = None
+    return defaults, context
 
 
 def portal_shopping_turn(store, database_url, user, record, body, identity, search, handler):
@@ -55,6 +77,10 @@ class ConversationService:
     ) -> dict:
         record = await self.state.db_call(self.state.store.check_owner, key, user_id)
         if record["mode"] == "commerce":
+            if portal:
+                record["defaults"], record["result_context"] = await self.state.db_call(
+                    portal_context, self.state.store, record, body
+                )
             if body.cart_variants is None:
                 policy, search = split_policy_and_search(body.message)
                 sequence = (

@@ -22,7 +22,18 @@ class CartVariantSelection(BaseModel):
     choices: dict[ProductID, VariantSKU] = Field(min_length=1, max_length=MAX_TURN_ITEMS)
 
 
+class ResultContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    turn_id: int = Field(strict=True, ge=1)
+    marked: list[ProductID] = Field(default_factory=list, max_length=5)
+    failed_images: list[ProductID] = Field(default_factory=list, max_length=100)
+    viewed: ProductID | None = None
+
+
 class SalesMessage(ChatRequest):
+    result_context: ResultContext | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Preserve existing request hashes for retries created before variants were introduced.
     cart_variants: CartVariantSelection | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -37,6 +48,8 @@ class SalesAction:
     kind: Literal[
         "shortlist",
         "compare",
+        "compare_marked",
+        "add_batch",
         "add",
         "compare_and_add",
         "compare_and_save",
@@ -103,6 +116,18 @@ def sales_action(message, has_variant_selection):
     text = re.sub(r"^(?:(?:please|can you|could you|would you)\s*[, ]\s*)+", "", text)
     text = re.sub(r"\s*,?\s+please$", "", text)
     text = re.sub(r"\b(\d+)\s+(st|nd|rd|th)\b", r"\1\2", text)
+    if re.fullmatch(
+        r"(?:compare|show (?:me )?the difference between) [^!?]*(?:marked|selected|checked|ticked|chosen|picked)\b.*|i (?:marked|selected|checked|ticked) .+",
+        text,
+    ):
+        return SalesAction("compare_marked", text)
+    if batch := re.fullmatch(
+        rf"(?:add|put|place) all (?:the |these |those )?({NUMBER}) (?:products|items|options|results) (?:to|in|into) (?:my |the )?(?:shopping )?cart",
+        text,
+    ):
+        return SalesAction(
+            "add_batch", position=int(batch[1]) if batch[1].isdigit() else NUMBERS[batch[1]]
+        )
     if re.fullmatch(
         r"(?:sort|order|rank)(?: (?:them|these|the (?:options|results|products)))? "
         r"(?:by|from) (?:highest |best |top )?(?:customer )?(?:ratings?|stars?)(?: (?:first|highest first|high to low))?",

@@ -1,0 +1,229 @@
+"""Portal journeys for dialogue, opt-in defaults and UI references."""
+
+import pytest
+from support.portal import conversation, make_tester, send_portal_message
+from test_dec11_shopping_regressions import tee
+
+from app.commerce_dialogue import clean_concerns
+from app.commerce_models import Concern, ShoppingState, ShoppingTask
+from app.product_search import ProductSearch
+from app.shopper_profile import profile_command
+
+
+@pytest.fixture
+def shop(monkeypatch, request):
+    monkeypatch.setenv("COMMERCE_SALES_SHORTLISTS", "1")
+    portal = request.getfixturevalue("portal")
+    client, store, _, _ = portal
+    uid, user = make_tester(portal, grants=["clothing", "beauty"])
+    rows = [
+        tee(i, 10 + i, 4)
+        | {"image_urls": ["https://example.org/photo.jpg"], "title": f"Men's long sleeve shirt {i}"}
+        for i in range(1, 5)
+    ]
+    calls = []
+
+    def search(self, query):
+        calls.append(query)
+        return {
+            "results": [p for p in rows if p["product_id"] not in query.filters.exclude_product_ids]
+            if query.product_goal
+            not in {"blanket", "handkerchiefs", "cotton made towels", "girls saree"}
+            else [],
+            "query": query.query,
+            "filters_applied": query.filters.model_dump(mode="json"),
+        }
+
+    monkeypatch.setattr(ProductSearch, "search", search)
+
+    def load(_, ids):
+        return {p["product_id"]: ("clothing", p) for p in rows if p["product_id"] in ids}
+
+    monkeypatch.setattr("app.sales_cart.load_shop_products", load)
+    monkeypatch.setattr("app.portal_shop.load_shop_products", load)
+
+    def new(headers=user):
+        cid = conversation(client, headers, "clothing").json()["id"]
+
+        def send(text, **data):
+            response = send_portal_message(client, cid, headers, text, **data)
+            assert response.status_code == 200, response.text
+            result = response.json()
+            assert not result["commerce"].get("validation_recovered"), result
+            return result["commerce"] | {"turn": result["message_id"]}
+
+        return send
+
+    return new, store, uid, calls, portal
+
+
+def test_continuous_dialogue(shop):
+    new, store, uid, calls, _ = shop
+    send = new()
+    first = send("hey buddy do you have socks")
+    ids = [p["product_id"] for p in first["products"]]
+    assert ids
+    issue = send(
+        "there is no images in any of it .. why?",
+        result_context={"turn_id": first["turn"], "failed_images": ids},
+    )
+    assert "4 failed" in issue["reply"]
+    assert send("I mean the recently shown socks")["dialogue_act"] == "photo_problem"
+    assert len(calls) == 1
+    assert not send("do you have blanket ?")["products"]
+    assert send("give me full sleeve man shirst ")["products"]
+    assert calls[-1].product_goal == "full sleeve man shirt"
+    assert calls[-1].filters.attributes["department"] == "mens"
+    assert not send("can I have some hankys ?")["products"]
+    assert not send("give me some cotton made towels..")["products"]
+    assert calls[-1].filters.attributes["material"] == "cotton"
+    assert send("i need some attractive cloths for a big party")["products"]
+    assert not send("why you are showing girls cloth to me.. do you guess that i am girl ?")[
+        "products"
+    ]
+    assert send("I am a man.. In 40s")["products"]
+    assert calls[-1].filters.attributes["department"] == "mens"
+    assert "why" not in calls[-1].query
+    assert not store.shopping_defaults(uid)
+    assert not send("shows girls sarre.. ")["products"]
+    assert "party" not in calls[-1].query
+    assert send('why you are still clinging to the party" come out of that.. ')["shopping_reset"]
+    n = len(calls)
+    for prompt in [
+        "buddy.. I want to you keep in mind that I am male for 40 years.. Just further you can show me products only suitable to me.. Is that fine ?",
+        "stop keep on showing the products.. i just want to simply talk to you..",
+        "i love you...",
+        "I hate you man…",
+        "can you add all the 4 products to my cart ?",
+    ]:
+        result = send(prompt)
+        assert not result["products"] and "party" not in result["reply"]
+    assert store.shopping_defaults(uid) == {"department": "mens", "age_group": "40s"}
+    result = send("i am 40 years man with dry skin.. do you have something…")
+    assert result["handoff"]["targets"][0]["storefront_id"] == "beauty"
+    assert len(calls) == n
+
+
+def test_profile_isolation_overrides_and_removal(shop):
+    new, store, uid, calls, portal = shop
+    send = new()
+    send("Remember I'm a woman and my size is M")
+    send("Remember I prefer cotton")
+    assert store.shopping_defaults(uid) == {
+        "department": "womens",
+        "size": "M",
+        "material": "cotton",
+    }
+    new()("show me shirts")
+    assert calls[-1].filters.attributes == store.shopping_defaults(uid)
+    new()("show me mens shirts")
+    assert calls[-1].filters.attributes == {"department": "mens"}
+    _, other = make_tester(portal, name="another", grants=["clothing"])
+    new(other)("show me shirts")
+    assert not calls[-1].filters.attributes
+    send("change my size to L")
+    assert store.shopping_defaults(uid)["size"] == "L"
+    send("forget my size")
+    assert "size" not in store.shopping_defaults(uid)
+    send("forget my profile")
+    assert not store.shopping_defaults(uid)
+
+
+def test_marked_comparison_and_cart(shop):
+    new, _, _, _, portal = shop
+    send = new()
+    batch = send("show me shirts")
+    ids = [p["product_id"] for p in batch["products"]]
+    ask = "compare the products that i marked to compare.."
+    for marked in [[], ids[:1], ids[:1] * 2, [*ids[:1], "amazon:B000000009"]]:
+        assert (
+            send(ask, result_context={"turn_id": batch["turn"], "marked": marked})["action"]
+            == "clarify"
+        )
+    assert (
+        send(ask, result_context={"turn_id": batch["turn"] + 1, "marked": ids})["action"]
+        == "clarify"
+    )
+    for marked in [ids[1:], ids]:
+        result = send(ask, result_context={"turn_id": batch["turn"], "marked": marked})
+        assert result["sales_compared"] == marked
+    result = send("can you add all the 4 products to my cart ?")
+    assert result["action"] == "basket"
+    assert {p["product_id"] for p in result["basket_items"]} == set(ids)
+    with portal[1].connect() as db:
+        assert db.execute("select count(*) from portal_shop_items where sku!=''").fetchone()[0] == 4
+    assert send("add all 3 items to my cart")["action"] == "clarify"
+
+
+def test_reaction_requires_grounded_subject(shop):
+    new, _, _, calls, _ = shop
+    send = new()
+    batch = send("show me shirts")
+    first = batch["products"][0]["product_id"]
+    assert send("I hate you man")["dialogue_act"] == "frustration"
+    assert send("The shirt looks good")["action"] == "clarify"
+    result = send(
+        "This shirt looks good", result_context={"turn_id": batch["turn"], "viewed": first}
+    )
+    assert result["preferences"]["tasks"][0]["feedback"][-1]["product_ids"] == [first]
+    negative = send("I hate this shirt")
+    assert negative["preferences"]["tasks"][0]["feedback"][-1]["sentiment"] == "dislike"
+    assert len(calls) == 1
+
+
+def test_old_complaint_is_not_retrieved_again():
+    needs = [
+        Concern(value=text, evidence=text)
+        for text in ["soft", "why are you showing girls clothing?"]
+    ]
+    task = ShoppingTask(id=1, query="shirts", need="; ".join(n.value for n in needs), needs=needs)
+    state = ShoppingState(tasks=[task])
+    clean_concerns(state)
+    assert task.need == "soft"
+    for message in [
+        "I'm a man",
+        "Don't remember I am a man",
+        "Remember a gift for my wife",
+        "I love you",
+    ]:
+        assert not profile_command(message)
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("Please pause the suggestions.", "pause"),
+        ("I just want to chat", "pause"),
+        ("Let's change the subject", "leave_topic"),
+        ("Why aren't the pictures loading?", "photo_problem"),
+        ("I appreciate you!", "appreciation"),
+        ("You never listen to me.", "frustration"),
+        ("I love your shirts", None),
+        ("I hate the third option", None),
+        ("I like you but show me jackets", None),
+        ("Show only shirts with photos", None),
+    ],
+)
+def test_distinguish_the_listener_from_products(message, expected):
+    from app.commerce_dialogue import classify
+
+    assert classify(ShoppingState(), message) == expected
+
+
+def test_planner_can_propose_a_conversation_but_not_mutate_the_brief():
+    from app.commerce_dialogue import dialogue_decision
+    from app.commerce_errors import IntentError
+    from app.commerce_models import Change, IntentPlan
+
+    message = "Why do you keep missing my point?"
+    plan = IntentPlan(
+        intent="smalltalk",
+        scope="smalltalk",
+        dialogue_act="frustration",
+        evidence=message,
+        recommendation_requested=False,
+    )
+    assert dialogue_decision(ShoppingState(), plan, message) == "frustration"
+    plan.changes = [Change(field="need", value=message, evidence=message)]
+    with pytest.raises(IntentError):
+        dialogue_decision(ShoppingState(), plan, message)

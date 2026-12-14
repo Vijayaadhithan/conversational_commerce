@@ -52,6 +52,7 @@ from app.search_models import (
     ProductSearchRequest,
 )
 from app.search_normalization import normalize_search
+from app.shopper_profile import describe
 
 
 def _inspection_reply(state, task, plan, message, selected, evaluation):
@@ -261,6 +262,19 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             "query_size",
         )
     product_goal = task.query
+    if state.storefront_id == "clothing":
+        sleeve = re.search(r"\b(?:full|long|short)[ -]sleeves?d?\b", task.need, re.I)
+        if (
+            sleeve
+            and not negated(sleeve[0], task.need)
+            and not re.search(r"\bsleeve", product_goal, re.I)
+        ):
+            product_goal += " " + sleeve[0]
+        if plan.intent == "similar" or keep_similarity:
+            if re.search(r"\b(?:pants|trousers|leggings)\b", query, re.I) and not re.search(
+                r"\b(?:pants|trousers|leggings)\b", product_goal, re.I
+            ):
+                product_goal += " pants"
     moisturizing_use = state.storefront_id == "clothing" and re.search(
         r"\bmoisturi[sz]ing\b", task.need, re.I
     )
@@ -413,6 +427,10 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             reply += f"\nI can show up to {limit} in this batch. Ask for more to continue."
         elif requested and len(products) < requested:
             reply += f"\nThis search returned {len(products)} of the {requested} you requested."
+    if response.get("shopping_defaults"):
+        reply += (
+            "\nI used your saved preferences for " + describe(response["shopping_defaults"]) + "."
+        )
     if correction:
         reply = "I checked the snow footwear again. " + reply
     elif state.storefront_id and re.search(r"\bi (?:said|asked for|told you)\b", message, re.I):

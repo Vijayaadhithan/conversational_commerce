@@ -37,6 +37,30 @@ def audit(db, actor, action, subject, details=None):
 
 
 class PortalStore:
+    def shopping_defaults(self, owner):
+        with self.connect() as db:
+            return dict(
+                db.execute(
+                    "SELECT field,value FROM portal_shopping_defaults WHERE user_id=?", (owner,)
+                )
+            )
+
+    def update_defaults(self, db, owner, command):
+        action, fields = command
+        if action == "clear":
+            db.execute("DELETE FROM portal_shopping_defaults WHERE user_id=?", (owner,))
+        for field, value in fields.items():
+            if value is None:
+                db.execute(
+                    "DELETE FROM portal_shopping_defaults WHERE user_id=? AND field=?",
+                    (owner, field),
+                )
+            else:
+                db.execute(
+                    "INSERT OR REPLACE INTO portal_shopping_defaults VALUES (?,?,?)",
+                    (owner, field, value),
+                )
+
     def initialize_portal(self):
         with self.connect() as db:
             db.executescript("""
@@ -45,6 +69,9 @@ class PortalStore:
                     password_hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
                     deleted INTEGER NOT NULL DEFAULT 0, must_change_password INTEGER NOT NULL DEFAULT 1,
                     created_at REAL NOT NULL, last_login REAL);
+                CREATE TABLE IF NOT EXISTS portal_shopping_defaults (
+                    user_id TEXT NOT NULL REFERENCES portal_accounts(user_id),
+                    field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(user_id,field));
                 CREATE TABLE IF NOT EXISTS portal_grants (
                     user_id TEXT NOT NULL REFERENCES portal_accounts(user_id),
                     storefront TEXT NOT NULL, PRIMARY KEY(user_id,storefront));
@@ -292,6 +319,7 @@ class PortalStore:
             if not enabled or delete or role != old["role"]:
                 db.execute("DELETE FROM portal_sessions WHERE user_id=?", (uid,))
             if delete:
+                db.execute("DELETE FROM portal_shopping_defaults WHERE user_id=?", (uid,))
                 db.execute("DELETE FROM portal_shop_items WHERE user_id=?", (uid,))
                 db.execute("DELETE FROM portal_shop_events WHERE user_id=?", (uid,))
                 db.execute("UPDATE portal_accounts SET password_hash='' WHERE user_id=?", (uid,))

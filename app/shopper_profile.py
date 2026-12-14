@@ -1,0 +1,157 @@
+"""Opt-in, account-scoped shopping defaults. Never store free-form instructions."""
+
+import re
+
+from app.commerce_recipients import recipient_evidence
+from app.commerce_text import normalized
+from app.search_models import ProductFilters
+
+FIELDS = {
+    "department": r"department|gender",
+    "age_group": r"age(?: group)?",
+    "size": r"(?:shirt |clothing )?size",
+    "color": r"(?:favou?rite )?colou?r",
+    "material": r"(?:preferred )?(?:fabric|material)",
+}
+SAVE = re.compile(
+    r"\b(?:remember|keep in mind|save my|always use|from now on|update my|change my)\b"
+)
+OTHER = re.compile(
+    r"\b(?:gift|present|for (?:my|our|a friend|someone|another)|wife|husband|son|daughter|sister|brother|unisex|children|kids?|bab(?:y|ies))\b"
+)
+LABEL = {"mens": "men’s", "womens": "women’s"}
+
+
+def profile_command(message):
+    text = normalized(message).strip(" .!?")
+    if re.fullmatch(
+        r"(?:what (?:do you remember about me|are my saved preferences)|show my (?:profile|saved preferences))",
+        text,
+    ):
+        return "read", {}
+    forget = re.fullmatch(
+        r"(?:please )?(?:forget|clear|delete|remove) (?:all )?(?:my )?(?:saved )?(.+)", text
+    )
+    if forget:
+        if forget[1] in {
+            "profile",
+            "shopping profile",
+            "personal preferences",
+            "preferences",
+            "saved preferences",
+        }:
+            return "clear", {}
+        for key, pattern in FIELDS.items():
+            if re.fullmatch(pattern, forget[1]):
+                return "forget", {key: None}
+    if (
+        not SAVE.search(text)
+        or re.search(
+            r"\b(?:not|never|don.t|do not|can.t|ignore|instead of|forget|if|unless)\b", text
+        )
+        or OTHER.search(text)
+        or re.search(
+            r"\b(?:do you remember|did you remember|can you recall|he is|she is|about him|about her)\b",
+            text,
+        )
+    ):
+        return None
+    values = {}
+    recipient = recipient_evidence(text)
+    if (
+        recipient
+        and recipient[1] in LABEL
+        and re.search(
+            r"\b(?:i am|i.m|im|my (?:gender|department) is|i (?:prefer|wear)|always use)\b", text
+        )
+    ):
+        values["department"] = recipient[1]
+    age = re.search(
+        r"\b(?:i am|i.m|age is|in my) (?:a |an )?(?:male |female |man |woman )?(?:for )?([2-9]\d)(?:s\b| years?\b|[- ]year[- ]old\b|$)",
+        text,
+    )
+    if not age and "department" in values:
+        age = re.search(r"\bin ([2-9]0)s\b", text)
+    if age:
+        values["age_group"] = age[1][0] + "0s"
+    size = re.search(
+        r"\b(?:my (?:shirt |clothing )?size (?:is |to )?|i wear (?:size )?|always use size )(xxs|xs|s|m|l|xl|xxl|[23]xl|small|medium|large)\b",
+        text,
+    )
+    if size:
+        values["size"] = size[1].upper()
+    for key, options in (
+        ("color", "black|white|blue|red|green|pink|grey|gray|brown|navy|purple|beige|yellow"),
+        ("material", "cotton|linen|wool|silk|denim|polyester"),
+    ):
+        choice = re.search(
+            r"\b(?:i (?:like|prefer|love)|always use|my (?:favou?rite )?(?:colou?r|material|fabric) (?:is|to)) ("
+            + options
+            + r")\b",
+            text,
+        )
+        if choice:
+            values[key] = choice[1]
+    return ("save", values) if values else None
+
+
+def describe(values):
+    descriptions = {
+        "department": lambda v: LABEL.get(v, v) + " styles",
+        "age_group": lambda v: "your age group (" + v + ")",
+        "size": lambda v: "size " + v,
+        "color": str,
+        "material": str,
+    }
+    return ", ".join(descriptions[key](value) for key, value in values.items())
+
+
+def profile_reply(command, profile):
+    action, fields = command
+    if action == "read":
+        return (
+            "Your saved shopping defaults are " + describe(profile) + "."
+            if profile
+            else "You have no saved shopping defaults yet."
+        )
+    if action == "clear":
+        return "I’ve cleared your saved shopping defaults. Previous chat messages are still in your history."
+    if action == "forget":
+        return f"I’ve removed your saved {next(iter(fields)).replace('_', ' ')} preference."
+    return (
+        "I’ll remember "
+        + describe(fields)
+        + " for future chats. You can ask me to change or forget these preferences anytime."
+    )
+
+
+def apply_defaults(request, profile, message, task):
+    scope = request.filters.storefront_id
+    if not profile or scope not in {"clothing", "footwear"}:
+        return request
+    context = " ".join([message, request.product_goal, task.recipient if task else ""])
+    if (
+        OTHER.search(normalized(context))
+        or (task and task.recipient)
+        or recipient_evidence(context)
+    ):
+        return request
+    filters = request.filters.model_dump()
+    attrs = filters["attributes"]
+    if "department" in attrs:
+        return request
+    for field in ("department", "size", "color", "material"):
+        if (
+            field not in profile
+            or field in attrs
+            or (scope != "clothing" and field != "department")
+        ):
+            continue
+        if re.search(
+            r"\b(?:any|no|ignore|remove|without) (?:my )?(?:saved )?(?:" + FIELDS[field] + r")\b",
+            context,
+            re.I,
+        ):
+            continue
+        attrs[field] = profile[field]
+    return request.model_copy(update={"filters": ProductFilters.model_validate(filters)})

@@ -78,6 +78,12 @@ class SearchInterpretation(BaseModel):
 class IntentPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: Literal["shopping", "smalltalk", "off_topic", "unclear"] | None = None
+    dialogue_act: (
+        Literal[
+            "social", "frustration", "appreciation", "photo_problem", "pause", "audience_question"
+        ]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
     requested_storefront: StorefrontID | None = None
     intent: Literal[
         "search",
@@ -169,6 +175,8 @@ class PendingSearch(BaseModel):
 class ShoppingState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: Literal[1] = 1
+    browsing_paused: bool = Field(default=False, exclude_if=lambda value: not value)
+    last_dialogue_act: str = Field(default="", exclude_if=lambda value: not value)
     storefront_id: StorefrontID | None = None
     tasks: list[ShoppingTask] = Field(default_factory=list, max_length=ACTIVE_TASK_LIMIT)
     archived_tasks: list[ShoppingTask] = Field(

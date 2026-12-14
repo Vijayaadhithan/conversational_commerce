@@ -203,6 +203,11 @@ def product_goal_sql(goal):
         return " AND " + " AND ".join(conditions), values
     snow_use = snow_footwear(goal)
     rules = [
+        (r"\bsocks?\b", r"\msocks?\M"),
+        (r"\b(?:sarees?|saris?)\b", r"\m(sarees?|saris?)\M"),
+        (r"\bhandkerchiefs?\b", r"\m(handkerchiefs?|hankies|hankys?)\M"),
+        (r"\bblankets?\b", r"\mblankets?\M"),
+        (r"\btowels?\b", r"\mtowels?\M"),
         (r"\brazor blades?\b", r"\m(blades?|cartridges?|refills?)\M"),
         (r"\blipsticks?\b", r"\mlipsticks?\M"),
         (
@@ -242,6 +247,44 @@ def product_goal_sql(goal):
             clauses.append(identity + " ~* %s")
             values.append(pattern)
             break
+    # Exclude garments that merely include or reference a requested accessory.
+    for item, unrelated in (
+        (
+            r"\bblankets?\b",
+            r"\m(ponchos?|shawls?|scarves|scarfs?|hoodies?|coats?|cloaks?|pants?|wraps?|sweaters?|jackets?)\M",
+        ),
+        (r"\bhandkerchiefs?\b", r"\m(shirts?|ties?|suits?|blazers?|dresses)\M"),
+        (r"\btowels?\b", r"\m(shirts?|caps?|robes?|holders?|racks?|cabinets?)\M"),
+    ):
+        if re.search(item, goal, re.I):
+            clauses.append("p.title !~* %s")
+            values.append(unrelated)
+    if re.search(r"\bsocks?\b", goal, re.I):
+        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\msocks?\M",
+                r"\m(heel cups?|insoles?|sock aids?|sock clips?|sock organizers?|sock holders?)\M",
+            ]
+        )
+    if re.search(r"\b(?:sarees?|saris?)\b", goal, re.I):
+        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\m(sarees?|saris?)\M",
+                r"\m(petticoats?|shapewear|covers?|pins?|skirts?|blouses? for (sarees?|saris?)|choli|ready[ -]made blouses?)\M",
+            ]
+        )
+    if re.search(
+        r"\b(?:shirts?|tops?|dresses|dress|blouses?|tees?|jackets?|sweaters?)\b", goal, re.I
+    ):
+        long = r"\m(long|full)[ -]?sleeve[sd]?\M"
+        short = r"\m(short|half|cap)[ -]?sleeve[sd]?\M"
+        for desired, conflict in ((long, short), (short, long)):
+            if re.search(desired.replace(r"\m", r"\b").replace(r"\M", r"\b"), goal, re.I):
+                clauses.extend([identity + " ~* %s", identity + " !~* %s"])
+                values.extend([desired, conflict + r"|\m(sleeveless|tank tops?|3/4 sleeves?)\M"])
+                break
     open_footwear = r"(?:flip[ -]?flops?|thong sandals?|sandals?|slides?|slippers?)"
     if re.search(r"\b(?:shoes?|sneakers?)\b", goal, re.I) and not re.search(
         rf"\b{open_footwear}\b", goal, re.I

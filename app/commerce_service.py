@@ -14,6 +14,7 @@ from starlette.datastructures import State
 from app.catalog import CatalogError
 from app.chat_service import ChatService
 from app.commerce_answer import natural_answer, select_listing_highlight
+from app.commerce_dialogue import clean_concerns, dialogue_decision, dialogue_turn, prepare_dialogue
 from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
 from app.commerce_goals import DROP_MOISTURIZING, TOP_RATED_CLOTHING
@@ -35,6 +36,7 @@ from app.commerce_text import unseen_products_requested
 from app.config import Settings
 from app.inference_usage import aggregate_usage
 from app.search_models import MAX_EXCLUDED_PRODUCTS, ProductFilters
+from app.shopper_profile import apply_defaults
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +70,13 @@ class CommerceTurnService:
             key = record["id"]
             state = shopping_state_for(record)
             dialogue = await self.state.db_call(self.state.store.shopping_dialogue, key, True)
+        clean_concerns(state)
         previous_state = state
+        defaults = record.get("defaults", {})
+        command = direct_reply = None
+        if state.storefront_id and not (validated_plan or policy_reply or prepare_commit):
+            command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
+
         offer = dialogue[-1].get("offered_filter_removal") if dialogue else None
         if (
             offer
@@ -164,7 +172,7 @@ class CommerceTurnService:
             message = restart
             state = ShoppingState(storefront_id=state.storefront_id, turns=state.turns)
             dialogue = []
-        elif focused := focused_catalog_request(state, message):
+        elif not validated_plan and (focused := focused_catalog_request(state, message)):
             original_message = original_message or message
             message = focused
         repair_reason, inference, result = "", [], {}
@@ -202,11 +210,29 @@ class CommerceTurnService:
                         fields["demo_in_stock"] = True
                     filters = ProductFilters.model_validate(fields)
                     request = request.model_copy(update={"filters": filters})
+                original_attributes = request.filters.attributes
+                request = apply_defaults(
+                    request,
+                    defaults,
+                    message,
+                    state.active()
+                    if state.active() and state.active().query == request.product_goal
+                    else None,
+                )
                 search_calls += 1
                 if progress:
                     progress("Finding products that match your preferences…")
                 with timings.measure("search_seconds"):
                     searched = self.state.product_search.search(request)
+                applied = {
+                    k: v
+                    for k, v in request.filters.attributes.items()
+                    if k not in original_attributes
+                }
+                if applied:
+                    searched = {**searched, "shopping_defaults": applied}
+                    if searched.get("available_relaxation") in applied:
+                        searched.pop("available_relaxation")
                 accumulate_search_stages(search_stages, searched)
                 return searched
 
@@ -222,6 +248,18 @@ class CommerceTurnService:
                                 state, message, repair_reason, dialogue=dialogue
                             )
                 inference.append(result)
+                if direct_reply:
+                    commerce = direct_reply
+                    break
+                if state.storefront_id and not (policy_reply or prepare_commit):
+                    if act := dialogue_decision(state, plan, message):
+                        commerce = dialogue_turn(state, act)
+                        plan = IntentPlan(
+                            intent=commerce["action"],
+                            evidence=message[:500],
+                            recommendation_requested=False,
+                        )
+                        break
                 scoped = scope_reply(state, plan, message)
                 if scoped:
                     state, commerce = scoped
@@ -282,6 +320,10 @@ class CommerceTurnService:
                 ) from exc
             state = next_state
             break
+        if not commerce.get("dialogue_act"):
+            state.last_dialogue_act = ""
+            if commerce["action"] in {"recommend", "multi"}:
+                state.browsing_paused = False
         if restart:
             if (
                 commerce.get("validation_recovered")
@@ -309,7 +351,9 @@ class CommerceTurnService:
         products_ready = timings.elapsed() if commerce.get("products") else None
         if unseen or policy_reply or prepare_commit:
             commerce.pop("offered_filter_removal", None)
-        if commerce.get("offered_filter_removal"):
+        if commerce.get("dialogue_act") or commerce["action"] == "handoff":
+            route = {"mode": "fast", "reason": commerce.get("dialogue_act", "storefront_handoff")}
+        elif commerce.get("offered_filter_removal"):
             route = {"mode": "fast", "reason": "verified_alternative"}
         elif commerce.get("planner_outcome") == "deadline":
             route = {"mode": "fast", "reason": "planner_deadline"}
@@ -392,6 +436,8 @@ class CommerceTurnService:
         }
 
         def finish(db):
+            if command:
+                self.state.store.update_defaults(db, record["owner_id"], command)
             if commit_action:
                 commit_action(db)
             if policy_reply:
@@ -411,7 +457,7 @@ class CommerceTurnService:
                 record["state_version"],
                 identity,
                 response,
-                **({"before_persist": finish} if commit_action or policy_reply else {}),
+                **({"before_persist": finish} if commit_action or policy_reply or command else {}),
             )
         for stage, seconds in timings.seconds.items():
             self.state.metrics.increment("turn_" + stage + "_total", seconds)

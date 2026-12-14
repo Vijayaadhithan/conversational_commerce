@@ -357,6 +357,51 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         reset_id, _ = latest_saved(db, cid, "reset")
         latest_id, latest = latest_saved(db, cid, "catalog", reset_id or 0)
         shortlist_id, shortlist = latest_saved(db, cid, "shortlist", reset_id or 0)
+        if action.kind == "compare_marked":
+            if (
+                action.subject.startswith("i ")
+                and not last.get("awaiting_marks")
+                and not body.result_context
+            ):
+                return None
+            batch_id, batch = latest_saved(db, cid, "batch", reset_id or 0)
+            context = body.result_context
+            marked = context.marked if context and context.turn_id == batch_id else []
+            by_id = {p["product_id"]: p for p in batch.get("products", [])}
+            if not (
+                2 <= len(marked) <= 5
+                and len(marked) == len(set(marked))
+                and set(marked) <= by_id.keys()
+            ):
+                return shopping_response(
+                    store,
+                    db,
+                    record,
+                    body,
+                    identity,
+                    "I can’t see two current selections yet. Tick Compare on 2 to 5 results, or give me their option numbers."
+                    if not last.get("awaiting_marks")
+                    else "The checkmarks haven’t reached this chat. Which option numbers should I use?",
+                    awaiting_marks=True,
+                )
+            selected = [by_id[k] for k in marked]
+            reply = (
+                decision_reply(selected, "price")
+                if all(price_in_usd(p) is not None for p in selected)
+                else "Here are the selected listings side by side. Some prices are unavailable."
+            )
+            return shopping_response(
+                store,
+                db,
+                record,
+                body,
+                identity,
+                reply,
+                action="compare",
+                products=selected,
+                sales_compared=marked,
+                sales_comparison_result=batch_id,
+            )
         if action.kind == "explain_filter":
             _, batch = latest_saved(db, cid, "batch", reset_id or 0)
             groups = product_groups(batch)
@@ -462,6 +507,28 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             size = pending.get("size", "")
             criterion = pending.get("criterion", "price")
 
+        elif action.kind == "add_batch":
+            result_id, batch = latest_saved(db, cid, "batch", reset_id or 0)
+            ids = [p["product_id"] for p in batch.get("products", [])]
+            if last.get("sales_comparison_result") == result_id and last.get("sales_compared"):
+                ids = last["sales_compared"]
+            if (
+                not result_id
+                or not 1 <= len(ids) <= MAX_TURN_ITEMS
+                or len(set(ids)) != len(ids)
+                or len(ids) != action.position
+                or (body.result_context and body.result_context.turn_id != result_id)
+                or last.get("action") not in {"recommend", "multi", "compare"}
+            ):
+                return shopping_response(
+                    store,
+                    db,
+                    record,
+                    body,
+                    identity,
+                    "I can’t match that count to an active list. Please select the items or give their option numbers. Your cart hasn’t changed.",
+                )
+            choices, compared = {}, []
         elif action.kind == "shortlist":
             if selections := shortlisted_groups(latest, action.counts):
                 return make_shortlist(store, db, record, body, identity, selections)
