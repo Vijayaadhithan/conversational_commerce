@@ -4,6 +4,7 @@ import re
 
 from app.commerce_models import ShoppingState
 from app.commerce_preferences import SKIN_CONCERN, SKIN_PROFILE
+from app.search_normalization import display_goal
 
 
 def question(state, text, kind="general"):
@@ -106,6 +107,24 @@ def no_results_reply(task, more=False, *, message=""):
             f"{bundle['value']} and meets your requirements. Would you like me to look for the items separately?"
         )
     named_reference = task.sources.get("query", {}).get("similar_to")
+    if task.filters.storefront_id == "clothing" and not more and not named_reference:
+        goal = display_goal(task)
+        if re.fullmatch(
+            r"(?:blankets?|handkerchiefs?|(?:cotton )?towels?|(?:girls’ )?sarees?|saris?)",
+            goal,
+            re.I,
+        ):
+            if goal.lower() in {
+                "blanket",
+                "handkerchief",
+                "towel",
+                "saree",
+                "sari",
+                "cotton towel",
+                "girls’ saree",
+            }:
+                goal += "s"
+            return f"Sorry, I couldn’t find any matching {goal} in our clothing collection."
     listings = (
         f"listings similar to {named_reference}" if named_reference else f"{task.query} listings"
     )

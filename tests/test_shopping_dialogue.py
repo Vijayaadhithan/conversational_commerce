@@ -71,10 +71,12 @@ def test_continuous_dialogue(shop):
     assert send("I mean the recently shown socks")["dialogue_act"] == "photo_problem"
     assert len(calls) == 1
     assert not send("do you have blanket ?")["products"]
-    assert send("give me full sleeve man shirst ")["products"]
+    shirts = send("give me full sleeve man shirst ")
+    assert shirts["products"] and "long-sleeved shirts" in shirts["reply"]
     assert calls[-1].product_goal == "full sleeve man shirt"
     assert calls[-1].filters.attributes["department"] == "mens"
-    assert not send("can I have some hankys ?")["products"]
+    hankies = send("can I have some hankys ?")
+    assert not hankies["products"] and "handkerchiefs" in hankies["reply"]
     assert not send("give me some cotton made towels..")["products"]
     assert calls[-1].filters.attributes["material"] == "cotton"
     assert send("i need some attractive cloths for a big party")["products"]

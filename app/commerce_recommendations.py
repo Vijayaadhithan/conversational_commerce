@@ -44,6 +44,7 @@ from app.commerce_text import (
     requested_product_count,
 )
 from app.demo_inventory import inventory_question, inventory_reply
+from app.listing_quality import title_product_type
 from app.sales_decision import listing_rating
 from app.search_models import (
     MAX_EXCLUDED_BRANDS,
@@ -104,6 +105,8 @@ def _inspection_reply(state, task, plan, message, selected, evaluation):
 
 def recommend_or_inspect(state, plan, message, old_pending, search, *, correction=False):
     task = state.active()
+    if state.storefront_id:
+        task.filters.storefront_id = state.storefront_id
     if plan.intent in {"details", "compare", "similar", "answer"}:
         selected = resolved_products(task, message)
         evaluation = len(selected) == 1 and asks_what_is_better(message)
@@ -271,10 +274,12 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         ):
             product_goal += " " + sleeve[0]
         if plan.intent == "similar" or keep_similarity:
-            if re.search(r"\b(?:pants|trousers|leggings)\b", query, re.I) and not re.search(
-                r"\b(?:pants|trousers|leggings)\b", product_goal, re.I
-            ):
-                product_goal += " pants"
+            if re.search(r"\b(?:cloths|clothing|clothes|apparel|attire)\b", product_goal, re.I):
+                kind = title_product_type(query, "apparel")
+                if re.search(r"\b(?:pants|trousers|leggings)\b", query, re.I):
+                    kind = "pants"
+                if kind:
+                    product_goal += " " + kind
     moisturizing_use = state.storefront_id == "clothing" and re.search(
         r"\bmoisturi[sz]ing\b", task.need, re.I
     )

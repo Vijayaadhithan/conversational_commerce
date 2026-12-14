@@ -385,6 +385,22 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     awaiting_marks=True,
                 )
             selected = [by_id[k] for k in marked]
+            if (
+                last.get("sales_compared") == marked
+                and last.get("sales_comparison_result") == batch_id
+                and action.subject.startswith("i ")
+            ):
+                return shopping_response(
+                    store,
+                    db,
+                    record,
+                    body,
+                    identity,
+                    f"Yes, I can see the {len(marked)} items you marked. Which detail would you like to compare more closely?",
+                    action="answer",
+                    sales_compared=marked,
+                    sales_comparison_result=batch_id,
+                )
             reply = (
                 decision_reply(selected, "price")
                 if all(price_in_usd(p) is not None for p in selected)

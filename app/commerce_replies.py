@@ -8,6 +8,7 @@ from app.commerce_goals import OFFICE_USE, TOP_RATED_CLOTHING
 from app.commerce_text import budget_overrides
 from app.listing_explanations import concern_evidence, concern_reasons
 from app.portal_shop import price_in_usd
+from app.search_normalization import display_goal
 
 FORMAL_STYLE = re.compile(
     r"\b(dress shirt|formal shirt|blazer|button[- ]down|button[- ]up)\b", re.I
@@ -150,13 +151,16 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         "girls": "girls",
     }.get(department)
     named_reference = task.sources.get("query", {}).get("similar_to")
+    goal = display_goal(task)
     subject = (
         f"similar to {named_reference}"
         if named_reference and plan.intent != "similar"
-        else f"for {task.query}"
+        else f"for {goal}"
     )
     opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} {subject}"
     opening += "."
+    if cards_in_ui and plan.intent == "similar":
+        opening = f"I found {count} other {'option' if count == 1 else 'options'} similar to the item you picked."
     refinements = [
         str(task.filters.attributes[key])
         for key in ("style", "color", "material")
@@ -164,7 +168,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         and any(change.field == "attribute." + key for change in plan.changes)
     ]
     if refinements and cards_in_ui and plan.intent == "refine":
-        opening = f"I narrowed {task.query} to {' and '.join(refinements)}. "
+        opening = f"I narrowed {goal} to {' and '.join(refinements)}. "
         opening += f"I found {count} matching {'option' if count == 1 else 'options'}."
     elif (
         cards_in_ui
@@ -172,7 +176,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         and task.filters.attributes.get("style") == "floral"
         and re.search(r"\bfloral\b", message, re.I)
     ):
-        opening = f"I kept the floral filter on {task.query}. I found {count} matching {'option' if count == 1 else 'options'}."
+        opening = f"I kept the floral filter on {goal}. I found {count} matching {'option' if count == 1 else 'options'}."
     if message == TOP_RATED_CLOTHING:
         opening = "I picked the highest customer ratings among the clothing matches I found, using review counts to break ties."
     if snow_match:
@@ -211,7 +215,18 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     if task.filters.min_rating_count is not None:
         opening += f" At least {task.filters.min_rating_count:,} customer ratings."
     if recipient and not snow_match:
-        opening += f" For {recipient}."
+        audience = {"mens": "men’s", "womens": "women’s"}.get(department)
+        if cards_in_ui and audience and opening.startswith("Here ") and not named_reference:
+            if goal in {"long-sleeved shirts", "party outfits", "shirts", "socks"} and count > 1:
+                opening = opening.replace(
+                    f"{count} options for {goal}.", f"{count} {audience} {goal}.", 1
+                )
+            else:
+                opening = opening.replace(
+                    f"for {goal}.", f"for {goal} in the {audience} collection.", 1
+                )
+        else:
+            opening += f" For {recipient}."
     office = cards_in_ui and re.search(OFFICE_USE, f"{task.query} {task.need}", re.I)
     if office:
         formal = next(

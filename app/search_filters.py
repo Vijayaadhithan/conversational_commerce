@@ -331,6 +331,22 @@ def product_goal_sql(goal):
             r"\m(dress shirts?|dress pants?|dress shoes?|dress clips?|dress belts?|dress forms?|pleated skirts?)\M"
         )
     if re.search(PARTY_USE, goal, re.I) and re.search(
+        r"\b(?:clothing|clothes|apparel|attire)\b", goal, re.I
+    ):
+        clauses.extend(["p.title ~* %s", "p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\m(dress(es)?|gowns?|suits?|shirts?|blazers?|jackets?|trousers|pants|tops?|skirts?|jumpsuits?|outfits?)\M",
+                r"\m(party|evening|cocktail|formal|festive|tuxedo|prom|special occasion)\M",
+                r"\m(sweatpants|swimsuits?|underwear|boxers?|costumes?|t[ -]?shirts?|tees?|decorations?|accessories|pajamas?)\M",
+            ]
+        )
+        if not re.search(
+            r"\b(?:kids?|girls?|boys?|child(?:ren)?|baby|infant|toddler)\b", goal, re.I
+        ):
+            clauses.append("p.title !~* %s")
+            values.append(r"\m(girls?|boys?|child(ren)?|kids?|baby|infants?|toddlers?)\M")
+    if re.search(PARTY_USE, goal, re.I) and re.search(
         r"\b(?:dress(?:es)?|costumes?|outfits?)\b", goal, re.I
     ):
         clauses.extend(["p.title ~* %s", "p.title ~* %s"])

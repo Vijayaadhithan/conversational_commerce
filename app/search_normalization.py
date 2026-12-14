@@ -44,3 +44,19 @@ def normalize_search(text, *, storefront_id=None):
         text,
         flags=re.I,
     )
+
+
+def display_goal(task):
+    """Use readable category names in prose and keep the original quote in state."""
+    if task.filters.storefront_id != "clothing":
+        return task.query
+    goal = normalize_search(task.query, storefront_id="clothing")
+    if re.fullmatch(
+        r"(?:attractive )?clothing for (?:a |an )?(?:big |formal |birthday )?party", goal, re.I
+    ):
+        return "party outfits"
+    if re.fullmatch(r"(?:full|long)[ -]sleeves? (?:man|men|mens|men['’]s) shirts?", goal, re.I):
+        return "long-sleeved shirts"
+    goal = re.sub(r"\bcotton made\b", "cotton", goal, flags=re.I)
+    goal = re.sub(r"\bgirls (?=saree)", "girls’ ", goal, flags=re.I)
+    return goal
