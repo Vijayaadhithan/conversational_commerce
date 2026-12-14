@@ -79,7 +79,8 @@ def test_continuous_dialogue(shop):
     assert not hankies["products"] and "handkerchiefs" in hankies["reply"]
     assert not send("give me some cotton made towels..")["products"]
     assert calls[-1].filters.attributes["material"] == "cotton"
-    assert send("i need some attractive cloths for a big party")["products"]
+    party = send("i need some attractive cloths for a big party")
+    assert party["action"] == "clarify" and "outfit" in party["reply"] and not party["products"]
     assert not send("why you are showing girls cloth to me.. do you guess that i am girl ?")[
         "products"
     ]
@@ -149,6 +150,15 @@ def test_marked_comparison_and_cart(shop):
     for marked in [ids[1:], ids]:
         result = send(ask, result_context={"turn_id": batch["turn"], "marked": marked})
         assert result["sales_compared"] == marked
+    context = {"turn_id": batch["turn"], "marked": ids[:2]}
+    assert send(ask, result_context=context)["sales_compared"] == ids[:2]
+    assert send("i marked two men shirts", result_context=context)["action"] == "answer"
+    mismatch = send("i marked two men pants.. ", result_context=context)
+    assert mismatch["action"] == "clarify" and not mismatch["products"]
+    assert send("can you add all the 4 products to my cart ?")["action"] == "clarify"
+    assert (
+        send(ask, result_context={"turn_id": batch["turn"], "marked": ids})["sales_compared"] == ids
+    )
     result = send("can you add all the 4 products to my cart ?")
     assert result["action"] == "basket"
     assert {p["product_id"] for p in result["basket_items"]} == set(ids)
@@ -163,6 +173,12 @@ def test_reaction_requires_grounded_subject(shop):
     batch = send("show me shirts")
     first = batch["products"][0]["product_id"]
     assert send("I hate you man")["dialogue_act"] == "frustration"
+    assert (
+        send("This jacket looks good", result_context={"turn_id": batch["turn"], "viewed": first})[
+            "action"
+        ]
+        == "clarify"
+    )
     assert send("The shirt looks good")["action"] == "clarify"
     result = send(
         "This shirt looks good", result_context={"turn_id": batch["turn"], "viewed": first}
@@ -229,3 +245,18 @@ def test_planner_can_propose_a_conversation_but_not_mutate_the_brief():
     plan.changes = [Change(field="need", value=message, evidence=message)]
     with pytest.raises(IntentError):
         dialogue_decision(ShoppingState(), plan, message)
+
+
+def test_broad_occasion_respects_answer_and_saved_department(shop):
+    new, _, _, calls, _ = shop
+    for reply in ["Any style", "Men’s"]:
+        send = new()
+        assert send("show me clothing for a party")["action"] == "clarify"
+        assert send(reply)["products"]
+        assert "party" in calls[-1].product_goal
+        assert calls[-1].filters.attributes.get("department") == (
+            "mens" if reply == "Men’s" else None
+        )
+    send("Remember I am male")
+    assert new()("show me clothing for a party")["products"]
+    assert calls[-1].filters.attributes["department"] == "mens"

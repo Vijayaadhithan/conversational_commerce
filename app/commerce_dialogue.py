@@ -7,7 +7,13 @@ from app.commerce_feedback import PINNED_PRODUCTS, record_feedback, resolved_pro
 from app.commerce_models import Change, Concern, IntentPlan
 from app.commerce_preferences import SKIN_PROFILE
 from app.commerce_recipients import recipient_evidence
-from app.commerce_text import CLOTHING_COLOR, evidence_ok, normalized, product_mentions
+from app.commerce_text import (
+    CLOTHING_COLOR,
+    evidence_ok,
+    garment_mismatch,
+    normalized,
+    product_mentions,
+)
 from app.shopper_profile import profile_command, profile_reply
 
 REPLIES = {
@@ -135,6 +141,8 @@ def dialogue_turn(state, act, *, profile=None, command=None, failed=()):
     task = state.active()
     repeat = state.last_dialogue_act == act
     reply = profile_reply(command, profile) if command else REPLIES[act][int(repeat)]
+    if act == "audience_question" and state.pending_kind == "recipient":
+        reply = "I won’t assume your gender. Which styles would you like me to look for?"
     if act == "photo_problem":
         rows = task.shown if task else []
         linked = sum(bool(row.get("image_urls")) for row in rows)
@@ -198,8 +206,10 @@ def product_reaction(state, message, viewed=None):
             target += f" (referring to {viewed} in task {task.id})"
     selected = resolved_products(task, target)
     named = {family for _, _, family, _ in product_mentions(item)}
-    if not selected or (
-        named and any(p.get("category", {}).get("family") not in named for p in selected)
+    if (
+        not selected
+        or garment_mismatch(item, selected)
+        or (named and any(p.get("category", {}).get("family") not in named for p in selected))
     ):
         return {
             "action": "clarify",
@@ -229,7 +239,7 @@ def product_reaction(state, message, viewed=None):
     return result
 
 
-def guided_plan(state, message):
+def guided_plan(state, message, *, defaults=None):
     """Use literal evidence for short, unambiguous requests with an unreliable planner path."""
     if len(message) > 500:
         return None
@@ -256,7 +266,7 @@ def guided_plan(state, message):
         return None
     recipient = recipient_evidence(message)
     if (
-        state.last_dialogue_act == "audience_question"
+        (state.last_dialogue_act == "audience_question" or state.pending_kind == "recipient")
         and state.active()
         and recipient
         and not product_mentions(message)
@@ -270,6 +280,16 @@ def guided_plan(state, message):
             changes=[
                 Change(field="attribute.department", value=recipient[1], evidence=recipient[0])
             ],
+        )
+    if (
+        state.pending_kind == "recipient"
+        and state.active()
+        and re.fullmatch(
+            r"(?:any(?: style| department)?|all styles|no preference|either)[!?. ]*", text
+        )
+    ):
+        return IntentPlan(
+            intent="refine", scope="shopping", evidence=message, recommendation_requested=True
         )
     # Parse a short request only if every modifier is understood. More complex
     # clauses continue to the general planner with their exact evidence.
@@ -287,6 +307,9 @@ def guided_plan(state, message):
     if not match:
         return None
     goal = match["goal"]
+    ask_recipient = (
+        re.search(occasion, goal, re.I) and not recipient and not (defaults or {}).get("department")
+    )
     changes = [Change(field="query", value=goal, evidence=goal)]
     for field, pattern in (("material", materials), ("color", CLOTHING_COLOR)):
         matches = re.findall(r"\b(?:" + pattern + r")\b", goal, re.I)
@@ -301,6 +324,7 @@ def guided_plan(state, message):
         scope="shopping",
         evidence=message,
         recommendation_requested=True,
+        question_kind="recipient" if ask_recipient else "product_type",
         changes=changes,
     )
 
@@ -328,7 +352,7 @@ def prepare_dialogue(state, message, record):
             recommendation_requested=False,
         )
     else:
-        validated_plan = guided_plan(state, message)
+        validated_plan = guided_plan(state, message, defaults=defaults)
         if (
             validated_plan
             and validated_plan.requested_storefront == "beauty"

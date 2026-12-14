@@ -214,7 +214,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         opening += f" Minimum rating: {task.filters.min_rating:g} stars."
     if task.filters.min_rating_count is not None:
         opening += f" At least {task.filters.min_rating_count:,} customer ratings."
-    if recipient and not snow_match:
+    if recipient and not snow_match and not (cards_in_ui and plan.intent == "similar"):
         audience = {"mens": "men’s", "womens": "women’s"}.get(department)
         if cards_in_ui and audience and opening.startswith("Here ") and not named_reference:
             if goal in {"long-sleeved shirts", "party outfits", "shirts", "socks"} and count > 1:

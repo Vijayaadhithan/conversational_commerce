@@ -136,6 +136,16 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         query = selected[0]["title"]
     else:
         query = " ".join(part for part in (task.query, task.need) if part)
+    if (
+        plan.question_kind == "recipient"
+        and plan.intent in {"search", "new_task"}
+        and state.storefront_id == "clothing"
+        and "department" not in task.filters.attributes
+        and re.search(r"\b(?:party|wedding|celebration)\b", task.query, re.I)
+    ):
+        return state, question(
+            state, "Who’s the outfit for? You can also say “any style”.", "recipient"
+        )
     if task.query and plan.recommendation_requested is False and plan.intent != "similar":
         return state, question(
             state,

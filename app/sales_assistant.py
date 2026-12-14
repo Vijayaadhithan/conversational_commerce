@@ -14,7 +14,7 @@ from app.commerce_models import (
     shopping_state_for,
 )
 from app.commerce_storefront import handle_storefront_turn
-from app.commerce_text import product_keys
+from app.commerce_text import garment_mismatch, product_keys
 from app.portal_shop import allowed_sections, owned_shop_chat, price_in_usd
 from app.portal_shop_chat import MAX_TURN_ITEMS
 from app.sales_cart import (
@@ -385,6 +385,18 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     awaiting_marks=True,
                 )
             selected = [by_id[k] for k in marked]
+            if record.get("storefront_id") == "clothing" and garment_mismatch(
+                action.subject, selected
+            ):
+                return shopping_response(
+                    store,
+                    db,
+                    record,
+                    body,
+                    identity,
+                    "The checked items don’t match what you described. Could you check the selections or give me the option numbers?",
+                    awaiting_marks=True,
+                )
             if (
                 last.get("sales_compared") == marked
                 and last.get("sales_comparison_result") == batch_id

@@ -117,6 +117,36 @@ def product_keys(text, *, storefront_id=None):
     return {normalized(item[3]).rstrip("s") for item in product_mentions(text)}
 
 
+_GARMENT_GROUPS = {
+    term.rstrip("s"): group
+    for group, aliases in {
+        "shirt": ("shirt", "t-shirt", "tee", "blouse"),
+        "pants": ("pants", "leggings", "trouser", "jeans"),
+        "jacket": ("coat", "jacket", "blazer"),
+        "skirt": ("skirt",),
+        "dress": ("dress", "dresses"),
+        "shorts": ("shorts",),
+        "socks": ("socks",),
+        "saree": ("saree", "sari"),
+        "sweater": ("sweater", "hoodie"),
+    }.items()
+    for term in aliases
+}
+
+
+def garment_mismatch(message, products):
+    """Reject a conflicting named garment even within the same apparel family."""
+
+    def kinds(text):
+        keys = product_keys(text, storefront_id="clothing")
+        return {_GARMENT_GROUPS[k] for k in keys if k in _GARMENT_GROUPS}
+
+    expected = kinds(message)
+    return len(expected) == 1 and any(
+        (actual := kinds(row["title"])) and actual.isdisjoint(expected) for row in products
+    )
+
+
 def task_matches(task, message):
     scope = task.filters.storefront_id or ("clothing" if task.filters.family == "apparel" else None)
     return bool(
