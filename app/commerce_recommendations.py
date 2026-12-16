@@ -435,7 +435,15 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
                 f"Would you like to remove just that filter?"
             )
     elif not products and filters.designs_any:
-        reply = "I couldn’t verify that design in the listings. A photo may show a detail the seller didn’t describe. Would you like to see the previous selection?"
+        reply = "I couldn’t verify that design in the listings. A photo may show a detail the seller didn’t describe."
+        if (
+            task.shown
+            and task.last_search.get("filters_applied", {}).get("designs_any", [])
+            != filters.designs_any
+        ):
+            reply += " Would you like to go back to the previous design options?"
+            task.pending_kind = state.pending_kind = "restore_design"
+            task.pending_question = state.pending_question = reply
     elif not products and snow_use:
         reply = (
             "I couldn’t find footwear with listing evidence for snow use under your current filters. "

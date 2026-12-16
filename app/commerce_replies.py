@@ -171,7 +171,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             opening = f"I found {count} {'option' if count == 1 else 'options'} in the {department[:-1]}’s collection."
             recipient = None
         if task.filters.designs_any:
-            names = {"floral": "floral", "frill": "frilled or ruffled"}
+            names = {"floral": "floral", "frill": "ruffled"}
             opening += (
                 " The listings mention "
                 + " or ".join(names[k] for k in task.filters.designs_any)

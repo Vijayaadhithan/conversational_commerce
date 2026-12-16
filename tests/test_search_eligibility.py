@@ -388,6 +388,7 @@ def test_material_conflicts_and_wrong_selected_color_cannot_satisfy_filters(pg):
         ({"audience": "newborn"}, "Adult socks", False),
         ({"audience": "newborn"}, "Baby socks 6-12 months", False),
         ({"audience": "baby"}, "Men's baby blue crew socks", False),
+        ({"audience": "baby"}, "Baby ruffled socks 1-8Years", False),
         ({"audience": "adult"}, "Toddler Girl Sundress", False),
         ({"designs_any": ["floral", "frill"]}, "Baby socks with ruffles", True),
         ({"designs_any": ["floral", "frill"]}, "Flower print cotton socks", True),
@@ -409,3 +410,27 @@ def test_context_sql(scratch_database, values, title, valid):
             [title, *params],
         ).fetchone()[0]
     assert bool(n) == valid
+
+
+@pytest.mark.parametrize(
+    "goal,title,valid",
+    [
+        ("socks", "Infant Anti-Skid Socks and Mittens", False),
+        ("socks", "Newborn Socks 6 Pairs", True),
+        ("moisturizers for men", "Men’s Lip Moisturizer Balm", False),
+        ("moisturizers for men", "Men’s Moisturizing Bar Soap", False),
+        ("moisturizers for men", "Men’s Face Wash and Moisturizer Set", False),
+        ("moisturizers for men", "Men’s Daily Moisturizer Lotion", True),
+    ],
+)
+def test_product_only_search(scratch_database, goal, title, valid):
+    from app.search_filters import product_goal_sql
+
+    suffix, params = product_goal_sql(goal)
+    with connect_database(scratch_database) as db:
+        value = db.execute(
+            "SELECT count(*) FROM (SELECT %s::text title, '{}'::jsonb attributes, '{}'::jsonb document) p WHERE true"
+            + suffix,
+            [title, *params],
+        ).fetchone()[0]
+    assert bool(value) == valid

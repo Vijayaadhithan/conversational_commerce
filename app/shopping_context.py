@@ -59,6 +59,7 @@ class Request:
     question: str = ""
     pending: str = ""
     fragrance: bool = False
+    restore_design: bool = False
     restart: bool = False
     correction: bool = False
 
@@ -134,6 +135,16 @@ def resolve_request(state, message):
         r"\b(?:don.t|do not|stop|not|avoid|without|except|no|neither)\b", text
     ) and not EXCLUSION.search(text):
         return None
+    if (
+        task
+        and state.pending_kind == "restore_design"
+        and task.pending_kind == "restore_design"
+        and re.fullmatch(
+            r"yes(?: please)?|sure|ok(?:ay)?|show (?:me )?(?:them|those|the previous selection)|go ahead",
+            text,
+        )
+    ):
+        return Request(goal=task.query, restore_design=True)
     clean = normalize_search(text, storefront_id="clothing")
     mentions = product_mentions(clean)
     if any(family != "apparel" for _, _, family, _ in mentions):
@@ -451,6 +462,15 @@ def run_resolved(state, plan, message, search, request):
             task.recipient = request.audience
             attrs.pop("department", None)
         task.sources["recipient"] = {"value": task.recipient, "evidence": message}
+    if request.restore_design:
+        fields["designs_any"] = task.last_search.get("filters_applied", {}).get("designs_any", [])
+        task.sources.pop("designs_any", None)
+        if fields["designs_any"]:
+            task.sources["designs_any"] = {
+                "value": fields["designs_any"],
+                "source": "last_search",
+                "evidence": message,
+            }
     if request.designs:
         attrs.pop("style", None)
         fields["designs_any"] = list(request.designs)

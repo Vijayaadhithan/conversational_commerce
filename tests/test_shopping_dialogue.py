@@ -406,3 +406,23 @@ def test_compound_and_ambiguous_goals_stay_with_planner(prompt):
     from app.shopping_context import resolve_request
 
     assert resolve_request(ShoppingState(storefront_id="clothing"), prompt) is None
+
+
+def test_restore_previous_design_after_unverified_refinement(shop, monkeypatch):
+    new, _, _, calls, _ = shop
+    original = ProductSearch.search
+
+    def search(self, req):
+        response = original(self, req)
+        if req.filters.designs_any == ["floral"]:
+            response["results"] = []
+        return response
+
+    monkeypatch.setattr(ProductSearch, "search", search)
+    send = new()
+    assert send("only infant socks")["products"]
+    assert send("only ruffles or flowers")["products"]
+    assert not send("just flowers")["products"]
+    assert send("yes please")["products"]
+    assert calls[-1].filters.designs_any == ["floral", "frill"]
+    assert calls[-1].filters.audience == "baby"

@@ -53,6 +53,9 @@ def contextual_filters(filters, clauses, values):
                 r"\m(adults?|men|mens|women|womens|baby (blue|pink|dolls?)|dolls?|photography props?|maternity)\M",
             ]
         )
+        # A toddler-only age range overrides generic "baby" marketing.
+        clauses.append("p.title !~* %s")
+        values.append(r"\m[1-9][0-9]*[ -]?(to|-)?[ ]?[0-9]*[ -]?(years?|yrs?)\M")
         if filters.audience == "newborn":
             clauses.append("p.title ~* %s")
             values.append(r"\m(new[ -]?borns?|0[ -]?(to|-)?[ ]?[0-9]*[ -]?(months?|mos?|m))\M")
@@ -300,6 +303,13 @@ def product_goal_sql(goal):
     if re.search(r"\bmoisturi\w+ for men\b", goal, re.I):
         clauses.append("p.title ~* %s")
         values.append(DEPARTMENT_TITLE["men"])
+        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\m(moisturi[sz]ers?|creams?|lotions?|emulsions?)\M",
+                r"\m(lips?|soaps?|body bars?|face wash|scrubs?|cleansing|shave creams?|gift ?sets?|below the belt|intimate|hair styling|hand wash)\M",
+            ]
+        )
     for trigger, pattern in rules:
         if re.search(trigger, goal, re.I):
             clauses.append(identity + " ~* %s")
@@ -318,6 +328,11 @@ def product_goal_sql(goal):
             clauses.append("p.title !~* %s")
             values.append(unrelated)
     if re.search(r"\bsocks?\b", goal, re.I):
+        if re.fullmatch(r"(?:(?:baby|newborn|infant) )?socks?", goal, re.I):
+            clauses.append("p.title !~* %s")
+            values.append(
+                r"\m(mittens?|hats?|beanies|headbands?|bibs?|bodysuits?|onesies?|blankets?|gloves?|caps?|garters?|sock shoes?|shoe socks?)\M"
+            )
         if re.search(r"\b(?:baby|newborn|infant)\b", goal, re.I):
             clauses.append("p.title ~* %s")
             values.append(BABY_TITLE)

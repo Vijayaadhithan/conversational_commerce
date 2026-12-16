@@ -111,6 +111,17 @@ def replay(client, day, cases):
                 )
             if i in {9, 10, 11, 12, 13}:
                 check(
+                    not any(
+                        re.search(
+                            r"\b(mittens?|hats?|bibs?|bodysuits?|gloves?|headbands?|beanies?)\b",
+                            t,
+                            re.I,
+                        )
+                        for t in titles
+                    ),
+                    "mixed sock bundle",
+                )
+                check(
                     (bool(p) or i == 13) and all(re.search(r"\bsocks?\b", t, re.I) for t in titles),
                     "socks",
                 )
@@ -146,6 +157,17 @@ def replay(client, day, cases):
                 check(target.get("storefront_id") == "beauty", "wrong destination")
                 transfer = target.get("message")
             if i == 19:
+                check(
+                    not any(
+                        re.search(
+                            r"\b(lips?|soaps?|face wash|scrubs?|gift ?sets?|below the belt)\b",
+                            t,
+                            re.I,
+                        )
+                        for t in titles
+                    ),
+                    "unrelated skincare",
+                )
                 check(p and all(r["category"]["family"] == "skin_care" for r in p), "beauty")
             if i == 20:
                 check("fragrance-free" in body["reply"], "fragrance")

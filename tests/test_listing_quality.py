@@ -366,3 +366,12 @@ def test_walking_sandals_do_not_get_an_indoor_footwear_caution():
         query="walking footwear", product_goal="footwear", concerns=["walking all day"]
     )
     assert not listing_quality(row, request, [])["cautions"]
+
+
+def test_infant_recipient_means_child_sizing_is_expected():
+    req = ProductSearchRequest(
+        query="newborn socks", product_goal="socks", filters={"audience": "newborn"}
+    )
+    item = listing()
+    item["title"] = "Newborn Baby Girls Socks"
+    assert "child_sizing" not in {x["code"] for x in listing_quality(item, req, [])["cautions"]}

@@ -171,7 +171,11 @@ def listing_quality(record, request, evidence):
                 "unrequested_format",
                 "This is exercise clothing; the title does not establish an office outfit.",
             )
-        if re.search(CHILD, title, re.I) and not re.search(CHILD, context, re.I):
+        if (
+            request.filters.audience not in {"baby", "newborn"}
+            and re.search(CHILD, title, re.I)
+            and not re.search(CHILD, context, re.I)
+        ):
             # Mixed women/girls marketing does not establish a child-only item.
             if not re.search(r"\b(?:women|men|adult|unisex)\b", title, re.I):
                 caution(
