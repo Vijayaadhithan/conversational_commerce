@@ -1,3 +1,7 @@
 # Reviewed false positive: Docker rollback image tag in a historical deployment report.
 # Exact commit/file/rule/line only; do not exclude the file, commit, or generic-api-key rule.
 77df6a39a8382b80ab877c54ba855eb60812402c:docs/nvidia_deployment_validation.md:generic-api-key:51
+
+# Verified SHA-256 of Xenova/clip-vit-base-patch32 tokenizer.json at
+# revision 6b7c523703ae26e39be4b03774966f8571c7f523. Only this historical line.
+7669acab49e979853998e189f6169879e2666e1a:scripts/evaluate_apparel_photos.py:generic-api-key:19
