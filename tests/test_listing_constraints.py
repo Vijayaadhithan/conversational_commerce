@@ -218,7 +218,7 @@ def test_sql_any_all_exclusion_and_negation(scratch_database, title, attr, eligi
     suffix, params = filter_sql(filters)
     with connect_database(scratch_database) as db:
         count = db.execute(
-            "SELECT count(*) FROM (SELECT %s::text title, %s::jsonb attributes) p WHERE true"
+            "SELECT count(*) FROM (SELECT %s::text title, %s::jsonb attributes, '{}'::jsonb document) p WHERE true"
             + suffix,
             [title, Jsonb(attr), *params],
         ).fetchone()[0]
@@ -343,3 +343,41 @@ def test_reactions_and_optional_remarks_are_not_mandatory():
     task = ShoppingTask(id=1, query="boots")
     apply_changes(task, p, msg, storefront_id="footwear")
     assert not task.filters.listing_terms
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "a rubber sole is an absolute must for me",
+        "reflective piping is mandatory",
+        "a magnetic clasp is essential",
+        "detachable straps are non-negotiable",
+    ],
+)
+def test_planner_cannot_demote_a_required_feature(phrase):
+    text = "For commuting, " + phrase + ". Could you narrow those down?"
+    feature = phrase.split(" is ")[0].split(" are ")[0].removeprefix("a ")
+    p = IntentPlan.model_validate(
+        plan("refine", text, change("need", feature, feature), recommendation_requested=True)
+    )
+    task = ShoppingTask(
+        id=1, query="boots", filters=ProductFilters(max_price=50, listing_terms=[["buckles"]])
+    )
+    apply_changes(task, p, text, storefront_id="footwear")
+    assert task.filters.listing_terms == [["buckles"], [feature]] and task.filters.max_price == 50
+    assert not task.needs
+
+
+@pytest.mark.parametrize(
+    "description,expected",
+    [("Rubber sole", True), ("Synthetic sole", False), ("Without a rubber sole", False)],
+)
+def test_listing_feature_bullets_are_evidence(scratch_database, description, expected):
+    suffix, params = filter_sql(ProductFilters(listing_terms=[["rubber soles"]]))
+    with connect_database(scratch_database) as db:
+        n = db.execute(
+            "SELECT count(*) FROM (SELECT 'Boots' title, '{}'::jsonb attributes, %s::jsonb document) p WHERE true"
+            + suffix,
+            [Jsonb({"content": {"features": [description]}}), *params],
+        ).fetchone()[0]
+    assert bool(n) == expected

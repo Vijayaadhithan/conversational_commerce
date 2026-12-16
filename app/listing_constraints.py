@@ -54,6 +54,13 @@ def permitted(s):
     )
 
 
+REQUIRED_AFTER = re.compile(
+    r"(?:^|[,;.!?]\s*|\b(?:and|but|with) )(?:(?:a|an|the) )?"
+    r"(?P<feature>[\w-]+(?: [\w-]+){0,5}?) (?:is|are) "
+    r"(?:(?:a|an) )?(?:absolute(?:ly)? )?(?:must(?:[ -]have)?|mandatory|essential|required|non[ -]?negotiable)\b"
+)
+
+
 def quoted_features(text):
     """Parse explicit feature boundaries, preserving AND/OR instead of guessing a single value."""
     text = normalized(text).strip(" .?!…")
@@ -62,12 +69,20 @@ def quoted_features(text):
         text,
     ):
         return []
-    matches = list(MARK.finditer(text))
     features = []
+    # A postposed obligation is as strong as "must have". Keep a model's
+    # soft concern from weakening an explicit shopper requirement.
+    for m in REQUIRED_AFTER.finditer(text):
+        phrase = m["feature"]
+        if permitted(phrase) and not product_mentions(phrase) and not negated(phrase, text):
+            features.append(Feature(phrase))
+    matches = list(MARK.finditer(text))
     for i, m in enumerate(matches):
         excluded = bool(re.fullmatch(NEGATIVE, m["op"]))
         tail = text[m.end() : matches[i + 1].start() if i + 1 < len(matches) else len(text)]
         tail = STOP.split(tail, 1)[0].strip()
+        if re.search(r"\b(?:is|are)\b", tail):
+            continue
         tail = re.sub(r"^(?:any |a |an |the )", "", tail)
         tail = re.sub(r" (?:and|or|in it|on them|on it|only)$", "", tail)
         if (

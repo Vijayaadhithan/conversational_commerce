@@ -317,6 +317,14 @@ def apply_changes(task, plan, message, *, storefront_id=None):
                 for c in plan.changes
             ):
                 features.append(feature)
+    # Keep a single representation for enforceable listing features. A duplicate
+    # soft concern could otherwise survive a later explicit feature removal.
+    words = {f.words for f in features}
+    plan.changes = [
+        c
+        for c in plan.changes
+        if not (c.field == "need" and isinstance(c.value, str) and normalized(c.value) in words)
+    ]
     semantic_scope = semantic_product_scope(plan, message, storefront_id=scope)
     if semantic_scope:
         fields.update(domain=semantic_scope["domain"], family=semantic_scope["family"])

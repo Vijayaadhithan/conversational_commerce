@@ -58,7 +58,8 @@ def listing_filters(filters, clauses, values):
     text = """concat_ws(' | ',p.title,p.attributes #>> '{pattern,value}',
       p.attributes #>> '{style,value}',p.attributes #>> '{material,value}',
       p.attributes #>> '{benefits,value}',p.attributes #>> '{item_form,value}',
-      p.attributes #>> '{color,value}',p.attributes #>> '{product_type,value}')"""
+      p.attributes #>> '{color,value}',p.attributes #>> '{product_type,value}',
+      p.document #>> '{content,features}')"""
     for group in filters.listing_terms:
         allowed = []
         for term in group:
@@ -67,7 +68,7 @@ def listing_filters(filters, clauses, values):
             values.extend(
                 (
                     pattern,
-                    r"\m(no|not|without|non|free of)[ -]+(any )?"
+                    r"\m(no|not|without|non|free of)[ -]+((any|a|an|the) )?"
                     + pattern
                     + "|"
                     + pattern
