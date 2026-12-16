@@ -17,6 +17,16 @@ def intent_clarification(saved, message):
     state = ShoppingState.model_validate(saved or {}).model_copy(deep=True)
     state.turns += 1
     active = state.active()
+    if state.storefront_id:
+        if active and active.shown:
+            reply = "I may have misunderstood. Should I change who these are for, the style, or the type of product?"
+        else:
+            reply = "I’m not sure what you’re looking for yet. Which item should we start with?"
+        if state.pending_kind == "intent_repair":
+            reply = "Let’s start with one detail. What would you like to see instead?"
+        result = question(state, reply, "intent_repair")
+        result["validation_recovered"] = True
+        return state, result
     context = (
         f" for {active.query or active.need}" if active and (active.query or active.need) else ""
     )

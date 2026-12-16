@@ -18,6 +18,7 @@ from app.commerce_shared_refinement import (
 from app.commerce_text import bundle_request, evidence_ok, negated, product_mentions
 from app.search_models import ProductSearchRequest
 from app.search_normalization import normalize_search
+from app.shopping_context import run_resolved
 from app.storefronts import FAMILY_STOREFRONT, STOREFRONTS, category_allowed, filters_allowed
 
 Search = Callable[[ProductSearchRequest], dict]
@@ -108,14 +109,20 @@ def route_request(
         "reply": (
             "These items belong in separate shopping sections. Open each request below; each section keeps its own requirements."
             if len(targets) > 1
-            else f"Let's look for that in {targets[0]['label']}. Continue below with this request; your saved requirements here will stay in this section."
+            else f"Let’s open {targets[0]['label']} for this. Your current search will stay here."
         ),
         "handoff": {"targets": targets},
     }
 
 
 def handle_storefront_turn(
-    saved: dict, plan: IntentPlan, message: str, search: Search, handler: TurnHandler
+    saved: dict,
+    plan: IntentPlan,
+    message: str,
+    search: Search,
+    handler: TurnHandler,
+    *,
+    resolved=None,
 ) -> tuple[ShoppingState, dict]:
     state = ShoppingState.model_validate(saved)
     scope = state.storefront_id
@@ -148,7 +155,10 @@ def handle_storefront_turn(
         return dict(result, original_query=request.query, normalized_query=payload["query"])
 
     try:
-        next_state, result = handler(saved, plan, message, scoped_search)
+        if resolved and (not resolved.section or resolved.section == scope):
+            next_state, result = run_resolved(state, plan, message, scoped_search, resolved)
+        else:
+            next_state, result = handler(saved, plan, message, scoped_search)
         for task in next_state.tasks:
             if not filters_allowed(task.filters, scope):
                 raise ScopeConflict()

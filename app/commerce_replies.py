@@ -161,6 +161,26 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     opening += "."
     if cards_in_ui and plan.intent == "similar":
         opening = f"I found {count} other {'option' if count == 1 else 'options'} similar to the item you picked."
+    if cards_in_ui and plan.intent not in {"more", "similar"}:
+        if task.filters.audience in {"baby", "newborn"}:
+            label = "newborn" if task.filters.audience == "newborn" else "baby"
+            opening = (
+                f"I found {count} {'listing' if count == 1 else 'listings'} for {label} {goal}."
+            )
+        elif task.filters.audience == "adult" and department in {"mens", "womens"}:
+            opening = f"I found {count} {'option' if count == 1 else 'options'} in the {department[:-1]}’s collection."
+            recipient = None
+        if task.filters.designs_any:
+            names = {"floral": "floral", "frill": "frilled or ruffled"}
+            opening += (
+                " The listings mention "
+                + " or ".join(names[k] for k in task.filters.designs_any)
+                + " designs."
+            )
+        if task.filters.exclude_types:
+            opening = f"I left out {', '.join(task.filters.exclude_types)}. Here {'is one alternative' if count == 1 else f'are {count} alternatives'}."
+        if task.filters.attributes.get("fragrance_free") is True:
+            opening += " Each listing is labelled fragrance-free."
     refinements = [
         str(task.filters.attributes[key])
         for key in ("style", "color", "material")
@@ -499,7 +519,11 @@ def explain_products(rows, task):
                 reasons.append(
                     "Retrieved for similarity to your product request; the listing does not provide an exact matching excerpt."
                 )
-        row.update(display_position=position, why_recommended=reasons, concern_evidence=evidence)
+        row.update(
+            display_position=position,
+            why_recommended=list(dict.fromkeys(reasons)),
+            concern_evidence=evidence,
+        )
     return products
 
 

@@ -22,9 +22,59 @@ DEPARTMENT_TITLE = {
 }
 
 
+# Same mandatory gates feed both lexical and vector retrieval. Conflicting
+# category labels can occur in the source, especially for cosmetic foot masks.
+APPAREL_CONFLICT = r"\m(foot (masks?|peels?|creams?)|pedicure|beauty case|makeup bag|eyelash extensions?|power ?banks?|faucets?|sock masques?|heel cups?)\M"
+BABY_TITLE = r"\m(bab(y|ies)|new[ -]?borns?|infants?|[0-9]+[ -]?(months?|mos?))\M"
+CHILD_TITLE = (
+    r"\m(kids?|children|child|toddlers?|youth|infants?|baby|babies|newborns?|little (girl|boy)s?)\M"
+)
+GARMENT = {
+    "dresses": r"\m(dress(es)?|gowns?|sundress(es)?)\M",
+    "shirts": r"\m(shirts?|tees?|t[ -]?shirts?)\M",
+    "skirts": r"\mskirts?\M",
+    "pants": r"\m(pants|trousers|leggings)\M",
+    "jeans": r"\mjeans\M",
+    "jackets": r"\mjackets?\M",
+    "socks": r"\msocks?\M",
+}
+DESIGN = {"floral": r"\m(florals?|flower(s|y)?)\M", "frill": r"\m(frill(s|ed|y)?|ruffle[ds]?)\M"}
+
+
+def contextual_filters(filters, clauses, values):
+    if filters.storefront_id == "clothing":
+        clauses.append("p.title !~* %s")
+        values.append(APPAREL_CONFLICT)
+    if filters.audience in {"newborn", "baby"}:
+        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                BABY_TITLE,
+                r"\m(adults?|men|mens|women|womens|baby (blue|pink|dolls?)|dolls?|photography props?|maternity)\M",
+            ]
+        )
+        if filters.audience == "newborn":
+            clauses.append("p.title ~* %s")
+            values.append(r"\m(new[ -]?borns?|0[ -]?(to|-)?[ ]?[0-9]*[ -]?(months?|mos?|m))\M")
+    if filters.audience == "adult" or filters.attributes.get("department") in {"mens", "womens"}:
+        clauses.append("p.title !~* %s")
+        values.append(CHILD_TITLE)
+    for category in filters.exclude_types:
+        clauses.append("p.title !~* %s")
+        values.append(GARMENT[category])
+    if filters.designs_any:
+        clauses.append(
+            "concat_ws(' ',p.title,p.attributes #>> '{pattern,value}',p.attributes #>> '{style,value}') ~* %s"
+        )
+        values.append("|".join(DESIGN[k] for k in filters.designs_any))
+        clauses.append("p.title !~* %s")
+        values.append(r"\m(non[- ]?floral|no (flowers?|ruffles?|frills?)|plain only)\M")
+
+
 def filter_sql(filters):
     clauses, values = [], []
     demo_variants = []
+    contextual_filters(filters, clauses, values)
     if filters.storefront_id:
         section = STOREFRONTS[filters.storefront_id]
         clauses.extend(["p.family=ANY(%s)", "p.domain=%s"])
@@ -242,6 +292,14 @@ def product_goal_sql(goal):
     ]
     identity = "concat_ws(' ', p.title, p.attributes #>> '{product_type,value}')"
     clauses, values = [], []
+    if re.fullmatch("clothing", goal, re.I):
+        clauses.append("p.title ~* %s")
+        values.append(
+            r"\m(dress(es)?|gowns?|shirts?|blouses?|tees?|socks?|jeans|jackets?|leggings|tops?|skirts?|sweaters?|suits?|hoodies?|sweatshirts?|pants|shorts|trousers|rompers?|bodysuits?|outfits?|pajamas?|onesies?|booties?|cardigans?|coats?|vests?)\M"
+        )
+    if re.search(r"\bmoisturi\w+ for men\b", goal, re.I):
+        clauses.append("p.title ~* %s")
+        values.append(DEPARTMENT_TITLE["men"])
     for trigger, pattern in rules:
         if re.search(trigger, goal, re.I):
             clauses.append(identity + " ~* %s")
@@ -260,6 +318,9 @@ def product_goal_sql(goal):
             clauses.append("p.title !~* %s")
             values.append(unrelated)
     if re.search(r"\bsocks?\b", goal, re.I):
+        if re.search(r"\b(?:baby|newborn|infant)\b", goal, re.I):
+            clauses.append("p.title ~* %s")
+            values.append(BABY_TITLE)
         clauses.extend(["p.title ~* %s", "p.title !~* %s"])
         values.extend(
             [

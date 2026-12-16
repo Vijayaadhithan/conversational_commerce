@@ -37,6 +37,7 @@ from app.config import Settings
 from app.inference_usage import aggregate_usage
 from app.search_models import MAX_EXCLUDED_PRODUCTS, ProductFilters
 from app.shopper_profile import apply_defaults
+from app.shopping_context import grounded_request, reconcile_plan, resolve_request
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +74,20 @@ class CommerceTurnService:
         clean_concerns(state)
         previous_state = state
         defaults = record.get("defaults", {})
-        command = direct_reply = None
+        command = direct_reply = resolved = None
         if state.storefront_id and not (validated_plan or policy_reply or prepare_commit):
             command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
+            if not direct_reply and (
+                not state.browsing_paused
+                or re.search(
+                    r"\b(?:show|find|give|want|need|looking for|recommend|browse|search|do you have)\b",
+                    message,
+                    re.I,
+                )
+            ):
+                resolved = resolve_request(state, message)
+                if resolved:
+                    validated_plan = resolved.plan(state, message)
 
         offer = dialogue[-1].get("offered_filter_removal") if dialogue else None
         if (
@@ -252,6 +264,13 @@ class CommerceTurnService:
                     commerce = direct_reply
                     break
                 if state.storefront_id and not (policy_reply or prepare_commit):
+                    if not validated_plan:
+                        reconcile_plan(state, plan, message)
+                        resolved = grounded_request(state, plan, message)
+                        if resolved:
+                            selected = resolved.plan(state, message)
+                            selected.shopping_clause = plan.shopping_clause
+                            plan = selected
                     if act := dialogue_decision(state, plan, message):
                         commerce = dialogue_turn(state, act)
                         plan = IntentPlan(
@@ -277,6 +296,7 @@ class CommerceTurnService:
                     message,
                     search,
                     self.handle_turn,
+                    resolved=resolved,
                 )
             except TimeoutError:
                 if not deadline.expired():
@@ -357,10 +377,8 @@ class CommerceTurnService:
             route = {"mode": "fast", "reason": "verified_alternative"}
         elif commerce.get("planner_outcome") == "deadline":
             route = {"mode": "fast", "reason": "planner_deadline"}
-        elif (
-            (catalog_plan or validated_plan)
-            and not result
-            and not commerce.get("validation_recovered")
+        elif ((catalog_plan or validated_plan) and not result or resolved) and not commerce.get(
+            "validation_recovered"
         ):
             route = {"mode": "fast", "reason": "validated_catalog_request"}
         else:

@@ -78,6 +78,10 @@ class SearchInterpretation(BaseModel):
 class IntentPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: Literal["shopping", "smalltalk", "off_topic", "unclear"] | None = None
+    # A quoted request inside a longer correction, never free-form retrieval text.
+    shopping_clause: str | None = Field(
+        default=None, min_length=1, max_length=500, exclude_if=lambda v: v is None
+    )
     dialogue_act: (
         Literal[
             "social", "frustration", "appreciation", "photo_problem", "pause", "audience_question"

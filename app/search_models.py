@@ -69,6 +69,15 @@ class ProductFilters(BaseModel):
     min_rating_count: int | None = Field(
         default=None, ge=0, le=999_999_999, strict=True, exclude_if=lambda value: value is None
     )
+    audience: Literal["baby", "newborn", "adult"] | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
+    designs_any: list[Literal["floral", "frill"]] = Field(
+        default_factory=list, max_length=2, exclude_if=lambda x: not x
+    )
+    exclude_types: list[
+        Literal["dresses", "skirts", "shirts", "jackets", "pants", "jeans", "socks"]
+    ] = Field(default_factory=list, max_length=7, exclude_if=lambda x: not x)
     department_exclusive: StrictBool | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

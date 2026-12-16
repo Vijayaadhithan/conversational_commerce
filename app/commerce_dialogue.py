@@ -17,6 +17,10 @@ from app.commerce_text import (
 from app.shopper_profile import profile_command, profile_reply
 
 REPLIES = {
+    "check_in": (
+        "Hey! I’m doing well, thanks for asking. How are you?",
+        "I’m doing well. How’s your day going?",
+    ),
     "social": ("Hi! What’s on your mind?", "I’m here. What would you like to talk about?"),
     "thanks": ("You’re welcome!", "Anytime!"),
     "appreciation": (
@@ -55,7 +59,7 @@ LEAVE = re.compile(
     r"\b(?:come out of (?:that|it|this)|move on from|drop (?:that|this|the) (?:topic|search|occasion)|change (?:the )?(?:subject|topic)|stop (?:talking about|clinging to)|forget (?:about )?(?:that|this) (?:search|topic))\b"
 )
 META = re.compile(
-    r"\b(?:why (?:are |do |did |would )?you|do you (?:guess|assume)|keep in mind|remember (?:that|me)|i (?:hate|love) you|i (?:already )?(?:told|asked) you|you (?:keep|still)|stop showing)\b",
+    r"\b(?:i (?:already )?(?:said|told you) (?:just |only )?(?:my|what i) need|why (?:are |do |did |would )?you|do you (?:guess|assume)|keep in mind|remember (?:that|me)|i (?:hate|love) you|i (?:already )?(?:told|asked) you|you (?:keep|still)|stop showing)\b",
     re.I,
 )
 REQUEST = re.compile(
@@ -69,6 +73,18 @@ MISSING = re.compile(
 
 def classify(state, message):
     text = normalized(message).strip(" ?!.,…")
+    greeting = re.sub(
+        r"^(?:hi|hey|hello|good morning|good afternoon|good evening)\b[,!.\s]*(?:(?:dude|there|buddy|man|friend|bro|mate)\b[,!.\s]*)?",
+        "",
+        text,
+    ).strip()
+    if not greeting and text:
+        return "social"
+    if re.fullmatch(
+        r"(?:how (?:are|r) (?:you|u)(?: doing)?|how.s (?:it going|your day)|what.s up)(?: today| buddy| dude)?",
+        greeting,
+    ):
+        return "check_in"
     if LEAVE.search(text) and not re.search(
         r"\b(?:show me|find me|instead show|now i want)\b", text
     ):
@@ -168,7 +184,7 @@ def dialogue_turn(state, act, *, profile=None, command=None, failed=()):
     state.turns += 1
     return {
         "action": "smalltalk"
-        if act in {"social", "thanks", "appreciation", "frustration", "pause", "paused"}
+        if act in {"check_in", "social", "thanks", "appreciation", "frustration", "pause", "paused"}
         else "answer",
         "reply": reply,
         "products": [],
@@ -369,6 +385,13 @@ def prepare_dialogue(state, message, record):
 def dialogue_decision(state, plan, message):
     """A planner may suggest a reply, but may not persist a complaint as a need."""
     if (
+        plan.intent == "smalltalk"
+        and plan.scope == "smalltalk"
+        and not plan.dialogue_act
+        and not (plan.changes or plan.requests or plan.feedback or plan.recommendation_requested)
+    ):
+        return "social"
+    if (
         plan.dialogue_act
         and evidence_ok(plan.evidence, message)
         and not plan.requests
@@ -394,7 +417,10 @@ def dialogue_decision(state, plan, message):
         if any(
             c.field in {"need", "query", "recipient"}
             and isinstance(c.value, str)
-            and META.search(c.value)
+            and (
+                META.search(c.value)
+                or re.search(r"\bi (?:said|asked|mean|meant|just wanted)\b", c.value, re.I)
+            )
             for c in changes
         ):
             raise IntentError("Conversation about the assistant is not a product requirement")

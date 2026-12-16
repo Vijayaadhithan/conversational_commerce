@@ -260,3 +260,149 @@ def test_broad_occasion_respects_answer_and_saved_department(shop):
     send("Remember I am male")
     assert new()("show me clothing for a party")["products"]
     assert calls[-1].filters.attributes["department"] == "mens"
+
+
+def test_context_across_shopper_corrections(shop):
+    new, _, _, calls, _ = shop
+    send = new()
+    for phrase in ["Hey, mate! How are you doing?", "hi dude how are you "]:
+        assert send(phrase)["dialogue_act"] == "check_in"
+    assert (
+        send("I'm overweight, 100kg, male. Can you show me suitable clothes?")["action"]
+        == "clarify"
+    )
+    assert send("i said just my need..")["action"] == "clarify"
+    assert "size" in send("i told you i need shirt for a fatty male")["reply"]
+    assert not calls
+    assert send("XL")["products"]
+    assert calls[-1].filters.attributes == {"size": "XL", "department": "mens"}
+    assert send("show me girls collections...")["products"]
+    assert calls[-1].filters.attributes == {"department": "girls"}
+    assert send("some looks like kids dress.. Are you sure that it matches to adult girl..?")[
+        "products"
+    ]
+    assert calls[-1].filters.attributes["department"] == "womens"
+    assert calls[-1].filters.audience == "adult"
+    assert send("do you have anything for just born baby ?")["products"]
+    assert calls[-1].filters.audience == "newborn"
+    assert send("just show me only socks")["products"]
+    assert calls[-1].filters.audience == "newborn" and "socks" in calls[-1].product_goal
+    assert send(
+        "I meant those baby socks from the previous results. You showed all adult regular socks"
+    )["products"]
+    assert calls[-1].filters.audience == "newborn"
+    assert send("Just show me only BABY socks")["products"]
+    assert calls[-1].filters.audience == "baby"
+    assert send("can you just show me the ones which have flower or frill designs in it ?")[
+        "products"
+    ]
+    assert calls[-1].filters.designs_any == ["floral", "frill"]
+    assert send(
+        "i see lot of flower like designs in the baby socks you shown.. i just wanted to see only that..."
+    )["products"]
+    assert calls[-1].filters.designs_any == ["floral"]
+    for phrase in ("anything but dresses", "I asked you to SHOW SOMETHING OTHER THAN DRESS ITEMS"):
+        assert send(phrase)["products"]
+        assert calls[-1].filters.exclude_types == ["dresses"] and not calls[-1].filters.audience
+        assert "dress" not in calls[-1].query
+    for phrase in (
+        "can you show some beauty products ?",
+        "no saved tasks.. i need beauty products.. all fresh..",
+        "can i have some moisturizers for men...",
+    ):
+        result = send(phrase)
+        assert (
+            result["action"] == "handoff"
+            and result["handoff"]["targets"][0]["storefront_id"] == "beauty"
+        )
+
+
+def test_scent_requires_evidence_and_confirmation(shop, monkeypatch):
+    new, _, _, calls, portal = shop
+    client, _, _, _ = portal
+    _, user = make_tester(portal, name="scent", grants=["beauty"])
+    cid = conversation(client, user, "beauty").json()["id"]
+
+    def search(self, req):
+        calls.append(req)
+        return {
+            "query": req.query,
+            "results": [],
+            "filters_applied": req.filters.model_dump(mode="json"),
+        }
+
+    monkeypatch.setattr(ProductSearch, "search", search)
+
+    def send(text):
+        return send_portal_message(client, cid, user, text).json()["commerce"]
+
+    assert send("can i have some moisturizers for men...")["action"] == "recommend"
+    assert (
+        send(
+            "I hate fragrances.. Just show me only the products that are chemical free and no smell"
+        )["action"]
+        == "clarify"
+    )
+    assert len(calls) == 1
+    assert send("yes please")["action"] == "recommend"
+    assert calls[-1].filters.attributes["fragrance_free"] is True
+    assert not calls[-1].concerns
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "everything except a dress please",
+        "I'd like to browse anything but dresses",
+        "no more dresses",
+        "find me jackets without dresses",
+    ],
+)
+def test_alternate_exclusions(prompt):
+    from app.shopping_context import resolve_request
+
+    result = resolve_request(ShoppingState(storefront_id="clothing"), prompt)
+    assert result.exclude == ("dresses",)
+    assert "dress" not in result.goal
+
+
+def test_planner_clause_needs_full_quoted_evidence():
+    from app.commerce_models import IntentPlan
+    from app.shopping_context import grounded_request
+
+    state = ShoppingState(storefront_id="clothing")
+    clause = "only baby socks"
+    plan = IntentPlan(
+        intent="search",
+        scope="shopping",
+        shopping_clause=clause,
+        evidence=clause,
+        recommendation_requested=True,
+    )
+    assert (
+        grounded_request(state, plan, "Sorry, I was thinking of only baby socks").audience == "baby"
+    )
+    for msg in (
+        "not only baby socks",
+        "only baby socks under $10",
+        "find shirts",
+        "only baby socks in blue",
+    ):
+        assert grounded_request(state, plan, msg) is None
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "baby shampoo",
+        "show me baby blue jackets",
+        "does this fit a newborn?",
+        "no baby socks",
+        "add the baby socks to the cart",
+        "compare the two baby dresses",
+    ],
+)
+def test_compound_and_ambiguous_goals_stay_with_planner(prompt):
+    from app.shopping_context import resolve_request
+
+    assert resolve_request(ShoppingState(storefront_id="clothing"), prompt) is None

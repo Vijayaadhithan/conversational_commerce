@@ -27,6 +27,9 @@ RECIPIENT_PATTERN = re.compile(
 
 def recipient_evidence(message):
     """Return one unambiguous literal recipient; never infer from negation or a list."""
+    adult = re.search(r"\badult\s+(girl|boy)s?\b", message, re.I)
+    if adult and not negated(adult[0], message):
+        return adult[0], "womens" if adult[1].casefold() == "girl" else "mens"
     matches = list(RECIPIENT_PATTERN.finditer(message))
     if len(matches) != 1:
         return None

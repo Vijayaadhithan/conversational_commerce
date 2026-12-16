@@ -162,6 +162,12 @@ def normalize_plan(state, plan, message):
             )
             and not re.search(r"\binstead\b", message, re.I)
         ):
+            if (
+                active.filters.audience
+                and plan.intent == "refine"
+                and re.search(r"\b(?:only|just|same|those|these|from that)\b", message, re.I)
+            ):
+                return None
             plan.intent = "new_task"
         elif plan.intent == "switch_task":
             plan.intent = "refine"

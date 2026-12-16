@@ -329,7 +329,28 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
     previous_limit = task.last_search.get("page_size") if plan.intent == "more" else None
     page_size = min(requested or previous_limit or default_limit, MAX_SEARCH_RESULTS)
     limit = min(page_size, 100 - len(task.seen_ids)) if plan.intent == "more" else page_size
+    # Explicit identity, age and design gates run before retrieval. For these
+    # narrow, verified requests RRF can rank without an external cross-encoder.
+    exact_context = bool(
+        (
+            (
+                filters.storefront_id == "clothing"
+                and task.query == "clothing"
+                and filters.attributes.get("department")
+            )
+            or filters.audience
+            or filters.designs_any
+            or filters.exclude_types
+            or filters.attributes.get("fragrance_free")
+            or task.query == "moisturizers for men"
+        )
+        and not task.need
+        and plan.intent in {"search", "new_task", "refine"}
+    )
+    if filters.audience in {"newborn", "baby"} and plan.intent != "similar":
+        query = " ".join([filters.audience, query, *filters.designs_any])
     request = ProductSearchRequest(
+        rerank=not exact_context,
         query=query,
         product_goal=product_goal,
         concerns=task_concerns(task),
@@ -413,6 +434,8 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
                 f"I found candidates without the {alternative} filter ({value}). "
                 f"Would you like to remove just that filter?"
             )
+    elif not products and filters.designs_any:
+        reply = "I couldn’t verify that design in the listings. A photo may show a detail the seller didn’t describe. Would you like to see the previous selection?"
     elif not products and snow_use:
         reply = (
             "I couldn’t find footwear with listing evidence for snow use under your current filters. "

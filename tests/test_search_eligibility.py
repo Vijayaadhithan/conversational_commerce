@@ -379,3 +379,33 @@ def test_material_conflicts_and_wrong_selected_color_cannot_satisfy_filters(pg):
         ).fetchone()[0]
         == 0
     )
+
+
+@pytest.mark.parametrize(
+    "values,title,valid",
+    [
+        ({"audience": "newborn"}, "Soft infant socks 0-3 months", True),
+        ({"audience": "newborn"}, "Adult socks", False),
+        ({"audience": "newborn"}, "Baby socks 6-12 months", False),
+        ({"audience": "baby"}, "Men's baby blue crew socks", False),
+        ({"audience": "adult"}, "Toddler Girl Sundress", False),
+        ({"designs_any": ["floral", "frill"]}, "Baby socks with ruffles", True),
+        ({"designs_any": ["floral", "frill"]}, "Flower print cotton socks", True),
+        ({"designs_any": ["floral"]}, "Non-floral socks", False),
+        ({"designs_any": ["floral"]}, "Plain cotton socks", False),
+        ({"exclude_types": ["dresses"]}, "Girls summer dress", False),
+        ({"exclude_types": ["dresses"]}, "Men's cotton jacket", True),
+        ({}, "Korean beauty foot masks and socks", False),
+    ],
+)
+def test_context_sql(scratch_database, values, title, valid):
+    from app.search_filters import filter_sql
+
+    suffix, params = filter_sql(ProductFilters(storefront_id="clothing", **values))
+    with connect_database(scratch_database) as db:
+        n = db.execute(
+            "SELECT count(*) FROM (SELECT %s::text title, 'apparel' family, 'fashion' domain, '{}'::jsonb attributes) p WHERE true"
+            + suffix,
+            [title, *params],
+        ).fetchone()[0]
+    assert bool(n) == valid

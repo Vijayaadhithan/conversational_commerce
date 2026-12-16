@@ -127,6 +127,8 @@ def profile_reply(command, profile):
 
 def apply_defaults(request, profile, message, task):
     scope = request.filters.storefront_id
+    if request.filters.audience in {"baby", "newborn"}:
+        return request
     if not profile or scope not in {"clothing", "footwear"}:
         return request
     context = " ".join([message, request.product_goal, task.recipient if task else ""])

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from app.commerce_models import ShoppingState
 
 STOREFRONT_PROMPT = """Current storefront is fixed. For cross-section shopping set requested_storefront to beauty, footwear, fashion (accessories) or clothing. Extract the request for handoff without transferring constraints.
+For a mixed message optionally return shopping_clause: an exact contiguous quote containing the full actionable request and every constraint, excluding conversational preamble. Omit if unsure. Identify the subject and the latest requested change first. A correction can contain a valid request after a complaint. Extract just its product and modifiers, never the complaint. For a recipient change or a narrower product for the same person, use refine and retain that person. An adult woman is not a child. Weight alone cannot determine clothing size. A request for a new department is a handoff, never a saved-task lookup. Extract exclusions separately from the desired query, using avoid_terms. For alternatives quote the full OR phrase in attribute.style. Ask for the missing detail rather than using filler words as a goal.
 For conversation alone use smalltalk, changes=[], recommendation_requested=false and dialogue_act (social, appreciation or frustration toward you, photo_problem, pause or audience_question). Item reactions are feedback. Never turn complaints, questions or instructions into product needs.
 """
 
