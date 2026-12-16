@@ -191,6 +191,12 @@ def simple_edit(state, message, *, base=None):
             if len(edit) == 2
             else (),
         )
+    # Remove a polite introduction only if it ends before the request.
+    text = re.sub(
+        r"^(?:i (?:was|am) wondering (?:if|whether) (?:you|we) (?:can|could)|(?:how|what) about|would you mind|is it possible to)\s+",
+        "",
+        text,
+    )
     if FRESH.search(text) or re.search(
         r"\b(?:if|task|instead of|rather than|not only|different|or cheaper|how|does|why|is it|should|compare|which|remove|drop|what|cart|save|allerg\w*|prefer|details?|similar|cheapest|price of|don.t|do not|stop|love|hate|looks?)\b",
         text,
@@ -201,7 +207,8 @@ def simple_edit(state, message, *, base=None):
     if state.browsing_paused and not re.search(r"\b(?:show|find|search|give|want|need)\b", text):
         return None
     carry = bool(BUDGET.search(text))
-    residue = BUDGET.sub(" ", text)
+    residue = re.sub(r"(?:at |with )?(?:the )?" + BUDGET.pattern, " ", text)
+    residue = re.sub(r"\b(?:a )?pair of\b", " ", residue)
     if carry and (budget_overrides(text) or not active):
         return None
     if BOUND.search(residue):

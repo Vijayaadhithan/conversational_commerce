@@ -103,6 +103,24 @@ def check(client):
         attr={"color": "black"},
     )
 
+    cid = session("footwear")
+    turn(cid, "boots with zippers under $70", "boots", "69.99", include=[["zippers"]])
+    turn(
+        cid,
+        "I was wondering if you could narrow those down to the ones with rubber soles",
+        "boots",
+        "69.99",
+        include=[["zippers"], ["rubber soles"]],
+    )
+    turn(
+        cid,
+        "I changed my mind about the zippers. Drop just that requirement.",
+        "boots",
+        "69.99",
+        include=[["rubber soles"]],
+    )
+    turn(cid, "How about a pair of sandals at the same budget?", "sandals", "69.99")
+
     cid = session("fashion")
     turn(cid, "backpacks with pockets under $65", "backpacks", "64.99", include=[["pockets"]])
     turn(

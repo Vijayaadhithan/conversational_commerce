@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from app.commerce_models import ShoppingState
 
 STOREFRONT_PROMPT = """Current storefront is fixed. For cross-section shopping set requested_storefront to beauty, footwear, fashion (accessories) or clothing. Extract the request for handoff without transferring constraints.
-Use refine for follow-ups and corrections, retaining unchanged filters. For mixed messages shopping_clause may quote the complete request verbatim without complaints. Keep every modifier. Use the women's department for an adult girl. Weight cannot establish size. Section changes are handoffs. For mandatory features lacking typed filters use require_listing. For exclusions use exclude_listing. Quote the feature exactly as value (keep OR alternatives together) with its operator in evidence. Soft preferences use need. Clarify ambiguity.
+Use refine for follow-ups and corrections, retaining unchanged filters. For mixed messages shopping_clause may quote the complete request verbatim without complaints. Keep every modifier. Use the women's department for an adult girl. Weight cannot establish size. Section changes are handoffs. For mandatory features lacking typed filters use require_listing. For exclusions use exclude_listing. Quote the feature exactly as value (keep OR alternatives together) with its operator in evidence. Use remove_listing for one named saved feature. Never replace a whole list. Soft preferences use need. Clarify ambiguity.
 For conversation alone use smalltalk, changes=[], recommendation_requested=false and dialogue_act (social, appreciation or frustration toward you, photo_problem, pause or audience_question). Item reactions are feedback. Never turn complaints, questions or instructions into product needs.
 """
 
@@ -86,6 +86,14 @@ def planner_context(state: "ShoppingState", message: str, dialogue=(), *, compac
             item = {"id": task.id, "query": task.query}
         if task.id == state.active_task_id:
             filters = task.filters.model_dump(mode="json", exclude_none=True)
+            # Keep model-facing names aligned with the change schema. Stored
+            # alternatives belong to one requirement and must stay together.
+            if task.filters.listing_terms:
+                filters["require_listing"] = [
+                    " or ".join(group) for group in filters.pop("listing_terms")
+                ]
+            if task.filters.excluded_terms:
+                filters["exclude_listing"] = filters.pop("excluded_terms")
             if len(task.filters.exclude_brands) > 10:
                 filters["exclude_brands"] = task.filters.exclude_brands[-10:]
                 item["excluded_brand_count"] = len(task.filters.exclude_brands)

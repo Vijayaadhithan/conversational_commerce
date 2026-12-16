@@ -141,7 +141,7 @@ def test_handoff_carries_only_the_explicitly_requested_price():
 
 
 def test_planner_omitted_constraint_is_recovered_from_latest_message(tmp_path):
-    msg = "I was wondering if you could narrow those down to the ones with reflective piping"
+    msg = "The trouble is visibility on my commute, so please narrow those down to the ones with reflective piping"
     _, app, calls = harness(
         tmp_path, {msg: plan("new_task", msg, scope="shopping", recommendation_requested=True)}
     )
@@ -273,3 +273,73 @@ def test_partial_pattern_cannot_discard_second_feature(tmp_path):
             and filters.designs_any == ["frill"]
             and filters.audience == "baby"
         )
+
+
+def test_provider_uses_saved_filter_names_without_authority_to_clear():
+    task = ShoppingTask(
+        id=1, query="boots", filters=ProductFilters(max_price=70, listing_terms=[["zippers"]])
+    )
+    msg = "Narrow it down to ones with rubber soles"
+    proposal = IntentPlan.model_validate(
+        plan(
+            "refine",
+            msg,
+            change("listing_terms", ["rubber soles"], "rubber soles"),
+            recommendation_requested=True,
+        )
+    )
+    apply_changes(task, proposal, msg, storefront_id="footwear")
+    assert task.filters.listing_terms == [["zippers"], ["rubber soles"]]
+    for value in [[], ["heels", "wedges"], [["heels"]]]:
+        with pytest.raises(ValidationError):
+            IntentPlan.model_validate(plan("refine", msg, change("listing_terms", value, msg)))
+    for command in [
+        "Drop just that requirement",
+        "Do not drop zippers",
+        "remove everything except zippers",
+        "keep zippers but drop rubber soles",
+    ]:
+        proposal = IntentPlan.model_validate(
+            plan(
+                "refine",
+                command,
+                change("remove_listing", "zippers", command),
+                recommendation_requested=True,
+            )
+        )
+        with pytest.raises(IntentError):
+            apply_changes(task, proposal, command, storefront_id="footwear")
+    command = "Please remove zippers"
+    proposal = IntentPlan.model_validate(
+        plan(
+            "refine",
+            command,
+            change("remove_listing", "zippers", command),
+            recommendation_requested=True,
+        )
+    )
+    apply_changes(task, proposal, command, storefront_id="footwear")
+    assert task.filters.listing_terms == [["rubber soles"]] and task.filters.max_price == 70
+
+
+def test_planner_cannot_narrow_an_or_expression_to_one_alternative():
+    msg = "I need jackets with buckles or snaps"
+    p = IntentPlan.model_validate(
+        plan(
+            "refine",
+            msg,
+            change("require_listing", "buckles", "with buckles"),
+            recommendation_requested=True,
+        )
+    )
+    task = ShoppingTask(id=1, query="jackets")
+    apply_changes(task, p, msg, storefront_id="clothing")
+    assert task.filters.listing_terms == [["buckles", "snaps"]]
+
+
+def test_reactions_and_optional_remarks_are_not_mandatory():
+    msg = "Ideally something with side zippers"
+    p = IntentPlan.model_validate(plan("refine", msg, recommendation_requested=True))
+    task = ShoppingTask(id=1, query="boots")
+    apply_changes(task, p, msg, storefront_id="footwear")
+    assert not task.filters.listing_terms

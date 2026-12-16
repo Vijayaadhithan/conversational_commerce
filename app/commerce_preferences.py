@@ -29,7 +29,13 @@ from app.commerce_text import (
     normalized,
     product_mentions,
 )
-from app.listing_constraints import OPERATORS, apply_features, planner_features, quoted_features
+from app.listing_constraints import (
+    OPERATORS,
+    apply_features,
+    planner_features,
+    planner_removal,
+    quoted_features,
+)
 from app.search_models import ProductFilters
 from app.search_normalization import normalize_search
 
@@ -280,7 +286,8 @@ def apply_changes(task, plan, message, *, storefront_id=None):
     fields = task.filters.model_dump(mode="json")
     scope = plan.requested_storefront or storefront_id or task.filters.storefront_id
     features = planner_features(plan, message)
-    if features and (
+    removal = planner_removal(task.filters, plan, message)
+    if (features or removal) and (
         not scope
         or plan.intent not in {"search", "new_task", "refine", "clarify"}
         or plan.recommendation_requested is False
@@ -529,7 +536,7 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         effective.append(change)
     plan.changes = effective
     _apply_literal_filters(task, fields, plan, message, scope)
-    apply_features(task, fields, features, message)
+    apply_features(task, fields, features, message, removal)
     if scope:
         check_coverage(task, fields, plan, message)
     if fields.get("min_price") is not None and fields.get("max_price") is not None:

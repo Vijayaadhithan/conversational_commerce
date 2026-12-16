@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from app.commerce_errors import IntentError, PreferenceConflict
 from app.commerce_text import evidence_ok, negated, normalized, product_mentions
 
-OPERATORS = {"require_listing", "exclude_listing"}
+OPERATORS = {"require_listing", "exclude_listing", "remove_listing"}
 NEGATIVE = r"without|excluding|exclude|except(?: for)?|apart from|other than|anything but|avoid|no more|no|not"
 POSITIVE = r"with|featuring|must (?:have|include)|has to have|needs? to have|must be|in"
 MARK = re.compile(rf"\b(?P<op>{NEGATIVE}|{POSITIVE})\s+")
@@ -96,6 +96,8 @@ def planner_features(plan, message):
     for c in plan.changes:
         if c.field not in OPERATORS:
             continue
+        if c.field == "remove_listing":
+            continue
         negative = c.field == "exclude_listing"
         words = normalized(c.value) if isinstance(c.value, str) else ""
         if (
@@ -128,6 +130,57 @@ def saved_feature(filters, phrase):
     ) or any(canonical(phrase) == canonical(x) for x in filters.excluded_terms)
 
 
+def named_removal(filters, text):
+    """Resolve an explicit removal against one saved term mentioned in this turn."""
+    text = normalized(text).strip(" .?!…")
+    if not re.search(
+        r"\b(?:remove|drop|clear|forget|skip|no longer (?:need|want)|don.t need)\b", text
+    ):
+        return None
+    if re.search(
+        r"\b(?:never|don.t (?!need)|do not|not to|unless|if|except|all|instead of|cart|wishlist|order|task|budget|size|price|color|brand)\b",
+        text,
+    ):
+        return None
+    terms = [*filters.excluded_terms, *(" or ".join(g) for g in filters.listing_terms)]
+    matches = [
+        term
+        for term in terms
+        if re.search(r"\b" + re.escape(canonical(term)) + r"\b", canonical(text))
+    ]
+    if len(matches) != 1:
+        return None
+    name = re.escape(canonical(matches[0]))
+    direct = (
+        r"(?:remove|drop|clear|forget|skip|no longer (?:need|want)|don.t need) (?:just |only )?(?:the )?"
+        + name
+    )
+    reference = (
+        name
+        + r"[ ,.:!—-]+(?:please )?(?:drop|remove|clear|skip) (?:only |just )?(?:it|that|this)(?: requirement| filter| condition)?"
+    )
+    if re.search(r"\b(?:" + direct + "|" + reference + r")\b", canonical(text)):
+        return matches[0]
+    return None
+
+
+def planner_removal(filters, plan, message):
+    proposals = [c for c in plan.changes if c.field == "remove_listing"]
+    if not proposals:
+        return ""
+    name = named_removal(filters, message)
+    change = proposals[0]
+    if (
+        not name
+        or len(proposals) != 1
+        or not evidence_ok(change.evidence, message)
+        or not isinstance(change.value, str)
+        or canonical(change.value) != canonical(name)
+    ):
+        raise IntentError("Remove only one explicitly named saved feature")
+    return name
+
+
 def edit_feature(filters, text):
     text = normalized(text).strip(" .?!…")
     if m := re.fullmatch(
@@ -135,6 +188,12 @@ def edit_feature(filters, text):
     ):
         if saved_feature(filters, m[2]) and permitted(m[1]):
             return (m[2], m[1])
+    if name := named_removal(filters, text):
+        # A compound instruction must still go through the planner.
+        if not re.search(
+            r"\b(?:and|also|but|plus|with|without|keep|change to|under|over)\b|[$\d]", text
+        ):
+            return (name,)
     for pattern in [REMOVE, REPLACE]:
         match = pattern.fullmatch(text)
         if match and saved_feature(filters, match[1]):

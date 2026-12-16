@@ -341,6 +341,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             )
             or filters.audience
             or filters.designs_any
+            or filters.listing_terms
             or filters.exclude_types
             or filters.attributes.get("fragrance_free")
             or task.query == "moisturizers for men"

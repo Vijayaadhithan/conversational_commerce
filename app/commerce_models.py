@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 # Retain established imports while runtime consumers use the owning modules.
 from app.commerce_prompts import PLANNER_PROMPT as PLANNER_PROMPT
@@ -23,6 +23,7 @@ FieldName = Literal[
     "need",
     "recipient",
     "require_listing",
+    "remove_listing",
     "exclude_listing",
     "domain",
     "family",
@@ -58,6 +59,23 @@ class Change(BaseModel):
     field: FieldName
     value: str | StrictBool | None
     evidence: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def single_listing_change(cls, raw):
+        """Some providers mirror a stored filter instead of returning a scalar delta.
+        Map only unambiguous singletons. Empty lists are never removal authority.
+        """
+        if not isinstance(raw, dict) or not isinstance(raw.get("field"), str):
+            return raw
+        names = {"listing_terms": "require_listing", "excluded_terms": "exclude_listing"}
+        key = names.get(raw["field"], raw["field"])
+        if key not in {"require_listing", "exclude_listing"}:
+            return raw
+        value = raw.get("value")
+        if isinstance(value, list) and len(value) == 1 and isinstance(value[0], str):
+            value = value[0]
+        return {**raw, "field": key, "value": value}
 
 
 class TaskRequest(BaseModel):
