@@ -9,6 +9,7 @@ from app.commerce_goals import snow_results_correction
 from app.commerce_intent import archive_task_number, filter_edit_plan, return_task_name
 from app.commerce_models import ACTIVE_TASK_LIMIT, IntentPlan, PendingSearch, ShoppingState
 from app.commerce_recommendations import recommend_or_inspect
+from app.commerce_refinements import linked
 from app.commerce_requests import EACH_BUDGET, multi_requests
 from app.commerce_shared_refinement import (
     pending_target,
@@ -319,6 +320,7 @@ def handle_turn(saved, plan, message, search):
         and state.active()
         and len(state.displayed_task_ids) <= 1
         and not explicit_task
+        and not (plan.intent == "refine" and linked(state, message))
         and plan.intent in {"search", "refine", "new_task"}
         and re.match(
             r"\s*(?:(?:please|okay|ok|now|just)[\s,.!]+)*(?:show me|find(?: me)?|give me)\b",

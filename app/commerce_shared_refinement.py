@@ -17,6 +17,8 @@ NATURAL = re.compile(
     re.I,
 )
 SHAREABLE = {
+    "require_listing",
+    "exclude_listing",
     "need",
     "attribute.color",
     "attribute.size",

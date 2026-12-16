@@ -50,6 +50,19 @@ AttributeValue = (
 ProductID = Annotated[str, StringConstraints(pattern=r"^amazon:[A-Z0-9]{10}$")]
 
 
+# Required groups are ANDed. Alternatives within one group are ORed.
+ListingPhrase = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=2,
+        max_length=70,
+        pattern=r"^[\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+)*$",
+    ),
+]
+ListingGroup = Annotated[list[ListingPhrase], Field(min_length=1, max_length=4)]
+
+
 class ProductFilters(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     storefront_id: StorefrontID | None = None
@@ -71,6 +84,12 @@ class ProductFilters(BaseModel):
     )
     audience: Literal["baby", "newborn", "adult"] | None = Field(
         default=None, exclude_if=lambda x: x is None
+    )
+    listing_terms: list[ListingGroup] = Field(
+        default_factory=list, max_length=6, exclude_if=lambda v: not v
+    )
+    excluded_terms: list[ListingPhrase] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda v: not v
     )
     designs_any: list[Literal["floral", "frill"]] = Field(
         default_factory=list, max_length=2, exclude_if=lambda x: not x

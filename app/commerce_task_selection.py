@@ -17,6 +17,7 @@ from app.commerce_preferences import (
     preserve_literal_preferences,
     preserve_unextracted_concerns,
 )
+from app.commerce_refinements import linked
 from app.commerce_task_history import make_search_room, task_limit_reply
 from app.commerce_text import (
     evidence_ok,
@@ -162,11 +163,7 @@ def normalize_plan(state, plan, message):
             )
             and not re.search(r"\binstead\b", message, re.I)
         ):
-            if (
-                active.filters.audience
-                and plan.intent == "refine"
-                and re.search(r"\b(?:only|just|same|those|these|from that)\b", message, re.I)
-            ):
+            if state.storefront_id and plan.intent == "refine" and linked(state, message):
                 return None
             plan.intent = "new_task"
         elif plan.intent == "switch_task":

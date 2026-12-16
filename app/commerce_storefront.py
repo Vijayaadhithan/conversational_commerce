@@ -8,6 +8,7 @@ from app.commerce_errors import IntentError, PreferenceConflict, ScopeConflict
 from app.commerce_goals import snow_results_correction
 from app.commerce_intent import filter_edit_plan
 from app.commerce_models import IntentPlan, ShoppingState
+from app.commerce_refinements import explicit_budget
 from app.commerce_requests import multi_requests
 from app.commerce_shared_refinement import (
     pending_target,
@@ -100,6 +101,10 @@ def route_request(
     if not any(target["storefront_id"] != state.storefront_id for target in targets):
         return None
     for target in targets:
+        request = explicit_budget(state, target["message"])
+        if request is None:
+            return clarification(state, "Which price range should I use in the new section?")
+        target["message"] = request
         section = STOREFRONTS[target["storefront_id"]]
         target.update(label=section["label"], href="/" + target["storefront_id"])
     return state, {

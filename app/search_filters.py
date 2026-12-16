@@ -41,7 +41,47 @@ GARMENT = {
 DESIGN = {"floral": r"\m(florals?|flower(s|y)?)\M", "frill": r"\m(frill(s|ed|y)?|ruffle[ds]?)\M"}
 
 
+def _listing_pattern(phrase):
+    """Only literal words enter a bound pattern. Allow spacing and simple plurals."""
+    tokens = re.findall(r"[^\W_]+", phrase.lower())
+    last = tokens[-1]
+    if len(last) > 3 and last.endswith("s") and not last.endswith(("ss", "us", "is")):
+        tokens[-1] = last[:-1] + "s?"
+    elif len(last) > 2 and not last.endswith("s"):
+        tokens[-1] = last + "s?"
+    return r"\m" + r"[-[:space:]]+".join(tokens) + r"\M"
+
+
+def listing_filters(filters, clauses, values):
+    # Only check shopper-facing text and attribute values, never metadata keys,
+    # URLs, recommendation text, or the user's own search query.
+    text = """concat_ws(' | ',p.title,p.attributes #>> '{pattern,value}',
+      p.attributes #>> '{style,value}',p.attributes #>> '{material,value}',
+      p.attributes #>> '{benefits,value}',p.attributes #>> '{item_form,value}',
+      p.attributes #>> '{color,value}',p.attributes #>> '{product_type,value}')"""
+    for group in filters.listing_terms:
+        allowed = []
+        for term in group:
+            pattern = _listing_pattern(term)
+            allowed.append(f"({text} ~* %s AND {text} !~* %s)")
+            values.extend(
+                (
+                    pattern,
+                    r"\m(no|not|without|non|free of)[ -]+(any )?"
+                    + pattern
+                    + "|"
+                    + pattern
+                    + r"[ -]+free\M",
+                )
+            )
+        clauses.append("(" + " OR ".join(allowed) + ")")
+    for term in filters.excluded_terms:
+        clauses.append(text + " !~* %s")
+        values.append(_listing_pattern(term))
+
+
 def contextual_filters(filters, clauses, values):
+    listing_filters(filters, clauses, values)
     if filters.storefront_id == "clothing":
         clauses.append("p.title !~* %s")
         values.append(APPAREL_CONFLICT)

@@ -44,6 +44,7 @@ from app.commerce_text import (
     requested_product_count,
 )
 from app.demo_inventory import inventory_question, inventory_reply
+from app.listing_constraints import describe_features
 from app.listing_quality import title_product_type
 from app.sales_decision import listing_rating
 from app.search_models import (
@@ -349,6 +350,9 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
     )
     if filters.audience in {"newborn", "baby"} and plan.intent != "similar":
         query = " ".join([filters.audience, query, *filters.designs_any])
+    terms = " ".join(" or ".join(group) for group in filters.listing_terms)
+    if terms and len((query + " " + terms).encode()) <= 1000:
+        query += " " + terms
     request = ProductSearchRequest(
         rerank=not exact_context,
         query=query,
@@ -473,6 +477,11 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             reply += f"\nI can show up to {limit} in this batch. Ask for more to continue."
         elif requested and len(products) < requested:
             reply += f"\nThis search returned {len(products)} of the {requested} you requested."
+    if wording := describe_features(filters):
+        if products:
+            reply += "\nI filtered for listings " + wording + "."
+        elif not alternative and plan.intent != "more" and not filters.designs_any:
+            reply = f"I couldn’t find a match for {task.query} with all your filters. I checked for listings {wording}. Which requirement would you like to change?"
     if response.get("shopping_defaults"):
         reply += (
             "\nI used your saved preferences for " + describe(response["shopping_defaults"]) + "."

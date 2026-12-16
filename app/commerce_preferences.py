@@ -13,6 +13,7 @@ from app.commerce_models import (
 )
 from app.commerce_ratings import rating_requirements
 from app.commerce_recipients import recipient_evidence
+from app.commerce_refinements import check_coverage
 from app.commerce_taxonomy import FAMILIES
 from app.commerce_text import (
     FOREIGN_CURRENCY,
@@ -28,6 +29,7 @@ from app.commerce_text import (
     normalized,
     product_mentions,
 )
+from app.listing_constraints import OPERATORS, apply_features, planner_features, quoted_features
 from app.search_models import ProductFilters
 from app.search_normalization import normalize_search
 
@@ -238,7 +240,21 @@ def _apply_literal_filters(task, fields, plan, message, scope):
         and plan.recommendation_requested is not False
     ):
         recipient = recipient_evidence(message)
+        infant = re.search(
+            r"\b(new[ -]?borns?|just born|infants?|bab(?:y|ies))\b(?! (?:blue|pink|shower|doll))",
+            message,
+            re.I,
+        )
+        if infant and not negated(infant[0], message) and not recipient:
+            age = "newborn" if "born" in infant[0].lower() else "baby"
+            fields["audience"] = age
+            fields["attributes"].pop("department", None)
+            task.sources.pop("attribute.department", None)
+            task.recipient = age
+            task.sources["recipient"] = {"value": age, "evidence": infant[0]}
         if recipient:
+            if fields.get("audience") in {"newborn", "baby"} or recipient[1] in {"boys", "girls"}:
+                fields.pop("audience", None)
             literal, department = recipient
             only = re.search(r"\b(?:only|just|exclusively)\b", message, re.I)
             task.recipient = literal
@@ -263,6 +279,37 @@ def _apply_literal_filters(task, fields, plan, message, scope):
 def apply_changes(task, plan, message, *, storefront_id=None):
     fields = task.filters.model_dump(mode="json")
     scope = plan.requested_storefront or storefront_id or task.filters.storefront_id
+    features = planner_features(plan, message)
+    if features and (
+        not scope
+        or plan.intent not in {"search", "new_task", "refine", "clarify"}
+        or plan.recommendation_requested is False
+    ):
+        raise IntentError("Listing conditions require an explicit storefront request")
+    plan.changes = [c for c in plan.changes if c.field not in OPERATORS]
+    if (
+        scope
+        and plan.recommendation_requested is not False
+        and plan.intent in {"search", "new_task", "refine", "clarify"}
+    ):
+        for feature in quoted_features(message):
+            if not feature.excluded and " or " in feature.words:
+                alternatives = feature.words.split(" or ")
+                features = [f for f in features if f.excluded or f.words not in alternatives]
+                if any(
+                    c.field.startswith("attribute.")
+                    and c.value
+                    and normalized(str(c.value)) in alternatives
+                    for c in plan.changes
+                ):
+                    raise PreferenceConflict("Should I accept either option, or is one required?")
+            if not any(
+                c.field.startswith("attribute.")
+                and c.value
+                and normalized(str(c.value)) == feature.words
+                for c in plan.changes
+            ):
+                features.append(feature)
     semantic_scope = semantic_product_scope(plan, message, storefront_id=scope)
     if semantic_scope:
         fields.update(domain=semantic_scope["domain"], family=semantic_scope["family"])
@@ -482,6 +529,9 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         effective.append(change)
     plan.changes = effective
     _apply_literal_filters(task, fields, plan, message, scope)
+    apply_features(task, fields, features, message)
+    if scope:
+        check_coverage(task, fields, plan, message)
     if fields.get("min_price") is not None and fields.get("max_price") is not None:
         low, high = Decimal(fields["min_price"]), Decimal(fields["max_price"])
         if low.is_finite() and high.is_finite() and low >= 0 and high >= 0 and low > high:

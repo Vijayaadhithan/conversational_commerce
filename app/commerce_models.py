@@ -22,6 +22,8 @@ FieldName = Literal[
     "query",
     "need",
     "recipient",
+    "require_listing",
+    "exclude_listing",
     "domain",
     "family",
     "brand",
