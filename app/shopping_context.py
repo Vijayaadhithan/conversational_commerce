@@ -79,13 +79,15 @@ class Request:
 
 def section_request(text):
     """Accept an explicit destination, including a fresh start in a different section."""
+    if re.search(r"\bno\b", text.replace("no saved tasks", "")) or re.search(r"\d|[$€£₹]", text):
+        return None
     match = SECTION.search(text)
     if not match or re.search(r"\b(?:except|without|not|avoid|don.t|no more|back to)\b", text):
         return None
     rest = text[: match.start()] + " " + text[match.end() :]
     words = set(re.findall("[a-z]+", rest))
     if words - set(
-        "can could would you show get give find browse some me us please only just any more i want need all fresh new start over no saved tasks let s go to switch open see the in products what do have now instead take looking for".split()
+        "can could would you we move head over switch navigate take change jump visit show get give find browse some me us please only just any more i want need all fresh new start no saved tasks let s go to open see the in products what do have now instead looking for".split()
     ):
         return None
     return SCOPES[match[1].split()[0]]

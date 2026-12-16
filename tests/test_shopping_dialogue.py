@@ -426,3 +426,29 @@ def test_restore_previous_design_after_unverified_refinement(shop, monkeypatch):
     assert send("yes please")["products"]
     assert calls[-1].filters.designs_any == ["floral", "frill"]
     assert calls[-1].filters.audience == "baby"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "can we switch to beauty?",
+        "could we move over to the beauty section please",
+        "let’s go to beauty now",
+    ],
+)
+def test_switch_section_never_opens_task_picker(shop, message):
+    new, _, _, calls, _ = shop
+    send = new()
+    send("newborn socks")
+    send("anything except dresses")
+    result = send(message)
+    assert result["action"] == "handoff"
+    assert result["handoff"]["targets"][0]["storefront_id"] == "beauty"
+    assert len(calls) == 2
+
+
+def test_bare_section_request_does_not_drop_price_or_negation():
+    from app.shopping_context import section_request
+
+    assert section_request("no beauty products") is None
+    assert section_request("show me beauty products for $50") is None
