@@ -62,19 +62,27 @@ def load_shop_products(database_url, product_ids, *, image_limit=1):
         if active is None:
             raise CatalogError("No active catalog")
         rows = db.execute(
-            """SELECT p.product_id, p.domain, p.family, p.document, d.quantity, d.variants
+            """SELECT p.product_id, p.domain, p.family, p.document, d.quantity, d.variants, pdp.profile
                FROM commerce.catalog_products p
                LEFT JOIN commerce.demo_inventory d USING (import_id, product_id)
+               LEFT JOIN commerce.catalog_pdp_profiles pdp USING (import_id, product_id)
                WHERE p.import_id=%s AND p.product_id=ANY(%s)""",
             (active[0], list(product_ids)),
         ).fetchall()
     products = {}
-    for product_id, domain, family, document, quantity, variants in rows:
+    for product_id, domain, family, document, quantity, variants, pdp_profile in rows:
         storefront = FAMILY_STOREFRONT.get(family)
         if storefront and STOREFRONTS[storefront]["domain"] == domain:
             products[product_id] = (
                 storefront,
-                catalog_product(product_id, document, quantity, variants, image_limit=image_limit),
+                catalog_product(
+                    product_id,
+                    document,
+                    quantity,
+                    variants,
+                    image_limit=image_limit,
+                    profile=pdp_profile,
+                ),
             )
     return products
 

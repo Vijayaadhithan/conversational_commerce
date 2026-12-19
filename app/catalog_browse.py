@@ -6,7 +6,8 @@ import psycopg
 
 from app.catalog import CatalogError
 from app.catalog_enrichment import apparel_claims
-from app.demo_inventory import inventory_payload, listing_presentation
+from app.catalog_pdp import pdp_presentation
+from app.demo_inventory import inventory_payload
 from app.storefronts import STOREFRONTS
 
 DEFAULT_PAGE_SIZE = 5
@@ -80,16 +81,22 @@ class CatalogChanged(Exception):
     pass
 
 
-def catalog_product(product_id, document, quantity, variants, *, image_limit=1):
+def catalog_product(product_id, document, quantity, variants, *, image_limit=1, profile=None):
+    presentation = pdp_presentation(document, profile)
+    brand_value = (
+        document["brand"]["value"]
+        if document.get("brand")
+        else (profile.get("resolved_brand") if isinstance(profile, dict) else None)
+    )
     return {
         "product_id": product_id,
         "title": document["title"],
-        "brand": {"value": document["brand"]["value"]} if document["brand"] else None,
+        "brand": {"value": brand_value} if brand_value else None,
         "price": {key: document["price"][key] for key in ("amount", "currency")},
         "attributes": apparel_claims(document),
         "image_urls": document["image_urls"][:image_limit],
         "demo_inventory": inventory_payload(quantity, variants),
-        **listing_presentation(document),
+        **presentation,
     }
 
 
@@ -139,9 +146,10 @@ def catalog_browse(
         if in_stock:
             filters.append("d.quantity > 0")
         rows = db.execute(
-            """SELECT p.product_id, p.document, d.quantity, d.variants
+            """SELECT p.product_id, p.document, d.quantity, d.variants, pdp.profile
                 FROM commerce.catalog_products p
                 LEFT JOIN commerce.demo_inventory d USING (import_id, product_id)
+                LEFT JOIN commerce.catalog_pdp_profiles pdp USING (import_id, product_id)
                 WHERE """
             + " AND ".join(filters)
             + " ORDER BY p.product_id LIMIT %s",
@@ -150,8 +158,8 @@ def catalog_browse(
 
     return {
         "products": [
-            catalog_product(product_id, document, quantity, variants)
-            for product_id, document, quantity, variants in rows[:page_size]
+            catalog_product(product_id, document, quantity, variants, profile=pdp_profile)
+            for product_id, document, quantity, variants, pdp_profile in rows[:page_size]
         ],
         "next_cursor": f"{import_id}.{rows[page_size - 1][0]}" if len(rows) > page_size else None,
     }

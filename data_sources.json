@@ -19,6 +19,12 @@
       "filename": "meta_Beauty_and_Personal_Care.jsonl.gz",
       "url": "https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/meta_categories/meta_Beauty_and_Personal_Care.jsonl.gz",
       "compressed_bytes": 711243207
+    },
+    {
+      "name": "Clothing_Shoes_and_Jewelry",
+      "filename": "meta_Clothing_Shoes_and_Jewelry.jsonl.gz",
+      "url": "https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/meta_categories/meta_Clothing_Shoes_and_Jewelry.jsonl.gz",
+      "compressed_bytes": 4051587355
     }
   ]
 }

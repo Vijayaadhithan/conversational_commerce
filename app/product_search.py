@@ -6,10 +6,11 @@ import time
 
 from app.catalog import CatalogError, connect_database
 from app.catalog_enrichment import apparel_claims
+from app.catalog_pdp import pdp_presentation
 from app.commerce_goals import snow_footwear
 from app.commerce_text import bundle_request
 from app.demo_inventory import VERSION as DEMO_INVENTORY_VERSION
-from app.demo_inventory import inventory_payload, listing_presentation
+from app.demo_inventory import inventory_payload
 from app.embedding_text import contract
 from app.embeddings import EmbeddingSettings, create_embedder, query_vector
 from app.listing_explanations import concern_evidence, footwear_weather_evidence
@@ -268,19 +269,22 @@ def search_catalog(
     fused = reciprocal_rank_fusion(keyword, semantic)[: candidate_limit or request.limit]
     scoped = bool(request.filters.storefront_id)
     records = {
-        product_id: (record, quantity, variants)
-        for product_id, record, quantity, variants in db.execute(
-            """SELECT p.product_id, p.document, d.quantity, d.variants
-            FROM commerce.catalog_products p LEFT JOIN commerce.demo_inventory d
+        product_id: (record, quantity, variants, pdp_profile)
+        for product_id, record, quantity, variants, pdp_profile in db.execute(
+            """SELECT p.product_id, p.document, d.quantity, d.variants, pdp.profile
+            FROM commerce.catalog_products p
+            LEFT JOIN commerce.demo_inventory d
               ON %s AND d.import_id=p.import_id AND d.product_id=p.product_id
+            LEFT JOIN commerce.catalog_pdp_profiles pdp
+              ON %s AND pdp.import_id=p.import_id AND pdp.product_id=p.product_id
             WHERE p.import_id=%s AND p.product_id=ANY(%s)""",
-            (scoped, pinned["import_id"], [item[0] for item in fused]),
+            (scoped, scoped, pinned["import_id"], [item[0] for item in fused]),
         ).fetchall()
     }
     bundle = bundle_request(request.product_goal)
     snow_use = snow_footwear(request.product_goal)
     for product_id, ranking in fused:
-        record, quantity, variants = records[product_id]
+        record, quantity, variants, pdp_profile = records[product_id]
         if not category_allowed(record.get("category"), request.filters.storefront_id):
             raise CatalogError("Catalog category does not match the requested storefront")
         if request.filters.storefront_id == "clothing":
@@ -307,7 +311,7 @@ def search_catalog(
                 "selected_observation": record["selected_observation"],
                 **(
                     {
-                        **listing_presentation(record),
+                        **pdp_presentation(record, pdp_profile),
                         "demo_inventory": inventory_payload(quantity, variants),
                     }
                     if scoped

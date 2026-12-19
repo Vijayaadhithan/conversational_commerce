@@ -19,6 +19,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 
+from app.catalog_pdp import seed_missing_pdp_profiles
 from app.demo_inventory import seed_missing_inventory
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -156,6 +157,7 @@ class CatalogSource:
     import_id: str
     stream: object
     count: int
+    run_dir: Path | None = None
 
     def rows(self):
         self.stream.seek(0)
@@ -230,7 +232,13 @@ def validated_source(output_dir, manifest_path=None):
             expected["sha256"],
         ):
             raise CatalogError("Subset count, byte size, or SHA-256 differs from manifest")
-        yield CatalogSource(manifest, hashlib.sha256(manifest_bytes).hexdigest(), stream, count)
+        yield CatalogSource(
+            manifest,
+            hashlib.sha256(manifest_bytes).hexdigest(),
+            stream,
+            count,
+            run_dir=path.parent,
+        )
 
 
 def connect_database(database_url, **kwargs):
@@ -293,7 +301,9 @@ def apply_migrations(db):
                 "INSERT INTO commerce.schema_migrations(version, sha256) VALUES (%s, %s)",
                 (path.name, digest),
             )
-        return seed_missing_inventory(db)
+        seeded = seed_missing_inventory(db)
+        seed_missing_pdp_profiles(db)
+        return seeded
 
 
 def _check_schema(db):
@@ -411,6 +421,22 @@ def import_catalog(db, source, *, activate=True):
                 SELECT import_id, ordinal, document, source_line_sha256 FROM catalog_stage""")
             verify_catalog(db, source, require_active=False)
         seed_missing_inventory(db, source.import_id)
+        profiles_path = None
+        if source.run_dir is not None:
+            candidate = (source.run_dir / "pdp_profiles.jsonl").resolve()
+            if candidate.is_relative_to(source.run_dir) and candidate.is_file():
+                expected_pdp = source.manifest.get("outputs", {}).get("pdp_profiles.jsonl")
+                if expected_pdp is not None:
+                    with candidate.open("rb") as pdp_stream:
+                        actual_sha = hashlib.file_digest(pdp_stream, "sha256").hexdigest()
+                    if actual_sha != expected_pdp.get(
+                        "sha256"
+                    ) or candidate.stat().st_size != expected_pdp.get("bytes"):
+                        raise CatalogError(
+                            "PDP profiles checksum or byte size differs from manifest"
+                        )
+                profiles_path = candidate
+        seed_missing_pdp_profiles(db, source.import_id, profiles_path=profiles_path)
         active = db.execute(
             "SELECT import_id FROM commerce.catalog_active WHERE singleton"
         ).fetchone()
