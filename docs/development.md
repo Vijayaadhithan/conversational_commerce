@@ -32,6 +32,8 @@ For optional Mixedbread reranking, install `requirements-reranker.txt`, then run
 3.1 GB. MPS selection requires a real GPU operation; CPU needs more memory.
 Hosted providers and the smaller CPU fallback are described in
 [operations](operations.md#model-providers).
+For Voyage with MiniLM fallback, install `requirements-fallback.lock` in
+the development environment. Only Mixedbread needs `--with-reranker`.
 
 ## Checks and code organization
 
@@ -72,42 +74,54 @@ Keep generated reports out of Git; avoid per-release Markdown plans and handoffs
 
 ## Catalog import and enrichment
 
-The [ETL project](https://github.com/Vijayaadhithan/conversational_commerce_etl)
-publishes normalized data. `scripts/download_catalogs.py` downloads and verifies the
-sources in [data_sources.json](../data_sources.json); archives remain ignored.
+The default import source is `data/ecommerce_full`. The balanced workflow targets
+20,000 products, with 5,000 each for beauty, clothing, fashion and footwear.
+An existing snapshot can be validated and imported without the raw archives.
 
 ```dotenv
 CATALOG_DATABASE_URL=postgresql:///conversational_commerce
-CATALOG_ETL_OUTPUT_DIR=../conversational_commerce_etl/data/processed
+CATALOG_ETL_OUTPUT_DIR=data/ecommerce_full
 ```
+
+For a **new build only**, download the four archives listed in
+[data_sources.json](../data_sources.json) and curate into a new directory.
+Reusing a directory can overwrite the current snapshot and its pointer.
+
+```sh
+.venv/bin/python scripts/download_catalogs.py
+.venv/bin/python scripts/curate_balanced_catalog.py --output-dir data/ecommerce_next
+.venv/bin/python scripts/enrich_full_ecommerce.py --catalog-dir data/ecommerce_next --llm-polish none
+```
+
+Review the curation and enrichment reports before importing. Check all four
+archives were included and the storefront quotas were met. The optional
+`--llm-polish sparse` setting can use paid Gemini calls. Keep the entire run,
+including `raw_selected.jsonl` for future enrichment, and the `current.json`
+pointer. The four raw archives can be downloaded again for a future rebuild.
+
+Use the intended snapshot directory for the following commands. For example,
+set `CATALOG_ETL_OUTPUT_DIR=data/ecommerce_next` for the new build above.
+Initialize a new database once, then stage the import and use its printed ID.
 
 ```sh
 .venv/bin/python scripts/init_catalog.py --create-database
 .venv/bin/python scripts/import_catalog.py --check-only
-.venv/bin/python scripts/import_catalog.py
-.venv/bin/python scripts/verify_catalog.py
-```
-
-Database creation needs appropriate privileges; omit `--create-database` for an
-existing database. `CATALOG_ADMIN_DATABASE_URL` can select a separate creation role.
-Initialization refuses administrative/template databases. Migrations are checksummed.
-Imports are transactional and idempotent; failed imports preserve existing snapshots.
-
-For source-backed enrichment, configure `CATALOG_ENRICHMENT_SOURCE_DIR` and
-`CATALOG_ENRICHMENT_OUTPUT_DIR`. The demo retains `data/duckdb_demo` and writes
-`data/enriched_duckdb`. Enrichment does not change selected IDs or invent missing facts.
-
-```sh
-.venv/bin/python scripts/enrich_catalog.py
-.venv/bin/python scripts/import_catalog.py --etl-output-dir data/enriched_duckdb --stage
+.venv/bin/python scripts/import_catalog.py --stage
 .venv/bin/python scripts/build_search_index.py --catalog-import-id IMPORT_ID
-.venv/bin/python scripts/verify_catalog.py --etl-output-dir data/enriched_duckdb
+.venv/bin/python scripts/verify_catalog.py
 .venv/bin/python scripts/verify_search_index.py
 ```
 
-Use the printed import ID. Staging preserves the serving generation until index
-verification publishes both pointers. For later default imports, set
-`CATALOG_ETL_OUTPUT_DIR` to the intended output directory.
+Database creation requires appropriate privileges. Omit `--create-database` for
+an existing database. `CATALOG_ADMIN_DATABASE_URL` can select a separate creation
+role. Migrations are checksummed. Imports are transactional and idempotent.
+Staging preserves the serving generation until index verification publishes
+both pointers. Keep the previous verified generation for recovery.
+
+The [separate ETL project](https://github.com/Vijayaadhithan/conversational_commerce_etl)
+can still supply an alternative subset. Use `--etl-output-dir` on import and
+verification to select its output. For that workflow, `scripts/enrich_catalog.py`
+reads `CATALOG_ENRICHMENT_SOURCE_DIR` and writes `CATALOG_ENRICHMENT_OUTPUT_DIR`.
 
 ## Build, refresh and resume embeddings
 
@@ -142,6 +156,8 @@ The sibling `querixco` uses server-only `.dev.vars` bindings:
 never expose them through `VITE_*` variables. Use the
 [portal provisioning commands](operations.md#private-tester-accounts), including an
 initial administrator, for the current authenticated flow.
+For a fresh local frontend, `scripts/setup_local_frontend.py` can create the
+portal-only token and session secret. It preserves existing bindings.
 
 Start the backend with one Uvicorn worker on `127.0.0.1:8000`. In the frontend:
 
@@ -156,6 +172,21 @@ comparison, shortlist, saved history, refresh and handoffs between sections.
 The old anonymous sample walkthrough is not the hosted access contract.
 
 ## Conversation evaluation
+
+These manual checks use live services and may consume provider quota.
+Run `scripts/smoke_test.py` against a running local API with a shopping token.
+It checks a price filter, comparison and saved history, then removes its
+test conversation. Use `--general-chat` for the optional chat recall check.
+
+| Script | Available `--case` values (first is default) |
+| --- | --- |
+| `scripts/check_search.py` | `retrieval`, `reranking`, `explanations`, `all` |
+| `scripts/check_concern_flow.py` | `concerns`, `intent`, `all` |
+| `scripts/check_shopping_journeys.py` | `all`, `scope`, `handoff`, `multiple`, `stream` |
+
+Use `reranking`, `explanations` and `intent` in place of the former
+`check_product_reranking.py`, `check_listing_explanations.py` and
+`check_recommendation_intent.py` commands respectively. Report paths are unchanged.
 
 ```sh
 make eval-sales

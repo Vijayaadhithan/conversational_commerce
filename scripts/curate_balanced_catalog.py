@@ -792,6 +792,12 @@ def main():
             selected_items.append((record, profile, raw, bucket))
             bucket_counts[bucket] += 1
 
+    if not selected_items:
+        parser.error(
+            "No eligible products found. Check --raw-dir or run scripts/download_catalogs.py. "
+            "The current catalog was left unchanged."
+        )
+
     # Deterministic order by product_id
     selected_items.sort(key=lambda item: item[0]["product_id"])
 

@@ -21,7 +21,9 @@ def main():
         "--expires-days", type=int, default=7, help="Lifetime, 1-366 days; default 7"
     )
     issue.add_argument("--label", default="")
-    issue.add_argument("--scopes", default=None, help="Comma-separated shopping,rerank,ops or *")
+    issue.add_argument(
+        "--scopes", default=None, help="Comma-separated shopping,rerank,ops,portal or *"
+    )
     issue.add_argument(
         "--token-file", required=True, help="New private file; existing files are never overwritten"
     )

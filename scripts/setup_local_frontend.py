@@ -33,17 +33,17 @@ def main():
         )
     database = Path(Settings().database)
     store = Store(database if database.is_absolute() else ROOT / database)
-    token_path = ROOT / "data/credentials/querix-demo.token"
+    token_path = ROOT / "data/credentials/querix-portal.token"
     if token_path.exists():
         token = token_path.read_text().strip()
         identity = store.authenticate(token)
-        if not identity or identity["role"] != "user":
-            parser.error("Existing demo token is revoked or not a non-admin identity")
+        if not identity or identity["role"] != "user" or identity["scopes"] != "portal":
+            parser.error("Expected a valid non-admin token with only the portal scope")
     else:
         token_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as output:
-            _, token = store.issue_token("querix-local-demo", "user")
+            _, token = store.issue_token("querix-local-portal", scopes="portal")
             output.write(token + "\n")
     values = {
         "COMMERCE_API_URL": "http://127.0.0.1:8000",
@@ -57,7 +57,7 @@ def main():
         output.write("\n# Local commerce demo: server-only bindings. Never commit this file.\n")
         for key, value in values.items():
             output.write(f"{key}={json.dumps(value)}\n")
-    print("Local frontend connection configured with a dedicated non-admin demo identity.")
+    print("Local frontend connection configured with a portal-only login token.")
     print("Credentials are in ignored, owner-readable files; no secret values are printed.")
 
 

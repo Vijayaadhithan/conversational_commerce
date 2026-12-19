@@ -161,26 +161,6 @@ def inventory_payload(quantity, variants):
     }
 
 
-def listing_presentation(document):
-    content = document.get("content") or {}
-    description = next(
-        (
-            clean
-            for name in ("description", "features")
-            for line in content.get(name) or ()
-            if isinstance(line, str) and (clean := " ".join(line.split()))
-        ),
-        "",
-    )
-    if len(description) > 280:
-        excerpt = description[:277]
-        description = (excerpt.rsplit(" ", 1)[0] if " " in excerpt else excerpt) + "…"
-    return {
-        "description": description or None,
-        "rating": document.get("rating"),
-    }
-
-
 def inventory_question(message):
     text = message.strip()
     return bool(

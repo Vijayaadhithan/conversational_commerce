@@ -14,7 +14,9 @@ Run one worker per conversation SQLite database.
 | Qdrant | Online dense and BM25 retrieval |
 | Redis | Optional bounded search cache; failure leaves search available |
 
-The sibling ETL repository normalizes source archives and publishes Parquet/JSONL.
+The balanced catalog workflow selects products from four archives and writes
+the subset and product profiles to `data/ecommerce_full`. The separate ETL
+repository can also publish normalized Parquet and JSONL snapshots.
 Keep PostgreSQL metadata and embedding files together for model-free Qdrant recovery.
 
 ## Conversation contracts

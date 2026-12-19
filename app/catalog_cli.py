@@ -35,9 +35,7 @@ def main(command):
     else:
         parser.add_argument(
             "--etl-output-dir",
-            default=os.getenv(
-                "CATALOG_ETL_OUTPUT_DIR", "../conversational_commerce_etl/data/processed"
-            ),
+            default=os.getenv("CATALOG_ETL_OUTPUT_DIR", "data/ecommerce_full"),
         )
         parser.add_argument(
             "--manifest",

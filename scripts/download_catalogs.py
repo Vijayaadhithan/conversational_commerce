@@ -1,4 +1,4 @@
-"""Download only the three selected public metadata archives; validate and count rows."""
+"""Download and validate the public metadata archives listed in data_sources.json."""
 
 import gzip
 import hashlib
