@@ -6,6 +6,7 @@ import secrets
 import time
 from decimal import ROUND_HALF_UP, Decimal
 
+from app.choice_memory import remember
 from app.portal_shop import allowed_sections, get_shop, record_shop_event
 from app.portal_shop_chat import store_reply
 from app.request_runtime import check_deadline
@@ -172,6 +173,10 @@ def demo_turn(store, url, record, body, identity):
                     "UPDATE portal_demo_orders SET status=? WHERE id=? AND user_id=?",
                     (result, order["id"], owner),
                 )
+                db.execute(
+                    "DELETE FROM portal_choice_memory WHERE user_id=? AND order_id=?",
+                    (owner, order["id"]),
+                )
                 return answer(
                     f"Demo order #{order['id']} {result}. Simulated refund of ${json.loads(order['receipt'])['total']}. No money moved.",
                     demo_order_id=order["id"],
@@ -242,6 +247,7 @@ def demo_turn(store, url, record, body, identity):
             (oid, owner, now, json.dumps(receipt)),
         )
         for line in receipt["items"]:
+            remember(db, owner, line["storefront"], line["product_id"], "purchase", order_id=oid)
             db.execute(
                 "DELETE FROM portal_shop_items WHERE user_id=? AND product_id=? AND sku=?",
                 (owner, line["product_id"], line["sku"]),

@@ -153,3 +153,32 @@ Cache keys include generation, collection, retrieval mode, model, filters and ra
 code. Readiness validates the active collection before cache hits. Redis fails open;
 Qdrant does not. See [development](development.md) for builds and
 [operations](operations.md#recovery) for backup and restore.
+
+### Sales guidance and shopping memory
+
+A signed-in shopper can say “I'm not sure”, “too expensive”, “the fit” or “not my style”
+after a single product list. Follow-ups use that list's option numbers and recorded
+attributes. “Best value” chooses the lowest historical price among eligible visible
+options with at least four stars and ten ratings, falling back to price if none qualify.
+Fit answers use demo variants. The first-day-at-work flow asks about dress code and
+pieces, preserving any stated total. “I'm just looking” pauses recommendations.
+
+Shopping memory is off by default. “Turn on shopping memory” starts learning from new
+explicit likes and dislikes, wishlist saves and demo purchases. “Show my shopping memory”
+reviews recent items in the current section. “Clear shopping memory” or “turn off shopping
+memory” deletes the learned records across sections. It leaves the original orders,
+chats, wishlist and explicit preferences intact. Clearing the entire saved profile also
+disables learning. There is no history backfill.
+
+SQLite retains at most 60 choice records per account. Reads ignore records older than
+90 days and writes prune them. Records refer to catalog IDs, with optional conversation
+or demo order references. Unsaving, moving from wishlist and cancelling or returning a
+demo order remove the corresponding signal. An explicit dislike applies to the item,
+never its whole brand. For simple personal searches in a fresh chat, likes, saves and
+attributes shared by at least two recent distinct items can change the order of eligible
+results. Product data is reread from the current catalog. Matching happens outside the
+shared search cache. “Something like what I bought last month” uses the previous UTC
+calendar month within the current section. Ambiguous orders need a product type.
+
+Run python -m scripts.check_sales_memory against a configured catalog for a disposable
+account check of these flows.

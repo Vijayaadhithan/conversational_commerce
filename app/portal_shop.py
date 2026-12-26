@@ -51,7 +51,7 @@ class ShopClear(BaseModel):
     conversation_id: UUID | None = None
 
 
-def load_shop_products(database_url, product_ids, *, image_limit=1):
+def load_shop_products(database_url, product_ids, *, image_limit=1, include_category=False):
     if not product_ids:
         return {}
     with connect_database(database_url, options="-c statement_timeout=5000") as db:
@@ -84,6 +84,8 @@ def load_shop_products(database_url, product_ids, *, image_limit=1):
                     profile=pdp_profile,
                 ),
             )
+            if include_category:
+                products[product_id][1]["category"] = {"domain": domain, "family": family}
     return products
 
 
@@ -300,6 +302,10 @@ def owned_shop_chat(db, owner, conversation_id, allowed):
 
 def record_shop_event(db, owner, conversation_id, action, item):
     if item:
+        from app.choice_memory import remember
+
+        if action in {"save", "unsave", "move"}:
+            remember(db, owner, item["storefront"], item["product_id"], action, conversation_id)
         db.execute(
             """INSERT INTO portal_shop_events
                (user_id, conversation_id, storefront, action, product_id, sku, title, options, quantity)

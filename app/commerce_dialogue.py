@@ -90,6 +90,11 @@ def classify(state, message):
         r"\b(?:show me|find me|instead show|now i want)\b", text
     ):
         return "leave_topic"
+    if re.fullmatch(
+        r"(?:(?:no thanks|thanks)[, ]+)?(?:i(?:'m|’m| am) )?(?:only|just) (?:looking|browsing)(?: around)?(?: for now)?(?:,? thanks)?|i(?:'ll|’ll| will) think (?:about it|it over)",
+        text,
+    ):
+        return "pause"
     if PAUSE.search(text) and not re.search(r"\b(?:instead|but|and show|find me)\b", text):
         return "pause"
     if (
@@ -387,6 +392,10 @@ def prepare_dialogue(state, message, record):
             command=command,
             failed=context.failed_images if context else (),
         )
+        if act == "pause" and re.search(r"\b(?:looking|browsing|think)\b", message, re.I):
+            direct_reply["reply"] = (
+                "Of course. Take your time. I’m here if you’d like to compare anything."
+            )
     else:
         direct_reply = product_reaction(state, message, context.viewed if context else None)
     if direct_reply:

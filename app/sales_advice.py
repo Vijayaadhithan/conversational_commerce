@@ -1,9 +1,10 @@
 """Choose among displayed options using shopper priorities and visible listing facts."""
 
 import re
+from decimal import Decimal
 
 from app.commerce_feedback import focus_products, rejected_ids
-from app.commerce_models import shopping_state_for
+from app.commerce_models import Change, IntentPlan, shopping_state_for
 from app.portal_shop import price_in_usd
 from app.portal_shop_chat import store_reply
 from app.sales_decision import listing_rating
@@ -137,5 +138,221 @@ def advice_turn(store, record, body, identity):
             winner, reply = selected
             focus_products(task, [winner])
             extra.update(sales_focus_id=winner["product_id"], sales_focus_result=last_id)
+        state.turns += 1
+        return store_reply(store, db, record, body, identity, reply, extra, shopping_state=state)
+
+
+HESITANT = re.compile(
+    r"(?:(?:h+m+|well|actually)[,. ]+)?(?:(?:it(?:'s| is| looks)|that looks|they look) (?:nice|good|great)[, ]+but )?"
+    r"(?:i(?:'m| am) (?:still |really )?(?:not sure|unsure|on the fence|hesitating)|i (?:don't know|can't decide|can't choose)|not sure|maybe|i like it but|i'm torn)(?: (?:yet|about (?:it|this)|which one(?: to (?:buy|choose|get))?))?"
+)
+EXPENSIVE = re.compile(
+    r"(?:(?:it|that|this|they|these|those)(?:'s|'re| is| are| looks?| seems?)? )?(?:(?:way|a bit|a little|much|still|really) )?(?:too (?:expensive|pricey|costly|much)|over (?:my )?budget|out of my (?:budget|price range))(?: for me)?|i can't afford (?:it|that|these|those)"
+)
+LIMIT = re.compile(
+    r"(?:(?:my budget is|keep it|maybe|try) )?(?P<bound>under|below|up to|at most)? *\$? *(?P<price>\d{1,6}(?:\.\d{1,2})?)(?: dollars| max)?"
+)
+VALUE = re.compile(
+    r"(?:which(?: one)? (?:is|offers|gives me|has) (?:the )?best value(?: for money)?|what(?:'s| is) (?:the )?best value|best value(?: for money)?)"
+)
+FIT = re.compile(
+    r"(?:i(?:'m| am) (?:not sure|worried|unsure|concerned) about |what about |it's )?(?:the )?(?:fit|size|sizing)|will (?:it|this|that) fit(?: me)?"
+)
+STYLE_QUESTION = re.compile(
+    r"(?:(?:it's |i don't like |what about |i'm not sure about )?(?:the )?(?:style|design|look|color|colour)|not my style)"
+)
+PRICE_ANSWER = re.compile(
+    r"(?:(?:it's|mostly|probably|i think) )?(?:the )?(?:price|cost|budget|money)"
+)
+SIZE_REPLY = re.compile(
+    r"(?:(?:i wear|i'm|usually|i usually wear) )?(?:a |an )?(?:size )?(xxs|xs|s|m|l|xl|xxl|[23]xl|(?:us|uk|eu) \d{1,2}(?:\.5)?)(?: please)?"
+)
+STYLE_REPLY = re.compile(
+    r"(?:(?:i prefer|i like|the) )?(black|navy|white|blue|red|pink|green|brown|grey|gray|yellow|purple|beige|cotton|wool|linen|silk|denim)(?: please)?"
+)
+GUIDED = (
+    HESITANT,
+    EXPENSIVE,
+    VALUE,
+    FIT,
+    STYLE_QUESTION,
+    PRICE_ANSWER,
+    LIMIT,
+    SIZE_REPLY,
+    STYLE_REPLY,
+)
+
+
+def guidance(store, record, body, identity):
+    """Short follow-ups refer only to a current, single list with verified option numbers."""
+    text = " ".join(body.message.casefold().replace("’", "'").strip(" .?!…").split())
+    if len(text) > 180 or not any(pattern.fullmatch(text) for pattern in GUIDED):
+        return None
+    state = shopping_state_for(record)
+    task = state.active()
+    if not task or not task.shown or state.browsing_paused or len(state.displayed_task_ids) > 1:
+        return None
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        store.check_commit_access(db, record["id"])
+        _, last = latest_saved(db, record["id"])
+        source = last.get("guidance_topic")
+        if not source and not (
+            last.get("action") == "recommend"
+            or last.get("journey_stage") == "decision"
+            or last.get("dialogue_act") == "reaction"
+        ):
+            return None
+        result_id, catalog = latest_saved(db, record["id"], "batch")
+        if not result_id or {r["product_id"] for r in task.shown} != {
+            r["product_id"] for r in catalog.get("products", [])
+        }:
+            return None
+        if source and last.get("guidance_result") != result_id:
+            return None
+        rows = displayed_products(task.shown, body.sales_result_sort)
+        rejected = set(rejected_ids(task))
+        options = []
+        for i, row in enumerate(rows, 1):
+            quality = row.get("listing_quality") or {}
+            if (
+                row["product_id"] in rejected
+                or (row.get("demo_inventory") or {}).get("quantity") == 0
+                or any(
+                    quality.get(k)
+                    for k in ("cautions", "feedback_conflicts", "contradicted_concerns")
+                )
+            ):
+                continue
+            options.append((i, row))
+        prices = [
+            (price_in_usd(row), i, row) for i, row in options if price_in_usd(row) is not None
+        ]
+        prices.sort(key=lambda x: x[:2])
+        topic = "hesitation"
+        winner = None
+        if (
+            source == "fit"
+            and (size := SIZE_REPLY.fullmatch(text))
+            or source == "style"
+            and STYLE_REPLY.fullmatch(text)
+        ):
+            if source == "fit":
+                value = size[1].upper()
+                if (" " in value) != (state.storefront_id == "footwear"):
+                    return None
+                field = "size"
+            else:
+                value = STYLE_REPLY.fullmatch(text)[1]
+                field = (
+                    "material" if value in {"cotton", "wool", "linen", "silk", "denim"} else "color"
+                )
+            return IntentPlan(
+                intent="refine",
+                scope="shopping",
+                evidence=body.message,
+                recommendation_requested=True,
+                changes=[Change(field="attribute." + field, value=value, evidence=body.message)],
+            )
+        if limit := LIMIT.fullmatch(text):
+            if source != "price":
+                return None
+            amount = Decimal(limit["price"])
+            bound = "under" if limit["bound"] in {"under", "below"} else "up to"
+            if amount > 0 and (bound != "under" or amount > Decimal(".01")):
+                return f"{bound} ${amount:.2f}"
+            topic = "price"
+            reply = "What positive price limit should I use?"
+        elif EXPENSIVE.fullmatch(text) or (PRICE_ANSWER.fullmatch(text) and source):
+            topic = "price"
+            reply = "What’s the most you’d like to spend? I’ll keep the other requirements."
+            if prices:
+                price, i, _ = prices[0]
+                reply = (
+                    f"The lowest listed price I’d suggest here is ${price:.2f} for option {i}. "
+                    + reply
+                )
+        elif HESITANT.fullmatch(text):
+            concern = (
+                "the fit, the style"
+                if state.storefront_id in {"clothing", "footwear"}
+                else "the features, the look"
+            )
+            reply = f"What’s giving you pause about the {task.query} — {concern}, or the price?"
+            if source == "hesitation":
+                reply = "Take your time. I can compare two options whenever you’re ready."
+        elif FIT.fullmatch(text) and state.storefront_id in {"clothing", "footwear"}:
+            topic = "fit"
+            reply = "I can check listed sizes, but I can’t guarantee the fit. Which option are you considering?"
+            viewed = record.get("result_context")
+            target = [viewed.viewed] if viewed and viewed.viewed else task.focused_product_ids
+            sizes = []
+            for i, row in options:
+                if len(target) == 1 and row["product_id"] != target[0]:
+                    continue
+                values = list(
+                    dict.fromkeys(
+                        str(v["options"]["size"])
+                        for v in (row.get("demo_inventory") or {}).get("variants", [])
+                        if v.get("quantity", 0) > 0 and v.get("options", {}).get("size")
+                    )
+                )
+                if values:
+                    sizes.append(f"option {i} in " + ", ".join(values[:5]))
+                if len(sizes) == 2:
+                    break
+            if sizes:
+                reply = (
+                    "Demo stock shows "
+                    + " and ".join(sizes)
+                    + ". Fit can vary by brand. What size do you usually wear?"
+                )
+        elif STYLE_QUESTION.fullmatch(text) and (source or "style" in text):
+            topic = "style"
+            reply = (
+                "What should I change about the look? A color or material you prefer would help."
+            )
+            for field in ("style", "color", "material"):
+                examples = {}
+                for i, row in options:
+                    value = (row.get("attributes", {}).get(field) or {}).get("value")
+                    if isinstance(value, str) and re.fullmatch(r"[\w &/-]{2,38}", value):
+                        examples.setdefault(value.lower(), i)
+                if len(examples) >= 2:
+                    a, b = list(examples)[:2]
+                    reply = f"Would you prefer {a} like option {examples[a]}, {b} like option {examples[b]}, or something different?"
+                    break
+        elif VALUE.fullmatch(text):
+            topic = "value"
+            rated = [
+                item
+                for item in prices
+                if (listing_rating(item[2]) or 0) >= 4
+                and ((item[2].get("rating") or {}).get("count") or 0) >= 10
+            ]
+            if not prices:
+                reply = "I don’t have enough reliable price information to pick a winner."
+            else:
+                price, i, winner = (rated or prices)[0]
+                reason = (
+                    "the lowest listed price among these options with at least 4 stars and 10 ratings"
+                    if rated
+                    else "the lowest listed price I’d recommend here"
+                )
+                reply = f"For value, I’d pick option {i} at ${price:.2f}. It has {reason}."
+                if prices[0][0] < price:
+                    reply += f" Option {prices[0][1]} saves ${price - prices[0][0]:.2f} if price comes first."
+                reply += " Prices are historical USD."
+        else:
+            return None
+        extra = {
+            "action": "answer" if topic == "value" else "clarify",
+            "journey_stage": "decision",
+            "guidance_result": result_id,
+            "guidance_topic": topic,
+        }
+        if winner:
+            focus_products(task, [winner])
+            extra.update(sales_focus_id=winner["product_id"], sales_focus_result=result_id)
         state.turns += 1
         return store_reply(store, db, record, body, identity, reply, extra, shopping_state=state)

@@ -8,6 +8,8 @@ from starlette.datastructures import State
 
 from app.cart_correction import cart_correction_turn
 from app.chat_service import ChatService
+from app.choice_memory import memory_turn, read_choices
+from app.commerce_models import Change, IntentPlan
 from app.commerce_service import CommerceTurnService
 from app.commerce_store_help import (
     service_reply,
@@ -19,7 +21,7 @@ from app.commerce_storefront import TurnHandler
 from app.config import Settings
 from app.demo_orders import demo_turn
 from app.inference_usage import aggregate_usage
-from app.sales_advice import ADVICE, advice_turn
+from app.sales_advice import ADVICE, advice_turn, guidance
 from app.sales_assistant import sales_turn
 from app.sales_journey import shopping_bundle
 from app.sales_requests import SalesMessage
@@ -50,7 +52,9 @@ def portal_context(store, record, body):
             <= known
         ):
             context = None
-    return defaults, context
+    with store.connect() as db:
+        memory = read_choices(db, record["owner_id"], record.get("storefront_id"))
+    return defaults, context, memory
 
 
 def portal_shopping_turn(store, database_url, user, record, body, identity, search, handler):
@@ -81,11 +85,65 @@ class ConversationService:
         record = await self.state.db_call(self.state.store.check_owner, key, user_id)
         if record["mode"] == "commerce":
             if portal:
-                record["defaults"], record["result_context"] = await self.state.db_call(
-                    portal_context, self.state.store, record, body
-                )
+                (
+                    record["defaults"],
+                    record["result_context"],
+                    record["memory"],
+                ) = await self.state.db_call(portal_context, self.state.store, record, body)
                 record["sales_result_sort"] = body.sales_result_sort
                 if body.cart_variants is None:
+                    recall = await self.state.db_call(
+                        memory_turn,
+                        self.state.store,
+                        self.state.product_search.database_url,
+                        record,
+                        body,
+                        identity,
+                    )
+                    if isinstance(recall, str):
+                        goal = recall.removeprefix("Show me ")
+                        plan = IntentPlan(
+                            intent="new_task",
+                            scope="shopping",
+                            evidence=recall,
+                            recommendation_requested=True,
+                            changes=[Change(field="query", value=goal, evidence=goal)],
+                        )
+                        return await self.commerce.process_message(
+                            record,
+                            recall,
+                            identity,
+                            progress,
+                            emit,
+                            original_message=body.message,
+                            validated_plan=plan,
+                        )
+                    if recall is not None:
+                        return recall
+                    guided = await self.state.db_call(
+                        guidance, self.state.store, record, body, identity
+                    )
+                    if isinstance(guided, IntentPlan):
+                        return await self.commerce.process_message(
+                            record, body.message, identity, progress, emit, validated_plan=guided
+                        )
+                    if isinstance(guided, str):
+                        return await self.commerce.process_message(
+                            record,
+                            guided,
+                            identity,
+                            progress,
+                            emit,
+                            original_message=body.message,
+                            validated_plan=IntentPlan(
+                                intent="refine",
+                                scope="shopping",
+                                evidence=guided,
+                                recommendation_requested=True,
+                            ),
+                        )
+                    if guided is not None:
+                        return guided
                     if ADVICE.fullmatch(body.message.strip(" .?!").lower()):
                         advice = await self.state.db_call(
                             advice_turn, self.state.store, record, body, identity

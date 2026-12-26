@@ -13,6 +13,7 @@ from starlette.datastructures import State
 
 from app.catalog import CatalogError
 from app.chat_service import ChatService
+from app.choice_memory import learn_feedback, personalize, prepare_choices
 from app.commerce_answer import natural_answer, select_listing_highlight
 from app.commerce_dialogue import clean_concerns, dialogue_decision, dialogue_turn, prepare_dialogue
 from app.commerce_discovery import intent_clarification
@@ -246,6 +247,25 @@ class CommerceTurnService:
                         fields["demo_in_stock"] = True
                     filters = ProductFilters.model_validate(fields)
                     request = request.model_copy(update={"filters": filters})
+                choices = None
+                if record.get("memory") and (record.get("anchor") or not previous_state.tasks):
+                    choices = prepare_choices(
+                        record, request, message, self.state.product_search.database_url
+                    )
+                    if choices:
+                        excluded = list(
+                            dict.fromkeys(
+                                [*request.filters.exclude_product_ids, *sorted(choices[0])]
+                            )
+                        )
+                        if len(excluded) <= MAX_EXCLUDED_PRODUCTS:
+                            request = request.model_copy(
+                                update={
+                                    "filters": request.filters.model_copy(
+                                        update={"exclude_product_ids": excluded}
+                                    )
+                                }
+                            )
                 original_attributes = request.filters.attributes
                 request = apply_defaults(
                     request,
@@ -289,7 +309,7 @@ class CommerceTurnService:
                     if searched.get("available_relaxation") in applied:
                         searched.pop("available_relaxation")
                 accumulate_search_stages(search_stages, searched)
-                return searched
+                return personalize(searched, choices)
 
             remaining = planner_budget - timings.seconds.get("intent_seconds", 0.0)
             deadline = asyncio.timeout(remaining if planner_budget else None)
@@ -482,6 +502,20 @@ class CommerceTurnService:
                 summary_usage = await add_summary(self.chat, message, commerce, emit)
             if summary_usage is not None:
                 inference.append(summary_usage)
+        if commerce["action"] == "recommend" and record.get("memory"):
+            matched = (commerce.get("search") or {}).get("memory_match")
+            if record.get("anchor"):
+                anchor = record["anchor"]["title"][:85]
+                note = (
+                    "I prioritized similar listing details."
+                    if matched
+                    else "I couldn't verify the same details."
+                )
+                commerce["reply"] = (
+                    f"I used “{anchor}” as a reference. {note}\n" + commerce["reply"]
+                )
+            elif matched:
+                commerce["reply"] += "\nI prioritized matches to your past choices in this section."
         commerce["timings"] = {
             "stages_seconds": timings.snapshot(),
             "search_stages_seconds": {
@@ -506,6 +540,8 @@ class CommerceTurnService:
         }
 
         def finish(db):
+            if record.get("memory"):
+                learn_feedback(db, record, state, original_message or message)
             if command:
                 self.state.store.update_defaults(db, record["owner_id"], command)
             if commit_action:
@@ -527,7 +563,11 @@ class CommerceTurnService:
                 record["state_version"],
                 identity,
                 response,
-                **({"before_persist": finish} if commit_action or policy_reply or command else {}),
+                **(
+                    {"before_persist": finish}
+                    if commit_action or policy_reply or command or record.get("memory")
+                    else {}
+                ),
             )
         for stage, seconds in timings.seconds.items():
             self.state.metrics.increment("turn_" + stage + "_total", seconds)

@@ -48,6 +48,7 @@ class PortalStore:
     def update_defaults(self, db, owner, command):
         action, fields = command
         if action == "clear":
+            db.execute("DELETE FROM portal_memory_consent WHERE user_id=?", (owner,))
             db.execute("DELETE FROM portal_shopping_defaults WHERE user_id=?", (owner,))
         for field, value in fields.items():
             if value is None:
@@ -73,6 +74,15 @@ class PortalStore:
                     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES portal_accounts(user_id),
                     created_at INTEGER NOT NULL, status TEXT NOT NULL, receipt TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS demo_orders_owner_date ON portal_demo_orders(user_id,created_at DESC);
+                CREATE TABLE IF NOT EXISTS portal_memory_consent (
+                    user_id TEXT PRIMARY KEY REFERENCES portal_accounts(user_id), generation TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS portal_choice_memory (
+                    id INTEGER PRIMARY KEY, user_id TEXT NOT NULL REFERENCES portal_memory_consent(user_id) ON DELETE CASCADE,
+                    storefront TEXT NOT NULL, product_id TEXT NOT NULL, signal TEXT NOT NULL,
+                    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+                    order_id TEXT REFERENCES portal_demo_orders(id) ON DELETE CASCADE,
+                    created_at INTEGER NOT NULL DEFAULT (unixepoch()));
+                CREATE INDEX IF NOT EXISTS choice_memory_user ON portal_choice_memory(user_id,id DESC);
                 CREATE TABLE IF NOT EXISTS portal_shopping_defaults (
                     user_id TEXT NOT NULL REFERENCES portal_accounts(user_id),
                     field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(user_id,field));
@@ -323,6 +333,7 @@ class PortalStore:
             if not enabled or delete or role != old["role"]:
                 db.execute("DELETE FROM portal_sessions WHERE user_id=?", (uid,))
             if delete:
+                db.execute("DELETE FROM portal_memory_consent WHERE user_id=?", (uid,))
                 db.execute("DELETE FROM portal_demo_orders WHERE user_id=?", (uid,))
                 db.execute("DELETE FROM portal_shopping_defaults WHERE user_id=?", (uid,))
                 db.execute("DELETE FROM portal_shop_items WHERE user_id=?", (uid,))

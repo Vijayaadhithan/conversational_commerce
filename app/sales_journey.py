@@ -148,6 +148,14 @@ def shopping_bundle(store, search, record, body, identity):
     if not (spec or changing or saving or remaining):
         if record.get("storefront_id") != "clothing" or len(text) > 180:
             return None
+        first_day = re.fullmatch(
+            r"(?:(?:i have|i've got|my budget is) \$?(\d{1,6}(?:\.\d{1,2})?)(?: dollars)?[,. ]+)?(?:i need |i want |help me (?:find|pick) )?(?:everything|an outfit|a full outfit|something to wear) for (?:my |the )?first day (?:at work|in the office|at my new job)(?: (under|up to) \$?(\d{1,6}(?:\.\d{1,2})?)(?: total)?)?",
+            text,
+        )
+        dress_code = re.fullmatch(
+            r"(?:it's |it is |probably )?(formal|business formal|business casual|smart casual|casual)(?: please)?",
+            text,
+        )
         occasion = re.fullmatch(
             r"(?:(?:hey|hi|bro)[, .]+)*(?:(?:i(?:'ve)? (?:have|have got|got)|i(?:'m| am) (?:going to|attending)) (?:a |an )?)(?:job )?(wedding|date|interview|party|dinner)(?: (?:next week|tomorrow|this weekend|tonight))?(?:[., ]+(?:and )?(?:i don.t know what to wear|help me (?:pick something|choose|dress)|what should i wear))?",
             text,
@@ -157,12 +165,13 @@ def shopping_bundle(store, search, record, body, identity):
             text,
         )
         pieces = re.fullmatch(
-            r"(?:a )?(?:shirt and (?:pants|trousers)|dress and (?:a )?jacket)", text
+            r"(?:a )?(?:shirt and (?:pants|trousers)|dress and (?:a )?jacket)(?: (?:with|and|plus) shoes)?",
+            text,
         )
         budget = re.fullmatch(
             r"(?:around |about |under |up to )?\$?\d{1,6}(?:\.\d{1,2})?(?: dollars)?", text
         )
-        if not (occasion or pieces or budget):
+        if not (occasion or pieces or budget or first_day or dress_code):
             return None
     owner, cid = record["owner_id"], record["id"]
     with store.connect() as db:
@@ -172,15 +181,53 @@ def shopping_bundle(store, search, record, body, identity):
     if not (spec or changing or saving or remaining):
         event = last.get("shopping_occasion")
         reply = None
-        if occasion:
+        brief = {}
+        pieces_text = ""
+        if first_day and not (first_day[1] and first_day[3]):
+            event = "first day at work"
+            brief = {
+                "limit": first_day[1] or first_day[3],
+                "strict": first_day[2] == "under",
+                "step": "dress_code",
+            }
+            reply = (
+                "Congratulations on the new job! Is the dress code formal, smart casual or casual?"
+            )
+        elif dress_code and last.get("work_brief", {}).get("step") == "dress_code":
+            brief = {**last["work_brief"], "code": dress_code[1], "step": "pieces"}
+            reply = "Would you like a shirt and trousers or a dress and jacket? I can include shoes too."
+        elif (
+            event == "first day at work"
+            and last.get("work_brief", {}).get("step") == "pieces"
+            and pieces
+        ):
+            brief = {**last["work_brief"], "step": "budget"}
+            pieces_text = text.replace(" with shoes", " and shoes")
+            if not brief["limit"]:
+                reply = "What’s your total budget for those items?"
+        elif event == "first day at work" and last.get("pieces") and budget:
+            brief = {
+                **last["work_brief"],
+                "limit": re.search(r"\d+(?:\.\d{1,2})?", text)[0],
+                "strict": text.startswith("under"),
+            }
+            pieces_text = last["pieces"]
+        elif occasion:
             event = occasion[1]
             reply = f"For your {event}, would you like a shirt and trousers, a dress and jacket, or a different combination?"
-        elif event and not last.get("pieces") and pieces:
-            reply = f"What would you like to spend on both pieces for your {event}?"
+        elif event and event != "first day at work" and not last.get("pieces") and pieces:
+            pieces_text = text.replace(" with shoes", " and shoes")
+            reply = f"What would you like to spend in total for your {event}?"
         elif event and last.get("pieces") and budget:
             amount = re.search(r"\d+(?:\.\d{1,2})?", text)[0]
             limit = "under" if text.startswith("under") else "up to"
             spec = parse_combination(f"{last['pieces']} for my {event} {limit} ${amount} total")
+        if brief and pieces_text and brief["limit"]:
+            code = brief["code"]
+            limit = "under" if brief["strict"] else "up to"
+            spec = parse_combination(f"{pieces_text} for work {limit} ${brief['limit']} total")
+            if spec:
+                spec["dress_code"] = code
         if reply:
             with store.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -196,7 +243,8 @@ def shopping_bundle(store, search, record, body, identity):
                         "action": "clarify",
                         "journey_stage": "discovery",
                         "shopping_occasion": event,
-                        "pieces": "" if occasion else text,
+                        "pieces": pieces_text,
+                        **({"work_brief": brief} if brief else {}),
                     },
                 )
         if not spec:
@@ -301,7 +349,8 @@ def shopping_bundle(store, search, record, body, identity):
             and record["defaults"].get("size")
         ):
             attrs["size"] = record["defaults"]["size"]
-        query = (name + " " + STYLE.get(spec["occasion"], "")).strip()
+        style = spec.get("dress_code") or STYLE.get(spec["occasion"], "")
+        query = (name + " " + style).strip()
         filters = ProductFilters(
             storefront_id=scope,
             family=family,
@@ -326,6 +375,12 @@ def shopping_bundle(store, search, record, body, identity):
         ]
         if workwear and scope in {"clothing", "footwear"}:
             pool = work_options(pool)
+            if spec.get("dress_code") in {"smart casual", "business casual", "casual"}:
+                pool.sort(
+                    key=lambda row: not re.search(
+                        r"\b(casual|chinos?|khaki|button.down|loafers?)\b", row["title"], re.I
+                    )
+                )
         if not pool:
             return finish(
                 f"I couldn’t verify a suitable {name} option within that total. Should we try a different item or budget?",
@@ -354,6 +409,8 @@ def shopping_bundle(store, search, record, body, identity):
         if spec["occasion"]
         else "Here’s a combination within your budget."
     )
+    if spec.get("dress_code"):
+        intro = f"For a {spec['dress_code']} first day, I’d start here."
     if workwear:
         details = list(dict.fromkeys(detail for row in rows if (detail := work_detail(row)[1])))
         if len(details) >= 2:
