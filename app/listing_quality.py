@@ -18,6 +18,9 @@ PRODUCT_TYPES = {
     "apparel": [
         r"t[ -]?shirt|shirt|tee",
         r"blouse",
+        r"blazer",
+        r"sock",
+        r"handkerchief|hankie",
         r"dress",
         r"jeans",
         r"pants",

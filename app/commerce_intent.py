@@ -488,6 +488,12 @@ def direct_plan(message):
 
 
 STYLE_REFINEMENTS = {
+    "too loud": ("understated plain subtle style", ["loud", "graphic", "neon"]),
+    "too flashy": ("minimal understated style", ["glitter", "flashy", "sequins"]),
+    "nothing too fancy": ("simple understated style", ["embellished", "sequins"]),
+    "too sporty": ("understated casual style", ["sporty", "athletic"]),
+    "too loose": ("slim fitted style", ["loose", "oversized"]),
+    "more premium": ("classic elegant refined style", []),
     "less formal": ("casual relaxed style", ["formal"]),
     "more casual": ("casual relaxed style", []),
     "more formal": ("formal dressy style", []),
@@ -506,6 +512,7 @@ def style_refinement_plan(state, message):
     style = re.fullmatch(
         r"(?:please )?(?:(?:can|could|would) you )?"
         r"(?:(?:show|find|give)(?: me)? |make (?:those|these|them) |i(?: would|'d|’d) prefer )?"
+        r"(?:(?:these|those|they|this|that) (?:look|looks|are|is|feel|feels) (?:a bit )?)?"
         r"(?:some |something )?(?P<preference>" + "|".join(STYLE_REFINEMENTS) + r")"
         r"(?: (?:options|ones|instead|please))*[?!.]?",
         message.strip(),
@@ -531,7 +538,7 @@ def style_refinement_plan(state, message):
         recommendation_requested=True,
         changes=[Change(field="need", value=literal, evidence=literal)],
         interpretation=SearchInterpretation(
-            query=" ".join((task.query, query, task.need))[:500],
+            query=" ".join((task.query, query, task.need)).strip()[:500],
             evidence=literal,
             avoid_terms=avoid,
         ),

@@ -6,8 +6,9 @@ products; local or hosted models plan, explain and rerank results.
 
 The Querix demo supports clothing, beauty, footwear and fashion accessories with
 storefront permissions and saved shopping state. The cart and wishlist persist for
-portal accounts. Prices are historical, inventory is simulated, and checkout takes
-place outside the demo.
+portal accounts. Prices are historical and inventory is simulated. Signed-in
+shoppers can review a simulated checkout in chat, track orders and request demo
+cancellations or returns. No money, shipment or live merchant action is involved.
 
 ## Start here
 

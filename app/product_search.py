@@ -20,7 +20,7 @@ from app.product_reranking import rerank_document
 from app.qdrant_client import QdrantClient, QdrantSettings
 from app.qdrant_index import pin_qdrant_index
 from app.reranker import create_reranker
-from app.search_cache import SearchCache
+from app.search_cache import RecentValues, SearchCache
 from app.search_filters import filter_sql, product_goal_sql
 from app.search_models import AttributeName as AttributeName
 from app.search_models import AttributeValue as AttributeValue
@@ -184,6 +184,7 @@ def search_catalog(
     qdrant=None,
     collection=None,
     phase_timings=None,
+    vectors=None,
 ):
     phase_timings = phase_timings if phase_timings is not None else {}
     if qdrant is None:
@@ -198,6 +199,7 @@ def search_catalog(
                 qdrant=client,
                 collection=collection,
                 phase_timings=phase_timings,
+                vectors=vectors,
             )
     pinned = pinned or pin_search_build(db)
     config = pinned["config"]
@@ -246,11 +248,42 @@ def search_catalog(
             db, pinned["import_id"], request.filters, goal_sql, goal_params
         ):
             base["available_relaxation"] = alternative
+        elif request.filters.storefront_id and goal_sql and not request.filters.exclude_product_ids:
+            bare = ProductFilters(
+                storefront_id=request.filters.storefront_id, family=request.filters.family
+            )
+            scope, values = filter_sql(bare)
+            if not db.execute(
+                "SELECT 1 FROM commerce.catalog_products p WHERE p.import_id=%s"
+                + scope
+                + goal_sql
+                + " LIMIT 1",
+                [pinned["import_id"], *values, *goal_params],
+            ).fetchone():
+                base["no_match_reason"] = "goal_unavailable"
+            elif request.filters.max_price is not None:
+                rest, values = filter_sql(request.filters.model_copy(update={"max_price": None}))
+                price = db.execute(
+                    "SELECT min(p.historical_price) FROM commerce.catalog_products p WHERE p.import_id=%s"
+                    + rest
+                    + goal_sql,
+                    [pinned["import_id"], *values, *goal_params],
+                ).fetchone()[0]
+                if price is not None and price > request.filters.max_price:
+                    base.update(no_match_reason="above_budget", lowest_matching_price=str(price))
         return base
     phase_started = time.perf_counter()
     embedder.verify_identity(config["model_digest"])
     retrieval_query = normalize_search(request.query)
-    vector = query_vector(embedder, retrieval_query)
+    vector_key = (pinned["build_id"], config["model_digest"], retrieval_query)
+    vector = vectors.get(vector_key) if vectors is not None else None
+    base["embedding_cache_hit"] = vector is not None
+    if vector is None:
+        vector = query_vector(embedder, retrieval_query)
+        if vectors is not None:
+            vectors.put(vector_key, tuple(vector))
+    else:
+        vector = list(vector)
     phase_timings["embedding_seconds"] = time.perf_counter() - phase_started
     phase_started = time.perf_counter()
     from app.request_runtime import check_deadline
@@ -347,6 +380,7 @@ class ProductSearch:
     def __init__(
         self, database_url=None, settings=None, reranker=None, rerank_candidates=None, cache=None
     ):
+        self.vectors = RecentValues(256, 300)
         self.qdrant_settings = QdrantSettings.from_env()
         self.database_url = database_url or os.getenv(
             "CATALOG_DATABASE_URL", "postgresql:///conversational_commerce"
@@ -449,6 +483,7 @@ class ProductSearch:
                     qdrant=qdrant,
                     collection=collection,
                     phase_timings=phases,
+                    vectors=self.vectors,
                 )
         # All product data was hydrated from one pinned snapshot; release PostgreSQL
         # before potentially slow cold model loading/scoring.

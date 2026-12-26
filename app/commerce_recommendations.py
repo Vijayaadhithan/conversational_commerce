@@ -38,6 +38,7 @@ from app.commerce_replies import (
     task_concerns,
 )
 from app.commerce_retrieval import search_with_recovery
+from app.commerce_taxonomy import IDENTITIES
 from app.commerce_text import (
     negated,
     normalized,
@@ -327,6 +328,17 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         product_goal += " for dandruff"
     requested = requested_product_count(message)
     default_limit = MAX_SEARCH_RESULTS if state.storefront_id else 5
+    if (
+        state.storefront_id
+        and not requested
+        and not re.search(r"\b(?:all|everything|entire|full list)\b", message, re.I)
+    ):
+        if re.search(r"\b(?:recommend|suggest|pick|shortlist|help me choose)\b", message, re.I):
+            default_limit = 3
+        elif plan.intent == "similar":
+            default_limit = 3
+        elif re.search(r"\b(?:show|find|give) me\b", message, re.I):
+            default_limit = 6
     previous_limit = task.last_search.get("page_size") if plan.intent == "more" else None
     page_size = min(requested or previous_limit or default_limit, MAX_SEARCH_RESULTS)
     limit = min(page_size, 100 - len(task.seen_ids)) if plan.intent == "more" else page_size
@@ -354,8 +366,29 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
     terms = " ".join(" or ".join(group) for group in filters.listing_terms)
     if terms and len((query + " " + terms).encode()) <= 1000:
         query += " " + terms
+    plain_identity = bool(
+        filters.storefront_id
+        and plan.intent in {"search", "new_task", "refine", "more", "cheaper"}
+        and not (
+            task.need
+            or plan.interpretation
+            or named_reference
+            or keep_similarity
+            or retrieval_avoid_terms(task)
+        )
+        and re.fullmatch(
+            "|".join(
+                [
+                    *IDENTITIES,
+                    r"shirts?|t[ -]?shirts?|handkerchiefs?|socks?|jeans|trousers|pants|shampoos?|conditioners?|necklaces?|sneakers?|boots?|lipsticks?|moisturi[sz]ers?",
+                ]
+            ),
+            normalize_search(product_goal),
+            re.I,
+        )
+    )
     request = ProductSearchRequest(
-        rerank=not exact_context,
+        rerank=not (exact_context or plain_identity),
         query=query,
         product_goal=product_goal,
         concerns=task_concerns(task),
@@ -483,9 +516,22 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             reply += "\nI filtered for listings " + wording + "."
         elif not alternative and plan.intent != "more" and not filters.designs_any:
             reply = f"I couldn’t find a match for {task.query} with all your filters. I checked for listings {wording}. Which requirement would you like to change?"
+    if not products and plan.intent != "more" and not named_reference and not alternative:
+        if response.get("no_match_reason") == "above_budget":
+            reply = f"The lowest listed price I found for {task.query} with your other requirements is ${Decimal(response['lowest_matching_price']):.2f}. If that works, say “up to ${Decimal(response['lowest_matching_price']):.2f}” to change just your budget."
+        elif response.get("no_match_reason") == "goal_unavailable" and not (
+            filters.listing_terms or moisturizing_use or snow_use
+        ):
+            reply = f"I couldn’t find {task.query} in this section, even before applying your preferences. Would you like to look at something similar?"
     if response.get("shopping_defaults"):
         reply += (
             "\nI used your saved preferences for " + describe(response["shopping_defaults"]) + "."
+        )
+    if products and response.get("unused_defaults"):
+        reply += (
+            "\nI couldn’t match your usual "
+            + describe(response["unused_defaults"])
+            + ", so I’ve included alternatives that keep your stated requirements."
         )
     if correction:
         reply = "I checked the snow footwear again. " + reply

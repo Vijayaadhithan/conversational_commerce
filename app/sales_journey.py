@@ -1,0 +1,327 @@
+"""Account-level outfit and basket planning with independently scoped searches."""
+
+import re
+from decimal import Decimal
+from itertools import product
+
+from fastapi import HTTPException
+
+from app.commerce_text import product_mentions
+from app.portal_shop import (
+    ShopItemChange,
+    allowed_sections,
+    apply_change,
+    load_shop_products,
+    price_in_usd,
+    record_shop_event,
+)
+from app.portal_shop_chat import store_reply
+from app.request_runtime import check_deadline
+from app.sales_results import latest_saved
+from app.search_models import ProductFilters, ProductSearchRequest
+from app.storefronts import FAMILY_STOREFRONT, category_allowed
+
+BUDGET = re.compile(
+    r"(?:,? (?:with )?(?:a )?(?:total (?:budget (?:of |is )?)?|combined budget (?:of |is )?)|[.,]? (?:my )?(?:total )?budget (?:of |is )?)?(?P<limit>under|below|up to|at most|within)? *\$ *(?P<amount>\d{1,6}(?:\.\d{1,2})?)(?: (?:in )?(?:total|combined|altogether|together|overall|for (?:both|everything|all)))?$"
+)
+OCCASIONS = r"interview|work|office|wedding|date|dinner|party|summer|college|everyday wear"
+PREFIX = r"(?:(?:please|i need|i want|show me|find me|find|recommend|suggest|put together|help me find|i'm looking for|i would like) )*"
+SAVE = re.compile(
+    r"(?:please )?(?:save|wishlist) (?:this (?:outfit|combination|set|bundle)|the (?:outfit|combination|set|bundle)|those (?:two|three)|them both|both)(?: to my wishlist)?"
+)
+SUPPORTED = r"shirts?|t[ -]shirts?|blouses?|blazers?|pants|trousers|jeans|skirts?|dress(?:es)?|jackets?|hoodies?|sweaters?|sneakers?|shoes?|boots?|sandals?|loafers?|socks?|bags?|handbags?|necklaces?|earrings?|bracelets?|watches|watch|belts?|wallets?|shampoos?|conditioners?|moisturizers?|lipsticks?"
+STYLE = {
+    "interview": "professional office dress formal",
+    "office": "professional business",
+    "work": "smart casual",
+    "date": "smart casual",
+    "dinner": "smart casual",
+    "wedding": "elegant formal",
+    "summer": "linen lightweight",
+    "party": "party",
+    "college": "casual",
+    "everyday wear": "casual everyday",
+}
+
+
+def parse_combination(text):
+    if not re.search(
+        r"\b(?:total|combined|altogether|together|overall|for both|for everything|for all)\b", text
+    ):
+        return None
+    match = BUDGET.search(text)
+    if not match:
+        return None
+    brief = text[: match.start()].strip(" .,").removesuffix(" for")
+    occasion = re.search(rf" for (?:my |a |an )?({OCCASIONS})$", brief)
+    if occasion:
+        brief = brief[: occasion.start()]
+    brief = re.sub("^" + PREFIX, "", brief)
+    department = re.match(r"(?:a |an )?(men['’]?s|women['’]?s) ", brief)
+    if department:
+        brief = brief[department.end() :]
+    names = re.split(r"(?:,? (?:and|plus|&) |, *)", brief)
+    names = [re.sub("^an? ", "", name) for name in names]
+    if not 2 <= len(names) <= 4 or len(set(names)) != len(names):
+        return None
+    if any(not re.fullmatch(SUPPORTED, name) or len(product_mentions(name)) != 1 for name in names):
+        return None
+    return {
+        "names": names,
+        "budget": match["amount"],
+        "strict": match["limit"] in {"under", "below"},
+        "occasion": occasion[1] if occasion else "",
+        "department": ("mens" if department[1].startswith("men") else "womens")
+        if department
+        else "",
+    }
+
+
+def viable(row):
+    quality = row.get("listing_quality", {})
+    return (
+        price_in_usd(row) is not None
+        and (row.get("demo_inventory") or {}).get("quantity", 0) > 0
+        and not quality.get("contradicted_concerns")
+        and not quality.get("feedback_conflicts")
+        and not quality.get("cautions")
+    )
+
+
+def choose(pools, cap):
+    """Bounded exact combination search. Prefer stronger ranks, then smaller totals."""
+    best = None
+    for picks in product(*(enumerate(pool[:12]) for pool in pools)):
+        rows = [row for _, row in picks]
+        if len({r["product_id"] for r in rows}) != len(rows):
+            continue
+        total = sum(price_in_usd(row) for row in rows)
+        if total <= cap:
+            candidate = (sum(index for index, _ in picks), total, rows)
+            if best is None or candidate[:2] < best[:2]:
+                best = candidate
+    return best
+
+
+def shopping_bundle(store, search, record, body, identity):
+    text = body.message.lower().strip(" !?.")
+    spec = parse_combination(text)
+    saving = SAVE.fullmatch(text)
+    changing = re.fullmatch(
+        r"(?:make (?:that|it)|change (?:the |my )?(?:total|budget) to|keep it|try) (under |below |up to )?\$(\d{1,6}(?:\.\d{1,2})?)(?: total)?",
+        text,
+    )
+    remaining = re.fullmatch(
+        r"(?:what(?:'s| is)|how much (?:is|do i have)) left(?: (?:in|of) my budget)?", text
+    )
+    if not (
+        spec
+        or changing
+        or saving
+        or remaining
+        or record.get("storefront_id") == "clothing"
+        and len(text) <= 180
+    ):
+        return None
+    owner, cid = record["owner_id"], record["id"]
+    with store.connect() as db:
+        grants = allowed_sections(store, db, owner)
+        previous_id, last = latest_saved(db, cid)
+    previous = last.get("outfit")
+    if not (spec or changing or saving or remaining):
+        occasion = re.fullmatch(
+            r"(?:(?:hey|hi|bro)[, .]+)*(?:(?:i(?:'ve)? (?:have|have got|got)|i(?:'m| am) (?:going to|attending)) (?:a |an )?)(wedding|date|interview|party|dinner)(?: (?:next week|tomorrow|this weekend|tonight))?(?:[., ]+(?:and )?(?:i don.t know what to wear|help me (?:pick something|choose|dress)|what should i wear))?",
+            text,
+        )
+        event = last.get("shopping_occasion")
+        reply = None
+        if occasion:
+            event = occasion[1]
+            reply = f"For your {event}, would you like a shirt and trousers, a dress and jacket, or a different combination?"
+        elif (
+            event
+            and not last.get("pieces")
+            and re.fullmatch(
+                r"(?:a )?(?:shirt and (?:pants|trousers)|dress and (?:a )?jacket)", text
+            )
+        ):
+            reply = f"What would you like to spend on both pieces for your {event}?"
+        elif (
+            event
+            and last.get("pieces")
+            and re.fullmatch(
+                r"(?:around |about |under |up to )?\$?\d{1,6}(?:\.\d{1,2})?(?: dollars)?", text
+            )
+        ):
+            amount = re.search(r"\d+(?:\.\d{1,2})?", text)[0]
+            limit = "under" if text.startswith("under") else "up to"
+            spec = parse_combination(f"{last['pieces']} for my {event} {limit} ${amount} total")
+        if reply:
+            with store.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                store.check_commit_access(db, cid)
+                return store_reply(
+                    store,
+                    db,
+                    record,
+                    body,
+                    identity,
+                    reply,
+                    {
+                        "action": "clarify",
+                        "journey_stage": "discovery",
+                        "shopping_occasion": event,
+                        "pieces": "" if occasion else text,
+                    },
+                )
+        if not spec:
+            return None
+    if not spec:
+        if not previous:
+            return None
+        spec = previous["spec"].copy()
+        if changing:
+            spec.update(budget=changing[2], strict=changing[1] in {"under ", "below "})
+    names = spec["names"]
+    cap = Decimal(spec["budget"]) - (Decimal("0.01") if spec["strict"] else Decimal(0))
+    families = [product_mentions(name)[0][2] for name in names]
+    sections = [FAMILY_STOREFRONT[fam] for fam in families]
+
+    def finish(reply, **meta):
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            store.check_commit_access(db, cid)
+            check_deadline()
+            if latest_saved(db, cid)[0] != previous_id:
+                raise HTTPException(409, "The selection changed. Please review it again.")
+            if not set(sections) <= set(allowed_sections(store, db, owner)):
+                return store_reply(
+                    store,
+                    db,
+                    record,
+                    body,
+                    identity,
+                    "This combination needs access to another shopping section. Which item should we start with here?",
+                    {"action": "clarify"},
+                )
+            if meta.get("saved_bundle"):
+                for pid in previous["ids"]:
+                    line = apply_change(
+                        store, db, owner, ShopItemChange(action="save", product_id=pid), fresh
+                    )
+                    record_shop_event(db, owner, cid, "save", line)
+            return store_reply(
+                store,
+                db,
+                record,
+                body,
+                identity,
+                reply,
+                {"action": "answer", "journey_stage": "comparison", **meta},
+            )
+
+    if not set(sections) <= set(grants):
+        return finish("")
+    if saving and (
+        ("two" in text or "both" in text) and len(names) != 2 or "three" in text and len(names) != 3
+    ):
+        return finish(
+            "Which items do you mean? To save the entire set, say “save this combination”.",
+            outfit=previous,
+            action="clarify",
+        )
+    if saving or remaining:
+        if not previous.get("ids"):
+            return finish(
+                "There isn’t a complete combination to use yet. What total should I try?",
+                outfit=previous,
+            )
+        if remaining:
+            return finish(
+                f"Your listed items come to ${previous['total']}, leaving ${Decimal(spec['budget']) - Decimal(previous['total']):.2f} before demo shipping and discounts.",
+                outfit=previous,
+            )
+        fresh = load_shop_products(search.database_url, set(previous["ids"]))
+        for pid, scope, amount in zip(previous["ids"], sections, previous["prices"], strict=True):
+            if (
+                pid not in fresh
+                or fresh[pid][0] != scope
+                or price_in_usd(fresh[pid][1]) != Decimal(amount)
+                or not viable(fresh[pid][1])
+            ):
+                return finish(
+                    "The selection changed or became unavailable. Please review a new combination before saving."
+                )
+        return finish(
+            f"Saved all {len(names)} items to your wishlist. You can choose sizes and colors before adding them to your cart.",
+            saved_bundle=True,
+            action="basket",
+            journey_stage="completion",
+        )
+    if cap <= 0:
+        return finish("What positive total budget would you like me to use?")
+    pools = []
+    builds = set()
+    for name, family, scope in zip(names, families, sections, strict=True):
+        attrs = {}
+        if scope in {"clothing", "footwear"} and spec["department"]:
+            attrs["department"] = spec["department"]
+        elif scope in {"clothing", "footwear"} and record["defaults"].get("department"):
+            attrs["department"] = record["defaults"]["department"]
+        if (
+            not spec["department"]
+            and family == "apparel"
+            and name.rstrip("s") == "shirt"
+            and record["defaults"].get("size")
+        ):
+            attrs["size"] = record["defaults"]["size"]
+        query = (name + " " + STYLE.get(spec["occasion"], "")).strip()
+        filters = ProductFilters(
+            storefront_id=scope, family=family, max_price=cap, demo_in_stock=True, attributes=attrs
+        )
+        check_deadline()
+        result = search.search(
+            ProductSearchRequest(
+                query=query, product_goal=name, filters=filters, limit=12, rerank=False
+            )
+        )
+        builds.add(result["build_id"])
+        if len(builds) > 1:
+            return finish("The catalog changed while I was checking those items. Please try again.")
+        pool = [
+            row
+            for row in result["results"]
+            if category_allowed(row["category"], scope) and viable(row) and price_in_usd(row) <= cap
+        ]
+        if not pool:
+            return finish(
+                f"I couldn’t verify a suitable {name} option within that total. Should we try a different item or budget?",
+                outfit={"spec": spec},
+            )
+        pools.append(pool)
+    choice = choose(pools, cap)
+    if not choice:
+        return finish(
+            "I couldn’t fit all those items into your budget from the options I checked. Would you like to change the total or drop an item?",
+            outfit={"spec": spec},
+        )
+    _, total, rows = choice
+    picked = {
+        "spec": spec,
+        "ids": [r["product_id"] for r in rows],
+        "prices": [str(price_in_usd(r)) for r in rows],
+        "total": f"{total:.2f}",
+    }
+    lines = [
+        f"{name.capitalize()} · {row['title'][:105]} · ${price_in_usd(row):.2f}"
+        for name, row in zip(names, rows, strict=True)
+    ]
+    intro = (
+        "For your " + spec["occasion"] + ", I’d start here."
+        if spec["occasion"]
+        else "Here’s a combination within your budget."
+    )
+    lines.append(
+        f"Total ${total:.2f} · ${Decimal(spec['budget']) - total:.2f} left before demo shipping and discounts. Prices are historical USD and availability is simulated. Check sizes and colors before checkout. Say “save this combination” or give me a new total."
+    )
+    return finish(intro + "\n" + "\n".join(lines), outfit=picked)

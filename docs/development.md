@@ -123,6 +123,16 @@ can still supply an alternative subset. Use `--etl-output-dir` on import and
 verification to select its output. For that workflow, `scripts/enrich_catalog.py`
 reads `CATALOG_ENRICHMENT_SOURCE_DIR` and writes `CATALOG_ENRICHMENT_OUTPUT_DIR`.
 
+### Add apparel basics without replacing existing products
+
+Run `.venv/bin/python scripts/expand_catalog.py --target data/ecommerce_retail`
+once with a fresh target, the original balanced snapshot and its matching Amazon
+Fashion archive. The command validates parent checksums and produces an additive
+snapshot. Follow the staging, indexing and verification steps above using that
+directory. Keep the prior snapshot and index for recovery. Run
+`.venv/bin/python -m scripts.check_retail_journey` against the expanded catalog to
+exercise the retrieval services with an isolated temporary demo account.
+
 ## Build, refresh and resume embeddings
 
 ```sh

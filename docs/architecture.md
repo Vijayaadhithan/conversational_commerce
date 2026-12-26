@@ -78,6 +78,23 @@ and real orders are outside the demo. Chat reads simulated stock from the active
 catalog and identifies it as demo inventory. Live stock, delivery estimates, and
 returns or refunds require a seller or fulfillment system of record.
 
+### Guided shopping and demo orders
+
+A signed-in shopper can request two to four supported items with one total in USD.
+The assistant checks each department grant and searches each department separately.
+It considers up to 12 eligible candidates per item from one search build. It minimizes
+the sum of retrieval positions subject to the cap and distinct IDs, breaking ties by
+price. “Save this combination” checks access, current prices and demo availability
+before atomically saving items to the wishlist. Single-section cards remain scoped.
+
+“Checkout” previews the accessible cart. “Confirm demo order” requires the immediately
+preceding quote in that chat within 15 minutes. Current variants, totals and quantities
+are rechecked. The receipt, cart changes, chat response and retry record commit together.
+Discounts are 10% at $75, shipping is $5 below $50 before discounts, and there is no tax.
+Dispatch is simulated after one day, delivery after three. Cancel by order number before
+dispatch or return the whole order during the 30 days after delivery. Refunds are
+simulated. No payment details or address are required.
+
 ## Catalog and enrichment
 
 Imports validate completed ETL manifests, checksums, selected observations and schema
@@ -124,6 +141,11 @@ concurrent catalog changes prevent publication.
 The builder verifies Qdrant before atomically publishing catalog/search pointers.
 Never serve query embeddings from a different model contract than the active index.
 Hosted identity is a contract hash, not an independently verified weight checksum.
+
+A worker keeps up to 256 query vectors for five minutes, keyed by model digest,
+build and normalized query. With Redis unset, COMMERCE_LOCAL_CACHE=1 enables
+up to 64 detached result entries with the configured TTL. Portal greetings and
+demo order commands have separate bounded capacity while retaining conversation locks.
 
 Cache keys include generation, collection, retrieval mode, model, filters and ranking
 code. Readiness validates the active collection before cache hits. Redis fails open;

@@ -35,6 +35,7 @@ from app.commerce_prompts import (
     planner_examples,
 )
 from app.commerce_shared_refinement import shared_refinement_plan
+from app.commerce_text import product_mentions
 from app.config import Settings
 from app.demo_inventory import inventory_question
 from app.providers import hosted_chat
@@ -153,7 +154,35 @@ class ChatService:
             return deterministic.model_copy(
                 update={"scope": "smalltalk" if deterministic.intent == "smalltalk" else "shopping"}
             ), {}
-        compact = self.settings.commerce_compact_planner
+        compact = not repair_reason and (
+            self.settings.commerce_compact_planner
+            or (
+                self.settings.commerce_focused_planner_examples
+                and state.storefront_id
+                and not state.tasks
+                and len(product_mentions(user)) == 1
+                and user.casefold().startswith(
+                    ("i need ", "i want ", "show ", "recommend ", "suggest ", "find ")
+                )
+                and len(user) < 110
+                and not any(symbol in user for symbol in "$0123456789")
+                and not set(user.lower().split()).intersection(
+                    {
+                        "and",
+                        "or",
+                        "only",
+                        "must",
+                        "without",
+                        "except",
+                        "no",
+                        "not",
+                        "avoid",
+                        "exclude",
+                        "never",
+                    }
+                )
+            )
+        )
         messages = [
             {
                 "role": "system",

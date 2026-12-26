@@ -10,10 +10,22 @@ from fastapi.responses import StreamingResponse
 from app.api_models import NewConversation
 from app.commerce_models import preference_view, shopping_state_for
 from app.commerce_stream import ProgressQueue, StreamObservation, stream_turn
+from app.demo_orders import CHECKOUT, OFFERS, ORDER, SUPPORT
 from app.operations import finish_on_disconnect
 from app.request_runtime import check_deadline
 from app.sales_requests import SalesMessage
 from app.storefronts import StorefrontID
+
+
+def is_lightweight(request, body):
+    # Only portal commands guaranteed to complete without inference. Keep the same
+    # per-owner limits, per-conversation lock, deadline and retry contract.
+    if request.state.principal.get("kind") != "portal" or body.cart_variants is not None:
+        return False
+    text = body.message.casefold().strip(" .?!\n")
+    return text in {"hi", "hey", "hello", "thanks", "thank you", "confirm demo order"} or any(
+        pattern.fullmatch(text) for pattern in (CHECKOUT, ORDER, OFFERS, SUPPORT)
+    )
 
 
 def register_routes(app, access, service):
@@ -114,7 +126,9 @@ def register_routes(app, access, service):
             try:
                 access.model_rate(request)
                 async with app.state.admission.workload(
-                    access.owner(request), conversation_key=key
+                    access.owner(request),
+                    conversation_key=key,
+                    lightweight=is_lightweight(request, body),
                 ):
                     check_deadline()
                     return await service.process_message(

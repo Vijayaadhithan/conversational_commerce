@@ -4,6 +4,7 @@ import re
 
 from app.clothing_sizes import waist_size, waist_size_pattern
 from app.commerce_goals import CLOSED_FOOTWEAR, OFFICE_USE, PARTY_USE, snow_footwear
+from app.commerce_taxonomy import IDENTITIES
 from app.commerce_text import CLOTHING_COLOR, PURE_FABRIC, bundle_request
 from app.demo_inventory import normalize_demo_size
 from app.storefronts import STOREFRONTS
@@ -297,6 +298,7 @@ def product_goal_sql(goal):
         return " AND " + " AND ".join(conditions), values
     snow_use = snow_footwear(goal)
     rules = [
+        *((rf"\b(?:{kind})\b", rf"\m({kind})\M") for kind in IDENTITIES),
         (r"\bsocks?\b", r"\msocks?\M"),
         (r"\b(?:sarees?|saris?)\b", r"\m(sarees?|saris?)\M"),
         (r"\bhandkerchiefs?\b", r"\m(handkerchiefs?|hankies|hankys?)\M"),
@@ -356,13 +358,34 @@ def product_goal_sql(goal):
             clauses.append(identity + " ~* %s")
             values.append(pattern)
             break
+    for trigger, conflict in (
+        (
+            r"\bearrings?\b",
+            r"\m(earring (backs?|holders?|stands?|organizers?|displays?|hooks?|cards?)|jewelry (boxes|box|organizers?))\M",
+        ),
+        (
+            r"\bwatches?\b|\bwatch\b",
+            r"\m(watch (bands?|straps?|winders?|cases?|boxes|parts?)|screen protectors?)\M",
+        ),
+        (r"\bblazers?\b", r"\m(costumes?|dolls?|patches?|buttons? for blazers?)\M"),
+        (
+            r"\b(pants|trousers)\b",
+            r"\m(belts?|suspenders?|clips?|hangers?) for (jeans|pants|trousers)\M",
+        ),
+    ):
+        if re.search(trigger, goal, re.I):
+            clauses.append("p.title !~* %s")
+            values.append(conflict)
     # Exclude garments that merely include or reference a requested accessory.
     for item, unrelated in (
         (
             r"\bblankets?\b",
             r"\m(ponchos?|shawls?|scarves|scarfs?|hoodies?|coats?|cloaks?|pants?|wraps?|sweaters?|jackets?)\M",
         ),
-        (r"\bhandkerchiefs?\b", r"\m(shirts?|ties?|suits?|blazers?|dresses)\M"),
+        (
+            r"\bhandkerchiefs?\b",
+            r"\m(shirts?|ties?|suits?|blazers?|dress(es)?|skirts?|hanky[ -]hem|handkerchief[ -]hem)\M",
+        ),
         (r"\btowels?\b", r"\m(shirts?|caps?|robes?|holders?|racks?|cabinets?)\M"),
     ):
         if re.search(item, goal, re.I):

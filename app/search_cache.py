@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 import redis
@@ -38,6 +40,7 @@ def code_signature():
         "qdrant_index.py",
         "search_models.py",
         "search_filters.py",
+        "commerce_taxonomy.py",
         "storefronts.py",
         "search_normalization.py",
         "embeddings.py",
@@ -50,6 +53,30 @@ def code_signature():
     ):
         digest.update((root / name).read_bytes())
     return digest.hexdigest()
+
+
+class RecentValues:
+    """Small, worker-local immutable values with monotonic expiration."""
+
+    def __init__(self, limit, ttl):
+        self.limit, self.ttl = limit, ttl
+        self.values = OrderedDict()
+        self.lock = threading.Lock()
+
+    def get(self, key):
+        with self.lock:
+            entry = self.values.get(key)
+            if entry and entry[0] > time.monotonic():
+                self.values.move_to_end(key)
+                return entry[1]
+            self.values.pop(key, None)
+
+    def put(self, key, value):
+        with self.lock:
+            self.values[key] = (time.monotonic() + self.ttl, value)
+            self.values.move_to_end(key)
+            if len(self.values) > self.limit:
+                self.values.popitem(last=False)
 
 
 class SearchCache:
@@ -72,6 +99,11 @@ class SearchCache:
             )
         )
         self.ttl, self.max_entries, self.max_bytes = ttl, max_entries, max_bytes
+        self.local = (
+            RecentValues(min(max_entries, 64), ttl)
+            if not self.client and os.getenv("COMMERCE_LOCAL_CACHE", "0") == "1"
+            else None
+        )
         self.signature = code_signature()
         namespace = os.getenv("SEARCH_CACHE_NAMESPACE", "v1")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", namespace):
@@ -109,6 +141,9 @@ class SearchCache:
         return value, status
 
     def _get(self, key):
+        if self.local is not None:
+            payload = self.local.get(key)
+            return (json.loads(payload), "hit") if payload else (None, "miss")
         if self.client is None:
             return None, "disabled"
         try:
@@ -129,10 +164,13 @@ class SearchCache:
             return None, "unavailable"
 
     def put(self, key, value):
-        if self.client is None:
+        if self.client is None and self.local is None:
             return
         payload = json.dumps(value, separators=(",", ":"), allow_nan=False)
         if len(payload.encode()) > self.max_bytes:
+            return
+        if self.local is not None:
+            self.local.put(key, payload)
             return
         try:
             self.client.eval(

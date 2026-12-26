@@ -40,12 +40,13 @@ class Admission:
     def __init__(self, settings, metrics):
         self.settings, self.metrics = settings, metrics
         self.semaphore = asyncio.Semaphore(settings.model_concurrency)
+        self.quick = asyncio.Semaphore(4)
         self.active = self.waiting = 0
         self.conversations = {}
         self.owners = {}
 
     @asynccontextmanager
-    async def workload(self, owner=None, *, conversation_key=None):
+    async def workload(self, owner=None, *, conversation_key=None, lightweight=False):
         if owner is not None and self.owners.get(owner, 0) >= self.settings.user_workloads:
             raise HTTPException(
                 429, "Too many workloads for this user", headers={"Retry-After": "5"}
@@ -53,7 +54,9 @@ class Admission:
         if owner is not None:
             self.owners[owner] = self.owners.get(owner, 0) + 1
         try:
-            async with self._workload(conversation_key):
+            async with self._workload(
+                conversation_key, self.quick if lightweight else self.semaphore
+            ):
                 yield
         finally:
             if owner is not None:
@@ -62,8 +65,8 @@ class Admission:
                     del self.owners[owner]
 
     @asynccontextmanager
-    async def _workload(self, conversation_key):
-        queued = self.semaphore.locked() or conversation_key in self.conversations
+    async def _workload(self, conversation_key, semaphore):
+        queued = semaphore.locked() or conversation_key in self.conversations
         if queued and self.waiting >= self.settings.queue_size:
             self.metrics.increment("model_rejected_total")
             raise HTTPException(
@@ -79,7 +82,7 @@ class Admission:
                 async with asyncio.timeout(self.settings.queue_timeout):
                     if conversation_key is not None:
                         await locks.enter_async_context(self.conversation(conversation_key))
-                    await self.semaphore.acquire()
+                    await semaphore.acquire()
             except TimeoutError as exc:
                 self.metrics.increment("model_queue_timeouts_total")
                 raise HTTPException(
@@ -99,7 +102,7 @@ class Admission:
                 yield
             finally:
                 self.active -= 1
-                self.semaphore.release()
+                semaphore.release()
 
     @asynccontextmanager
     async def conversation(self, key):

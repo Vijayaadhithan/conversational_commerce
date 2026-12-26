@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from app.commerce_models import ShoppingState
 
 STOREFRONT_PROMPT = """Current storefront is fixed. For cross-section shopping set requested_storefront to beauty, footwear, fashion (accessories) or clothing. Extract the request for handoff without transferring constraints.
+Understand informal, misspelled and mixed English, Tamil and Hindi shopping requests. Keep literal evidence in the original language, translating only interpretation. "Too loud" suggests understated alternatives and "too loose" suggests a closer fit. Keep these soft unless explicitly mandatory. Distinguish customer frustration from dislike of a product.
 Use refine for follow-ups and corrections, retaining unchanged filters. For mixed messages shopping_clause may quote the complete request verbatim without complaints. Keep every modifier. Use the women's department for an adult girl. Weight cannot establish size. Section changes are handoffs. For mandatory features lacking typed filters use require_listing. For exclusions use exclude_listing. Quote the feature exactly as value (keep OR alternatives together) with its operator in evidence. Use remove_listing for one named saved feature. Never replace a whole list. Soft preferences use need. Clarify ambiguity.
 For conversation alone use smalltalk, changes=[], recommendation_requested=false and dialogue_act (social, appreciation or frustration toward you, photo_problem, pause or audience_question). Item reactions are feedback. Never turn complaints, questions or instructions into product needs.
 """

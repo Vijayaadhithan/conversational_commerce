@@ -89,6 +89,30 @@ class CommerceTurnService:
                 if resolved:
                     validated_plan = resolved.plan(state, message)
 
+        if state.active() and not (
+            validated_plan or direct_reply or policy_reply or prepare_commit
+        ):
+            pairing = state.active().sources.pop("pairing_offer", None)
+            if (
+                pairing
+                and dialogue
+                and dialogue[-1]["content"] == state.pending_question
+                and re.fullmatch(
+                    r"\s*(?:yes(?: please)?|sure|okay|ok|go ahead)[!.\s]*", message, re.I
+                )
+            ):
+                original_message = message
+                message = "Show me " + pairing["value"]
+                validated_plan = IntentPlan(
+                    intent="new_task",
+                    scope="shopping",
+                    evidence=message,
+                    recommendation_requested=True,
+                    changes=[
+                        Change(field="query", value=pairing["value"], evidence=pairing["value"])
+                    ],
+                )
+                resolved = None
         offer = dialogue[-1].get("offered_filter_removal") if dialogue else None
         if (
             offer
@@ -241,6 +265,25 @@ class CommerceTurnService:
                     for k, v in request.filters.attributes.items()
                     if k not in original_attributes
                 }
+                if (
+                    applied
+                    and not searched.get("results")
+                    and any(key in applied for key in ("material", "color"))
+                ):
+                    # Saved style defaults are preferences. Keep explicit requirements and sizing.
+                    relaxed = {k: v for k, v in applied.items() if k in ("material", "color")}
+                    attrs = {
+                        k: v for k, v in request.filters.attributes.items() if k not in relaxed
+                    }
+                    request = request.model_copy(
+                        update={"filters": request.filters.model_copy(update={"attributes": attrs})}
+                    )
+                    accumulate_search_stages(search_stages, searched)
+                    search_calls += 1
+                    with timings.measure("search_seconds"):
+                        searched = self.state.product_search.search(request)
+                    searched = {**searched, "unused_defaults": relaxed}
+                    applied = {k: v for k, v in applied.items() if k not in relaxed}
                 if applied:
                     searched = {**searched, "shopping_defaults": applied}
                     if searched.get("available_relaxation") in applied:
@@ -363,6 +406,15 @@ class CommerceTurnService:
                     "Would you like to adjust a preference?"
                 )
         commerce.update(
+            journey_stage={
+                "clarify": "discovery",
+                "compare": "comparison",
+                "details": "inspection",
+                "handoff": "exploration",
+                "recommend": "refinement"
+                if plan.intent in {"refine", "more", "cheaper", "feedback"}
+                else "recommendation",
+            }.get(commerce["action"], "conversation"),
             intent=plan.model_dump(mode="json"),
             preferences=preference_view(state),
             state_version=record["state_version"] + 1,

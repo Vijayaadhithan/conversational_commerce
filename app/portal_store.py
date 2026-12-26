@@ -69,6 +69,10 @@ class PortalStore:
                     password_hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
                     deleted INTEGER NOT NULL DEFAULT 0, must_change_password INTEGER NOT NULL DEFAULT 1,
                     created_at REAL NOT NULL, last_login REAL);
+                CREATE TABLE IF NOT EXISTS portal_demo_orders (
+                    id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES portal_accounts(user_id),
+                    created_at INTEGER NOT NULL, status TEXT NOT NULL, receipt TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS demo_orders_owner_date ON portal_demo_orders(user_id,created_at DESC);
                 CREATE TABLE IF NOT EXISTS portal_shopping_defaults (
                     user_id TEXT NOT NULL REFERENCES portal_accounts(user_id),
                     field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(user_id,field));
@@ -319,6 +323,7 @@ class PortalStore:
             if not enabled or delete or role != old["role"]:
                 db.execute("DELETE FROM portal_sessions WHERE user_id=?", (uid,))
             if delete:
+                db.execute("DELETE FROM portal_demo_orders WHERE user_id=?", (uid,))
                 db.execute("DELETE FROM portal_shopping_defaults WHERE user_id=?", (uid,))
                 db.execute("DELETE FROM portal_shop_items WHERE user_id=?", (uid,))
                 db.execute("DELETE FROM portal_shop_events WHERE user_id=?", (uid,))

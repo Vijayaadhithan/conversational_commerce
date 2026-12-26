@@ -24,6 +24,17 @@ LABEL = {"mens": "men’s", "womens": "women’s"}
 
 def profile_command(message):
     text = normalized(message).strip(" .!?")
+    relative = re.fullmatch(
+        r"(remember|forget|change) (?:that )?my (father|mother|wife|husband|brother|sister)(?:['’]s)? (?:shirt |clothing )?size(?: (?:is |to )?(xxs|xs|s|m|l|xl|xxl|[23]xl|small|medium|large))?",
+        text,
+    )
+    if relative:
+        key = relative[2] + "_size"
+        if relative[1] == "forget" and not relative[3]:
+            return "forget", {key: None}
+        if relative[1] != "forget" and relative[3]:
+            return "save", {key: relative[3].upper()}
+        return None
     if re.fullmatch(
         r"(?:what (?:do you remember about me|are my saved preferences)|show my (?:profile|saved preferences))",
         text,
@@ -103,7 +114,10 @@ def describe(values):
         "color": str,
         "material": str,
     }
-    return ", ".join(descriptions[key](value) for key, value in values.items())
+    return ", ".join(
+        descriptions[key](value) if key in descriptions else key.replace("_", " ") + " " + value
+        for key, value in values.items()
+    )
 
 
 def profile_reply(command, profile):
@@ -132,6 +146,30 @@ def apply_defaults(request, profile, message, task):
     if not profile or scope not in {"clothing", "footwear"}:
         return request
     context = " ".join([message, request.product_goal, task.recipient if task else ""])
+    relatives = set(
+        re.findall(r"\bmy (father|mother|wife|husband|brother|sister)\b", normalized(context))
+    )
+    if len(relatives) == 1 and not re.search(
+        r"\b(?:not|except|instead|ignore|without|any|no|remove|and|or)\b", context, re.I
+    ):
+        size = profile.get(next(iter(relatives)) + "_size")
+        if (
+            size
+            and scope == "clothing"
+            and "size" not in request.filters.attributes
+            and re.search(
+                r"\b(?:shirts?|t-shirts?|tops?|jackets?|blouses?|sweaters?)\b",
+                request.product_goal,
+                re.I,
+            )
+        ):
+            return request.model_copy(
+                update={
+                    "filters": request.filters.model_copy(
+                        update={"attributes": {**request.filters.attributes, "size": size}}
+                    )
+                }
+            )
     if (
         OTHER.search(normalized(context))
         or (task and task.recipient)
@@ -144,7 +182,15 @@ def apply_defaults(request, profile, message, task):
         return request
     for field in ("department", "size", "color", "material"):
         if (
-            field not in profile
+            (
+                field == "size"
+                and re.search(
+                    r"\b(?:socks?|handkerchiefs?|hankies|hankys?|trousers|pants|jeans)\b",
+                    request.product_goal,
+                    re.I,
+                )
+            )
+            or field not in profile
             or field in attrs
             or (scope != "clothing" and field != "department")
         ):

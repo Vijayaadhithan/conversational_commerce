@@ -10,6 +10,7 @@ from app.commerce_feedback import PINNED_PRODUCTS, has_product_reference, resolv
 from app.commerce_models import shopping_state_for
 from app.commerce_text import product_mentions
 from app.demo_inventory import inventory_question, inventory_reply
+from app.demo_orders import POLICY
 from app.portal_shop import load_shop_products
 from app.portal_shop_chat import store_reply
 from app.request_runtime import check_deadline
@@ -130,13 +131,15 @@ def service_reply(topics):
         )
     if "orders" in topics:
         lines.append(
-            "Querix is a shopping demo. It has a cart and wishlist, and purchases and order tracking are handled outside the demo."
+            "Real purchases and shipments are handled outside the demo. For a simulated purchase, say “track my order” to see its status."
         )
     if missing:
         fields = ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
         lines.append(
             f"Check with the seller for {fields}. Querix has no connected seller data for this."
         )
+    if set(topics).intersection({"shipping", "orders", "returns", "refunds"}):
+        lines.append(POLICY + " Say “checkout” in a signed-in shop chat to simulate an order.")
     return " ".join(lines)
 
 

@@ -14,6 +14,7 @@ from app.commerce_text import (
     normalized,
     product_mentions,
 )
+from app.sales_advice import PAIRINGS
 from app.shopper_profile import profile_command, profile_reply
 
 REPLIES = {
@@ -157,6 +158,17 @@ def dialogue_turn(state, act, *, profile=None, command=None, failed=()):
     task = state.active()
     repeat = state.last_dialogue_act == act
     reply = profile_reply(command, profile) if command else REPLIES[act][int(repeat)]
+    if act == "frustration" and task and task.shown:
+        if task.filters.excluded_terms:
+            reply = (
+                "I’ll keep excluding "
+                + ", ".join(task.filters.excluded_terms)
+                + ". What else should I change?"
+            )
+        elif task.filters.max_price is not None:
+            reply = f"I’ll keep your ${task.filters.max_price:.2f} limit. What did I miss about the {task.query}?"
+        else:
+            reply = f"Let’s fix that. What did I miss about the {task.query}?"
     if act == "audience_question" and state.pending_kind == "recipient":
         reply = "I won’t assume your gender. Which styles would you like me to look for?"
     if act == "photo_problem":
@@ -247,6 +259,23 @@ def product_reaction(state, message, viewed=None):
             if negative
             else "Glad you like it! Would you like to see similar styles or take a closer look?"
         )
+        if not negative and len(selected) == 1 and not state.browsing_paused:
+            match = next(
+                (
+                    value
+                    for term, value in PAIRINGS.items()
+                    if re.fullmatch(re.escape(term) + "s?", task.query, re.I)
+                ),
+                None,
+            )
+            if match:
+                result["reply"] = (
+                    f"Glad you like it. Would you like help finding {match} to go with it?"
+                )
+                task.sources["pairing_offer"] = {
+                    "value": match,
+                    "product_id": selected[0]["product_id"],
+                }
         state.pending_question = result["reply"]
         result["action"] = "answer"
     result["dialogue_act"] = "reaction"

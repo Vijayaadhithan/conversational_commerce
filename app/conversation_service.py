@@ -17,8 +17,11 @@ from app.commerce_store_help import (
 )
 from app.commerce_storefront import TurnHandler
 from app.config import Settings
+from app.demo_orders import demo_turn
 from app.inference_usage import aggregate_usage
+from app.sales_advice import ADVICE, advice_turn
 from app.sales_assistant import sales_turn
+from app.sales_journey import shopping_bundle
 from app.sales_requests import SalesMessage
 from app.sales_results import latest_saved
 from app.sales_sequence import (
@@ -81,6 +84,34 @@ class ConversationService:
                 record["defaults"], record["result_context"] = await self.state.db_call(
                     portal_context, self.state.store, record, body
                 )
+                record["sales_result_sort"] = body.sales_result_sort
+                if body.cart_variants is None:
+                    if ADVICE.fullmatch(body.message.strip(" .?!").lower()):
+                        advice = await self.state.db_call(
+                            advice_turn, self.state.store, record, body, identity
+                        )
+                        if advice is not None:
+                            return advice
+                    bundle = await self.state.db_call(
+                        shopping_bundle,
+                        self.state.store,
+                        self.state.product_search,
+                        record,
+                        body,
+                        identity,
+                    )
+                    if bundle is not None:
+                        return bundle
+                    demo = await self.state.db_call(
+                        demo_turn,
+                        self.state.store,
+                        self.state.product_search.database_url,
+                        record,
+                        body,
+                        identity,
+                    )
+                    if demo is not None:
+                        return demo
             if body.cart_variants is None:
                 policy, search = split_policy_and_search(body.message)
                 sequence = (
