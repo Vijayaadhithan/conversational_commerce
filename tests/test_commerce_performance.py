@@ -191,6 +191,32 @@ def test_budget_shortcut_requires_one_named_task_and_a_complete_price_request():
     assert budget_refinement_plan(state, "Under $30 instead") is None
 
 
+def test_polite_care_request_preserves_concern_and_ceiling_without_planner(tmp_path):
+    _, app, calls = harness(tmp_path, {})
+    with TestClient(app) as client:
+        app.state.product_search = search = Search()
+        session = client.post(
+            "/conversations", json={"mode": "commerce", "storefront_id": "beauty"}
+        ).json()["id"]
+        response = client.post(
+            f"/conversations/{session}/messages",
+            json={"message": "Could you find a shampoo for frizzy hair under $25?"},
+        )
+        assert response.status_code == 200
+        assert response.json()["commerce"]["action"] == "recommend"
+        assert str(search.calls[0].filters.max_price) == "24.99"
+        assert "frizzy hair" in search.calls[0].concerns
+        assert not calls
+    state = ShoppingState(storefront_id="beauty")
+    assert literal_search_plan(state, "Could you find a moisturizer for dry skin under $18?")
+    for text in (
+        "find a shampoo for dry hair without fragrance",
+        "find shampoo for oily skin",
+        "find conditioner for dry hair and a shirt",
+    ):
+        assert literal_search_plan(state, text) is None
+
+
 def test_literal_catalog_search_preserves_requested_count_and_price(tmp_path):
     _, app, calls = harness(tmp_path, {})
     with TestClient(app) as client:

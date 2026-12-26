@@ -27,7 +27,7 @@ IDENTITY_MODIFIERS = {
     "jewelry": {"silver", "gold"},
 }
 PREFIX = re.compile(
-    r"\s*(?:please )?(?:show(?: me)?|find(?: me)?|recommend|suggest|give me|i want|i need|only|just)\s+"
+    r"\s*(?:(?:can|could|would) you )?(?:please )?(?:show(?: me)?|find(?: me)?|recommend|suggest|give me|i want|i need|only|just)\s+"
     r"(?:(?:only|just)\s+)?(?:(?:a|an|some|[1-9]\d{0,3})\s+)?",
     re.I,
 )
@@ -278,7 +278,7 @@ def literal_search_plan(state, message):
     if not prefix:
         return None
     body = re.sub(
-        r"^something like\s+", "", message[prefix.end() :].strip().rstrip(".!"), flags=re.I
+        r"^something like\s+", "", message[prefix.end() :].strip().rstrip(".!?"), flags=re.I
     )
     matches = product_mentions(body)
     if len(matches) == 2 and re.fullmatch(
@@ -303,6 +303,20 @@ def literal_search_plan(state, message):
         fields.add("color")
         changes.append(Change(field="attribute.color", value=modifier, evidence=modifier))
     remaining = re.sub(r"^\s+(?:options|choices)(?=\s|$)", "", body[end:], flags=re.I).strip()
+    # Capture one explicit hair or skin concern, leaving any remaining words
+    # to the normal filter parser. Unhandled qualifications require planning.
+    if state.storefront_id == "beauty" and family in {"hair_care", "skin_care"}:
+        concern = re.match(
+            r"for ((?:frizzy|dry|oily|curly|fine|damaged|color[ -]treated|thinning) hair|dandruff|frizz|(?:dry|oily|sensitive|combination|normal) skin)(?=\s|$)",
+            remaining,
+            re.I,
+        )
+        if concern:
+            hair = concern[1].lower().endswith(("hair", "frizz", "dandruff"))
+            if hair != (family == "hair_care"):
+                return None
+            changes.append(Change(field="need", value=concern[1], evidence=concern[1]))
+            remaining = remaining[concern.end() :].strip()
     while remaining:
         if family == "apparel":
             recipient = recipient_evidence(remaining)
