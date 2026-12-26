@@ -66,13 +66,18 @@ def test_fallback_reuses_only_identical_query_document_scores():
     ]
     engine.session.get_inputs.return_value = [SimpleNamespace(name="input_ids")]
     engine.session.run.side_effect = lambda _, data: [data["input_ids"]]
-    engine.rank("shirt", ["red", "blue"], 2)
+    first = engine.rank("shirt", ["blue", "red"], 2)
+    assert engine.tokenizer.encode_batch.call_args.args[0] == [("shirt", "red"), ("shirt", "blue")]
+    assert [row["index"] for row in first["results"]] == [0, 1]
     ranked = engine.rank("shirt", ["blue", "red", "blue"], 3)
     assert [row["index"] for row in ranked["results"]] == [0, 2, 1]
     assert engine.session.run.call_count == 1
     engine.rank("coat", ["blue"], 1)
     engine.rank("shirt", ["light blue"], 1)
     assert engine.session.run.call_count == 3
+    ranked = engine.rank("shirt", ["brown", "blue", "teal", "red", "brown", "green", "tan"], 7)
+    assert [row["index"] for row in ranked["results"]] == [0, 4, 5, 1, 2, 3, 6]
+    assert engine.session.run.call_count == 5
 
 
 def test_success_does_not_load_fallback():

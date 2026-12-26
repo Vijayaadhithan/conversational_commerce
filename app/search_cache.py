@@ -46,6 +46,7 @@ def code_signature():
         "embeddings.py",
         "embedding_text.py",
         "product_reranking.py",
+        "reranker_fallback.py",
         "listing_explanations.py",
         "listing_quality.py",
         "search_cache.py",

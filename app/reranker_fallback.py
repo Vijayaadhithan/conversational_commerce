@@ -90,7 +90,9 @@ class CpuFallbackReranker:
             missing = {
                 key: doc for key, doc in zip(keys, documents, strict=True) if key not in cached
             }
-            pending = list(missing)
+            # Group similarly sized documents to reduce padding in CPU pairs.
+            # Score keys preserve the original order, duplicate IDs and tie breaks.
+            pending = sorted(missing, key=lambda key: len(missing[key]))
             for start in range(0, len(pending), 2):
                 check_deadline()
                 # Truncate documents only. An oversized query fails instead of
