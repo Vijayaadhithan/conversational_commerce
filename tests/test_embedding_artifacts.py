@@ -1,5 +1,8 @@
 """Durable embedding snapshots, integrity checks, and protected artifact retention."""
 
+import math
+import struct
+
 import pytest
 from support.search import QUIET, FakeEmbedder, publish, records, retire
 
@@ -28,6 +31,19 @@ def test_batch_roundtrip_and_identity(artifacts):
         resolve_vectors([(BUILD, KEY, "c" * 64, batch)])
     with pytest.raises(CatalogError, match="missing or unreadable"):
         read_batch("d" * 64, batch)
+
+
+def test_batch_preserves_every_float_and_product_association(artifacts):
+    rows = []
+    expected = {}
+    for i in reversed(range(32)):
+        values = [math.sin(i + j) for j in range(768)]
+        norm = math.hypot(*values)
+        vector = [v / norm for v in values]
+        key, sha = f"amazon:{i:010}", f"{i:064x}"
+        rows.append((key, sha, vector))
+        expected[key] = (sha, list(struct.unpack("768f", struct.pack("768f", *vector))))
+    assert read_batch(BUILD, write_batch(BUILD, rows)) == expected
 
 
 @pytest.mark.parametrize("vector", [[], [0.0] * 768, [float("nan")] * 768, [True] * 768])

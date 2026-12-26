@@ -1,6 +1,7 @@
 """Immutable, checksummed Parquet embedding batches; PostgreSQL stores references only."""
 
 import hashlib
+import json
 import math
 import os
 import re
@@ -63,7 +64,13 @@ def write_batch(build_id, rows):
             db.execute(
                 f"CREATE TABLE embeddings(product_id VARCHAR PRIMARY KEY, input_sha256 VARCHAR, embedding FLOAT[{DIMENSIONS}])"
             )
-            db.executemany("INSERT INTO embeddings VALUES (?,?,?)", checked)
+            # Binding every coordinate as a Python parameter dominates incremental builds.
+            # Decode one bounded batch as doubles before casting to the stored FLOAT type.
+            keys, hashes, vectors = zip(*checked, strict=True)
+            db.execute(
+                "INSERT INTO embeddings SELECT unnest(?), unnest(?), unnest(?::JSON::DOUBLE[][])",
+                [keys, hashes, json.dumps(vectors, allow_nan=False)],
+            )
             db.execute(
                 "COPY (SELECT * FROM embeddings ORDER BY product_id) TO ? "
                 "(FORMAT PARQUET, COMPRESSION ZSTD)",

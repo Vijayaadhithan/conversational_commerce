@@ -213,7 +213,10 @@ def test_cache_hits_do_not_retrieve_and_new_generation_or_filter_cannot_reuse_ol
     constrained = service.search(
         ProductSearchRequest(query="moisturizer", rerank=False, filters={"max_price": "20.00"})
     )
-    assert len(constrained["results"]) == 1 and ContextEmbedder.queries == 2
+    # The same text can reuse its embedding, but the price filter must rerun retrieval.
+    assert constrained["cache"]["status"] == "miss" and constrained["embedding_cache_hit"]
+    assert [r["product_id"] for r in constrained["results"]] == [rows[0]["product_id"]]
+    assert ContextEmbedder.queries == 1
     make_source(tmp_path, [rows[1]])
     with validated_source(tmp_path) as source:
         import_catalog(pg, source)
@@ -222,6 +225,7 @@ def test_cache_hits_do_not_retrieve_and_new_generation_or_filter_cannot_reuse_ol
         build_index(db, FakeEmbedder(), lambda *a, **kw: None)
     updated = service.search(request)
     assert updated["build_id"] != first["build_id"] and updated["cache"]["status"] == "miss"
+    assert not updated["embedding_cache_hit"] and ContextEmbedder.queries == 2
     assert [row["product_id"] for row in updated["results"]] == [rows[1]["product_id"]]
 
 
