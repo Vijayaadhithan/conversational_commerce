@@ -172,7 +172,16 @@ def replay(client, day, cases):
             if i == 20:
                 check("fragrance-free" in body["reply"], "fragrance")
         else:
-            if i in {3, 4, 5, 7, 8, 9, 10, 15, 16, 17, 18, 19, 20, 21, 23}:
+            if i == 7:
+                # The retail snapshot now has standalone handkerchiefs.
+                check(
+                    every(r"\b(handkerchiefs?|hankies)\b")
+                    and not any(
+                        re.search(r"\b(hem|dress|shirt|tie|blazer|suit)\b", t, re.I) for t in titles
+                    ),
+                    "handkerchiefs",
+                )
+            if i in {3, 4, 5, 8, 9, 10, 15, 16, 17, 18, 19, 20, 21, 23}:
                 check(not p, "unexpected products")
             if i == 2:
                 check(every(r"\bsocks?\b"), "socks")

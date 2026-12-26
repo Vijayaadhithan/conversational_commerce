@@ -367,6 +367,10 @@ def product_goal_sql(goal):
             r"\bwatches?\b|\bwatch\b",
             r"\m(watch (bands?|straps?|winders?|cases?|boxes|parts?)|screen protectors?)\M",
         ),
+        (
+            r"\bshirts?\b",
+            r"\m(cufflinks?|cuff links?|tie clips?|tie bars?|collar stays?|shirt (stays?|clips?|extenders?|hangers?))\M",
+        ),
         (r"\bblazers?\b", r"\m(costumes?|dolls?|patches?|buttons? for blazers?)\M"),
         (
             r"\b(pants|trousers)\b",

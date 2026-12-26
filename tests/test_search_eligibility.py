@@ -258,6 +258,8 @@ def test_product_identity_gates_both_retrieval_paths_and_department_aliases(
         ("earrings", "Earring holders for silver earrings", "", False),
         ("earrings", "Stud earrings", "", True),
         ("blazers", "Plain cotton shirts", "", False),
+        ("shirt", "Classic woven cufflinks for a French cuff shirt", "", False),
+        ("shirt", "Collar stays for your dress shirt", "", False),
         ("blazers", "Navy business blazer", "", True),
         ("socks", "Heel cup inserts for socks", "", False),
         ("socks", "Cotton ankle socks", "", True),

@@ -13,7 +13,7 @@ from app.demo_orders import DAY, quote, status
 from app.operations import Admission
 from app.portal_shop import put_item
 from app.product_search import ProductSearch
-from app.sales_journey import choose, parse_combination
+from app.sales_journey import choose, parse_combination, work_options
 from app.search_cache import RecentValues, SearchCache
 from app.search_filters import product_goal_sql
 from app.search_models import ProductSearchRequest
@@ -95,6 +95,36 @@ def test_budget_journey(retail, portal):
             == 3
         )
     assert send("Find a necklace and a bag under $100 total")["action"] == "clarify"
+
+
+def test_work_outfit_prefers_office_clothes():
+    pool = [
+        {"title": t}
+        for t in [
+            "Tactical dress shirt",
+            "Tuxedo pants",
+            "Cotton shirt",
+            "Tailored dress shirt",
+            "Cotton dress pants",
+        ]
+    ]
+    assert work_options(pool) == [pool[4], pool[3], pool[2]]
+
+
+def test_event_and_cart_promotions(retail):
+    send, add, _, _ = retail
+    assert send("What should I wear to a job interview?")["shopping_occasion"] == "interview"
+    assert send("a dress and jacket")["pieces"] == "a dress and jacket"
+    assert "10% off" in send("Do you have any offers today?")["reply"]
+    add(1, 2)
+    deal = send("Can I get a discount on my cart?")
+    assert "$3.00 away" in deal["reply"] and "demo_quote" not in deal
+    assert "review" in send("confirm demo order")["reply"]
+    add(2)
+    assert "$9.60 off" in send("Any deals?")["reply"]
+    assert "demo_quote" in send("checkout")
+    oid = send("confirm demo order")["demo_order_id"]
+    assert send("Can you track my order?")["demo_order_id"] == oid
 
 
 def test_recommendation_no_new_search(retail):

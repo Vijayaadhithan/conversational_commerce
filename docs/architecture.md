@@ -83,8 +83,10 @@ returns or refunds require a seller or fulfillment system of record.
 A signed-in shopper can request two to four supported items with one total in USD.
 The assistant checks each department grant and searches each department separately.
 It considers up to 12 eligible candidates per item from one search build. It minimizes
-the sum of retrieval positions subject to the cap and distinct IDs, breaking ties by
-price. “Save this combination” checks access, current prices and demo availability
+the sum of ranked positions subject to the cap and distinct IDs, breaking ties by
+price. For interviews and office outfits it excludes conflicting titles such as tactical
+uniforms, then prioritizes listing details like dress shirts and Oxford shoes.
+“Save this combination” checks access, current prices and demo availability
 before atomically saving items to the wishlist. Single-section cards remain scoped.
 
 “Checkout” previews the accessible cart. “Confirm demo order” requires the immediately

@@ -17,13 +17,14 @@ CHECKOUT = re.compile(
     r"(?:please )?(?:(?:i(?:'d| would) like to|i want to|let's|can i|can we) )?(?:check ?out(?: (?:my |the )?cart)?|place (?:my |the |a |an )?(?:demo )?order|buy (?:my |the )?cart)"
 )
 ORDER = re.compile(
-    r"(?P<verb>track|where is|where's|show|cancel|return|refund|check)(?: (?:my|the|last|latest))* (?:demo )?(?:orders?|package|order status)(?: #?(?P<id>[a-f0-9]{10}))?"
+    r"(?:(?:can|could|would) you (?:please )?|please )?(?P<verb>track|where is|where[’']s|show|cancel|return|refund|check)(?: (?:my|the|last|latest))* (?:demo )?(?:orders?|package|order status)(?: #?(?P<id>[a-f0-9]{10}))?"
 )
 SUPPORT = re.compile(
     r"(?:can i |let me |i want to |please )?(?:talk to|speak (?:to|with)|contact|connect me (?:to|with)) (?:a |an |your )?(?:real |human )?(?:human|person|agent|salesperson|support|customer service)"
 )
 OFFERS = re.compile(
-    r"(?:what (?:are|is) (?:the |your )?)?(?:demo (?:shipping|delivery|discounts?|promotions?|returns?|offers?|policy)|shipping (?:cost|fees)|delivery time|return window|discount policy)"
+    r"(?:(?:do you (?:have|offer)|are there|can i get|what are|what is|what[’']s) )?"
+    r"(?:(?:any|the|your|a) )?(?:discounts?|deals?|promos?|promotions?|offers?|free shipping|coupons?|demo (?:shipping|delivery|discounts?|promotions?|returns?|offers?|policy)|shipping (?:cost|fees)|delivery time|return window|discount policy)(?: (?:today|available|on my cart|for my cart|right now))?"
 )
 
 
@@ -83,7 +84,7 @@ def demo_turn(store, url, record, body, identity):
     owner = record["owner_id"]
     cid = record["id"]
     # No network calls in the SQLite write transaction.
-    cart = get_shop(store, url, owner)["cart"] if checkout or confirm else []
+    cart = get_shop(store, url, owner)["cart"] if checkout or confirm or offers else []
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         store.check_commit_access(db, cid)
@@ -118,7 +119,19 @@ def demo_turn(store, url, record, body, identity):
                 handoff_note=True,
             )
         if offers:
-            return answer(POLICY)
+            if not cart or any(row["line_total"] is None for row in cart):
+                return answer(POLICY)
+            receipt = quote(cart)
+            subtotal = Decimal(receipt["subtotal"])
+            savings = (
+                f"Your demo cart already qualifies for ${receipt['discount']} off."
+                if subtotal >= 75
+                else f"Your demo cart is ${75 - subtotal:.2f} away from the 10% discount."
+            )
+            return answer(
+                f"{savings} Shipping is ${receipt['shipping']}, bringing the total to ${receipt['total']}. "
+                + POLICY
+            )
         if request:
             orders = db.execute(
                 "SELECT * FROM portal_demo_orders WHERE user_id=? AND (? IS NULL OR id=?) ORDER BY created_at DESC,rowid DESC LIMIT 50",
@@ -201,10 +214,14 @@ def demo_turn(store, url, record, body, identity):
             return answer("Your cart changed. Say “checkout” to review the new total.")
         receipt = quote(cart)
         if not confirm:
-            summary = "\n".join(
-                f"{i['quantity']} × {i['title'][:80]} ({', '.join(str(v) for v in i['options'].values())}) · ${i['line_total']}"
-                for i in cart[:8]
-            )
+            lines = []
+            for line in cart[:8]:
+                options = ", ".join(str(v) for v in line["options"].values() if v)
+                variant = f" ({options})" if options else ""
+                lines.append(
+                    f"{line['quantity']} × {line['title'][:80]}{variant} · ${line['line_total']}"
+                )
+            summary = "\n".join(lines)
             if len(cart) > 8:
                 summary += (
                     f"\nPlus {len(cart) - 8} more lines. Review the full cart before confirming."

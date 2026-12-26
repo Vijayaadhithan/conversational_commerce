@@ -60,9 +60,13 @@ def check(client):
     assert send("I have an interview tomorrow")["action"] == "clarify"
     assert send("a shirt and trousers")["action"] == "clarify"
     assert Decimal(send("Under $100")["outfit"]["total"]) < 100
-    outfit = send("Find me a men's shirt, trousers and shoes for my interview under $120 total")[
-        "outfit"
-    ]
+    recommendation = send(
+        "Find me a men's shirt, trousers and shoes for my interview under $120 total"
+    )
+    assert not re.search(
+        r"\b(tactical|tuxedo|cufflinks|joggers|military)\b", recommendation["reply"], re.I
+    )
+    outfit = recommendation["outfit"]
     assert Decimal(outfit["total"]) < 120 and len(outfit["ids"]) == 3
     assert send("save this combination")["saved_bundle"]
     shop = client.get("/portal/shop").json()
@@ -82,7 +86,10 @@ def check(client):
             },
         )
         change.raise_for_status()
-    quote = send("checkout")["demo_quote"]
+    assert "10%" in send("Any offers today?")["reply"]
+    review = send("checkout")
+    assert " ()" not in review["reply"]
+    quote = review["demo_quote"]
     assert quote["subtotal"] == outfit["total"]
     oid = send("confirm demo order")["demo_order_id"]
     assert send("track my order")["order_status"] == "processing"
