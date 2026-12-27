@@ -58,6 +58,7 @@ class Request:
     goal: str = ""
     audience: str = ""
     department: str = ""
+    recipient: str = ""
     exclude: tuple[str, ...] = ()
     designs: tuple[str, ...] = ()
     section: str = ""
@@ -118,6 +119,27 @@ def resolve_request(state, message):
         return None
     if state.active() and state.active().unsupported:
         return None
+    gift = re.fullmatch(
+        r"(?:(?:show me|find me|i need|what about|how about|recommend|suggest) )?(?:a pair of |some |a |an )?"
+        r"([\w -]+?) for (my (?:sister|brother|mom|mum|dad|mother|father|wife|husband|daughter|son|friend|partner))"
+        r"(?: (?:at the same budget|with the same budget|(?:under|below|up to|at most) \$?\d{1,6}(?:\.\d{1,2})?))?",
+        text.strip(" .!?"),
+    )
+    if gift:
+        from app.storefronts import FAMILY_STOREFRONT
+
+        mentions = product_mentions(gift[1])
+        if len(mentions) == 1 and mentions[0][3] == gift[1]:
+            family = mentions[0][2]
+            if FAMILY_STOREFRONT[family] == state.storefront_id:
+                return Request(
+                    goal=gift[1],
+                    recipient=gift[2],
+                    restart=True,
+                    edit=Refinement(
+                        gift[1], family, restart=True, carry_budget="same budget" in text
+                    ),
+                )
     original = _specific_request(state, message)
     if original and (
         state.storefront_id == "beauty"
@@ -564,6 +586,9 @@ def run_resolved(state, plan, message, search, request):
     else:
         fields["family"] = None if request.section else "skin_care"
     attrs = fields["attributes"]
+    if request.recipient:
+        task.recipient = request.recipient
+        task.sources["recipient"] = {"value": task.recipient, "evidence": message}
     if request.department:
         attrs["department"] = request.department
         task.recipient = request.department
@@ -646,6 +671,10 @@ def run_resolved(state, plan, message, search, request):
         task.pending_question = ask
         return state, question(state, ask, request.pending)
     state, result = recommend_or_inspect(state, plan, message, "", search)
+    if request.recipient and result["products"] and state.storefront_id in {"clothing", "footwear"}:
+        result["reply"] += (
+            "\nWhat size does your " + request.recipient.removeprefix("my ") + " wear?"
+        )
     if (
         request.correction
         and result["products"]

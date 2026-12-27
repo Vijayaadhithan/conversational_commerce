@@ -143,14 +143,14 @@ def advice_turn(store, record, body, identity):
 
 
 HESITANT = re.compile(
-    r"(?:(?:h+m+|well|actually)[,. ]+)?(?:(?:it(?:'s| is| looks)|that looks|they look) (?:nice|good|great)[, ]+but )?"
-    r"(?:i(?:'m| am) (?:still |really )?(?:not sure|unsure|on the fence|hesitating)|i (?:don't know|can't decide|can't choose)|not sure|maybe|i like it but|i'm torn)(?: (?:yet|about (?:it|this)|which one(?: to (?:buy|choose|get))?))?"
+    r"(?:(?:h+m+|well|actually|uh+)[,. ]+)?(?:idk[, ]+)?(?:(?:it(?:'s| is| looks)|that looks|they(?:'re| are| look)|these (?:are|look)) (?:nice|good|great)[, ]+but )?"
+    r"(?:i(?:'m| am) (?:still |really )?(?:not sure|unsure|on the fence|hesitating)|i (?:don't know|can't decide|can't choose)|not sure|idk|maybe|i like it but|i'm torn)(?: (?:yet|about (?:it|this)|which one(?: to (?:buy|choose|get))?))?"
 )
 EXPENSIVE = re.compile(
     r"(?:(?:it|that|this|they|these|those)(?:'s|'re| is| are| looks?| seems?)? )?(?:(?:way|a bit|a little|much|still|really) )?(?:too (?:expensive|pricey|costly|much)|over (?:my )?budget|out of my (?:budget|price range))(?: for me)?|i can't afford (?:it|that|these|those)"
 )
 LIMIT = re.compile(
-    r"(?:(?:my budget is|keep it|maybe|try) )?(?P<bound>under|below|up to|at most)? *\$? *(?P<price>\d{1,6}(?:\.\d{1,2})?)(?: dollars| max)?"
+    r"(?:(?:my budget is|keep it|maybe|try) )?(?P<bound>under|below|up to|at most)? *\$? *(?P<price>\d{1,6}(?:\.\d{1,2})?)(?: dollars| max)?(?: please)?"
 )
 VALUE = re.compile(
     r"(?:which(?: one)? (?:is|offers|gives me|has) (?:the )?best value(?: for money)?|what(?:'s| is) (?:the )?best value|best value(?: for money)?)"
@@ -170,7 +170,12 @@ SIZE_REPLY = re.compile(
 STYLE_REPLY = re.compile(
     r"(?:(?:i prefer|i like|the) )?(black|navy|white|blue|red|pink|green|brown|grey|gray|yellow|purple|beige|cotton|wool|linen|silk|denim)(?: please)?"
 )
+WHY_PICK = re.compile(
+    r"why (?:did you (?:pick|choose|recommend) )?(?:that one|it|that|your pick|this one) "
+    r"(?:over|instead of|rather than|vs\.?|compared (?:to|with)) (?:the )?(?:option |#)?(first|second|third|fourth|fifth|[1-9]\d?)(?: one| option)?"
+)
 GUIDED = (
+    WHY_PICK,
     HESITANT,
     EXPENSIVE,
     VALUE,
@@ -195,7 +200,7 @@ def guidance(store, record, body, identity):
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         store.check_commit_access(db, record["id"])
-        _, last = latest_saved(db, record["id"])
+        _, last = latest_saved(db, record["id"], "substantive")
         source = last.get("guidance_topic")
         if not source and not (
             last.get("action") == "recommend"
@@ -254,7 +259,46 @@ def guidance(store, record, body, identity):
                 recommendation_requested=True,
                 changes=[Change(field="attribute." + field, value=value, evidence=body.message)],
             )
-        if limit := LIMIT.fullmatch(text):
+        if why := WHY_PICK.fullmatch(text):
+            if last.get("sales_focus_result") != result_id:
+                return None
+            positions = {
+                w: i for i, w in enumerate(("first", "second", "third", "fourth", "fifth"), 1)
+            }
+            other = int(why[1]) if why[1].isdigit() else positions[why[1]]
+            i = next(
+                (n for n, r in enumerate(rows, 1) if r["product_id"] == last.get("sales_focus_id")),
+                None,
+            )
+            if not i or other > len(rows):
+                return None
+            winner = rows[i - 1]
+            topic = "comparison"
+            if i == other:
+                reply = f"Option {i} was my pick. Which other option should I compare it with?"
+            else:
+                a, b = price_in_usd(winner), price_in_usd(rows[other - 1])
+                reply = f"I picked option {i}."
+                if a is not None and b is not None:
+                    reply += f" Option {i} is ${a:.2f} and option {other} is ${b:.2f}."
+                    if a < b:
+                        reply += f" You’d save ${b - a:.2f} with option {i}."
+                    elif a > b:
+                        reply += f" Option {other} costs ${a - b:.2f} less."
+                if (
+                    source == "value"
+                    and (listing_rating(winner) or 0) >= 4
+                    and ((winner.get("rating") or {}).get("count") or 0) >= 10
+                ):
+                    reply += " My value pick was the lowest-priced eligible option with at least 4 stars and 10 ratings."
+                elif source == "value":
+                    reply += " I went by the lowest listed price among eligible options because none met both rating thresholds."
+                elif last.get("answer_source") == "listing_comparison":
+                    reply += " " + last["reply"].split(" If price matters")[0].removesuffix(
+                        " Prices are historical USD."
+                    )
+                reply += " Prices are historical USD."
+        elif limit := LIMIT.fullmatch(text):
             if source != "price":
                 return None
             amount = Decimal(limit["price"])
@@ -278,7 +322,7 @@ def guidance(store, record, body, identity):
                 if state.storefront_id in {"clothing", "footwear"}
                 else "the features, the look"
             )
-            reply = f"What’s giving you pause about the {task.query} — {concern}, or the price?"
+            reply = f"Take your time. Is it {concern}, or the price that’s making you hesitate?"
             if source == "hesitation":
                 reply = "Take your time. I can compare two options whenever you’re ready."
         elif FIT.fullmatch(text) and state.storefront_id in {"clothing", "footwear"}:
@@ -346,7 +390,7 @@ def guidance(store, record, body, identity):
         else:
             return None
         extra = {
-            "action": "answer" if topic == "value" else "clarify",
+            "action": "answer" if topic in {"value", "comparison"} else "clarify",
             "journey_stage": "decision",
             "guidance_result": result_id,
             "guidance_topic": topic,

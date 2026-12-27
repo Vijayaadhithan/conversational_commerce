@@ -224,3 +224,91 @@ def test_save_unsave_expiry_and_gifts(choices, portal):
         assert len(read_choices(db, uid, "clothing")["rows"]) == 60
         db.execute("update portal_choice_memory set created_at=1")
         assert not read_choices(db, uid, "clothing")["rows"]
+
+
+def test_informal_hesitation_and_reasons_follow_sorted_pick(choices):
+    chat, _, calls, _ = choices
+    send = chat()
+    assert send("hey! just looking around")["preferences"]["browsing_paused"]
+    send("show me shirts")
+    assert send("hmm idk, they're nice but I'm not sure")["guidance_topic"] == "hesitation"
+    assert send("the price")["guidance_topic"] == "price"
+    send("under $35 please")
+    assert calls[-1].filters.max_price == Decimal("34.99")
+    assert "option 2" in send("Which is the best value?", sales_result_sort="price-asc")["reply"]
+    send("thanks")
+    why = send("why that one over the first one?", sales_result_sort="price-asc")
+    assert why["guidance_topic"] == "comparison"
+    assert "$22.00" in why["reply"] and "$14.00" in why["reply"]
+    assert "4 stars" in why["reply"] and len(calls) == 2
+
+
+def test_context_recall_likes_and_summary_without_new_search(choices):
+    chat, _, calls, _ = choices
+    send = chat()
+    send("show me shirts")
+    send("I like option 2")
+    for _ in range(4):
+        send("thanks")
+    assert "blue shirt 2" in send("Which shirt did I like earlier?")["reply"]
+    send("show me more like that one, but cheaper")
+    assert calls[-1].filters.max_price == Decimal("23.99")
+    assert len(calls) == 2
+
+
+def test_bundle_preserves_budget_ignores_thanks_and_pins_items(choices):
+    chat, _, calls, _ = choices
+    send = chat()
+    send("show me shirts")
+    send("under $25")
+    original = send("show me shirt and trousers under $100 total")["outfit"]
+    assert calls[-2].filters.max_price == Decimal("24.99")
+    assert Decimal(original["prices"][0]) < 25
+    first = send("what's left?")["reply"]
+    send("thanks")
+    assert first == send("how much do I have left?")["reply"]
+    swapped = send("swap just the shirt for blue ones")["outfit"]
+    assert swapped["ids"][1] == original["ids"][1] and swapped["ids"][0] != original["ids"][0]
+    assert calls[-1].filters.attributes["color"] == "blue"
+    assert calls[-1].filters.max_price == Decimal("24.99")
+    assert Decimal(swapped["total"]) < 100
+    failed = send("replace the trousers with black ones")
+    assert failed["action"] == "clarify" and failed["outfit"] == swapped
+    assert "leaving" in send("what's left?")["reply"]
+
+
+def test_combination_keeps_coherent_departments():
+    from app.sales_journey import choose, parse_combination
+
+    def item(i, title):
+        row = tee(i, 10, 4)
+        row["title"] = title
+        return row
+
+    a = item(1, "Men's shirt")
+    b = item(2, "Women's trousers")
+    c = item(3, "Men's chinos")
+    assert choose([[a], [b]], 50) is None
+    assert choose([[a], [b, c]], 50)[2] == [a, c]
+    assert parse_combination("which shampoo and conditioner together are under $30")["strict"]
+
+
+def test_long_dialogue_switches_tasks_without_guessing(choices):
+    chat, _, calls, _ = choices
+    send = chat()
+    send("show me shirts")
+    send("under $40")
+    send("compare options 1 and 2")
+    send("I like option 2")
+    send("show me socks under $15")
+    send("only black ones")
+    send("I'm just looking")
+    send("thanks")
+    send("back to the shirts")
+    assert "blue shirt 2" in send("which shirt did I like earlier?")["reply"]
+    send("show me more like that one, but cheaper")
+    assert calls[-1].filters.max_price == Decimal("23.99")
+    send("go back to the socks")
+    summary = send("what budget and color did I ask for?")
+    assert "14.99" in summary["reply"] and "black" in summary["reply"]
+    assert not summary["products"]

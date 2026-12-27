@@ -266,16 +266,23 @@ def prepare_choices(record, request, message, url):
     )
 
 
-def personalize(result, choices):
+def personalize(result, choices, *, anchor=None):
     if not choices:
         return result
     avoid, preferred, liked = choices
     rows = [r for r in result["results"] if r["product_id"] not in avoid]
 
+    # A broad match such as "sock" should not promote infant socks for an
+    # adult reference. Prefer a consistent audience without inventing a filter.
     def priority(row):
         quality = row.get("listing_quality") or {}
         if (
             any(quality.get(k) for k in ("cautions", "contradicted_concerns", "feedback_conflicts"))
+            or (
+                anchor
+                and bool(re.search(CHILD, row["title"], re.I))
+                != bool(re.search(CHILD, anchor["title"], re.I))
+            )
             or (row.get("demo_inventory") or {}).get("quantity") == 0
         ):
             return -1
@@ -284,4 +291,4 @@ def personalize(result, choices):
     ranked = sorted(rows, key=priority, reverse=True) if preferred or liked else rows
     if ranked and priority(ranked[0]) > 0:
         return {**result, "results": ranked, "memory_match": True}
-    return {**result, "results": rows}
+    return {**result, "results": ranked if anchor else rows}

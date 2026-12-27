@@ -429,6 +429,11 @@ def product_goal_sql(goal):
                 clauses.extend([identity + " ~* %s", identity + " !~* %s"])
                 values.extend([desired, conflict + r"|\m(sleeveless|tank tops?|3/4 sleeves?)\M"])
                 break
+    if re.search(r"\b(?:sandals?|slides?|flip[ -]?flops?)\b", goal, re.I):
+        clauses.append("p.title !~* %s")
+        values.append(
+            r"\m(anklets?|toe rings?|foot jewell?ry|shoe charms?|sandal charms?|sandal inserts?|shoe clips?)\M"
+        )
     open_footwear = r"(?:flip[ -]?flops?|thong sandals?|sandals?|slides?|slippers?)"
     if re.search(r"\b(?:shoes?|sneakers?)\b", goal, re.I) and not re.search(
         rf"\b{open_footwear}\b", goal, re.I
@@ -503,7 +508,7 @@ def product_goal_sql(goal):
         if re.search(r"\b(?:elegant|formal|rich|fancy)\b", goal, re.I):
             clauses.append("p.title !~* %s")
             values.append(r"\m(t[ -]?shirts?|birthday shirts?|tees?|sweatshirts?|hoodies?)\M")
-    if re.search(OFFICE_USE, goal, re.I):
+    if re.search(OFFICE_USE, goal, re.I) or re.search(r"\boffice shirts?\b", goal, re.I):
         # "Collar support for dress shirts" describes the garment an accessory
         # fits. The item being sold must itself have a garment name.
         clauses.extend(

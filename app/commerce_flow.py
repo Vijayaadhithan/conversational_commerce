@@ -14,6 +14,7 @@ from app.commerce_requests import EACH_BUDGET, multi_requests
 from app.commerce_shared_refinement import (
     pending_target,
     scope_confirmation,
+    scoped_attributes,
     shareable_changes,
     shared_targets,
 )
@@ -63,7 +64,11 @@ def refine_shared_searches(state, plan, message, search):
     if (confirmation or single_target) and pending:
         message = pending.message
         changes = shareable_changes(pending.plan, message)
-    if targets and changes:
+    attributes = scoped_attributes(state, message)
+    if attributes:
+        targets = [task for task in state.tasks if task.id in attributes]
+        single_target = targets[0] if len(targets) == 1 else None
+    if targets and (attributes or changes):
         active_id = state.active_task_id
         state.turns += 1
         groups = []
@@ -77,7 +82,21 @@ def refine_shared_searches(state, plan, message, search):
                 changes=[change.model_copy() for change in changes],
                 recommendation_requested=True,
             )
-            updated = update_task(state, subplan, message, old_pending)
+            if attributes:
+                key, value = attributes[task.id]
+                if value is None:
+                    task.filters.attributes.pop(key, None)
+                else:
+                    task.filters.attributes[key] = value
+                task.sources["attribute." + key] = {
+                    "source": "user",
+                    "value": value,
+                    "evidence": message,
+                }
+                task.sources.pop("retrieval_interpretation", None)
+                updated = None
+            else:
+                updated = update_task(state, subplan, message, old_pending)
             state, result = updated or recommend_or_inspect(
                 state, subplan, message, old_pending, search
             )

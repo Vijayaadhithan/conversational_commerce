@@ -3,7 +3,13 @@
 import re
 
 from app.commerce_errors import IntentError
-from app.commerce_feedback import PINNED_PRODUCTS, record_feedback, resolved_products
+from app.commerce_feedback import (
+    PINNED_PRODUCTS,
+    focus_products,
+    products_by_id,
+    record_feedback,
+    resolved_products,
+)
 from app.commerce_models import Change, Concern, IntentPlan
 from app.commerce_preferences import SKIN_PROFILE
 from app.commerce_recipients import recipient_evidence
@@ -13,6 +19,7 @@ from app.commerce_text import (
     garment_mismatch,
     normalized,
     product_mentions,
+    task_matches,
 )
 from app.sales_advice import PAIRINGS
 from app.shopper_profile import profile_command, profile_reply
@@ -92,7 +99,7 @@ def classify(state, message):
         return "leave_topic"
     if re.fullmatch(
         r"(?:(?:no thanks|thanks)[, ]+)?(?:i(?:'m|’m| am) )?(?:only|just) (?:looking|browsing)(?: around)?(?: for now)?(?:,? thanks)?|i(?:'ll|’ll| will) think (?:about it|it over)",
-        text,
+        greeting,
     ):
         return "pause"
     if PAUSE.search(text) and not re.search(r"\b(?:instead|but|and show|find me)\b", text):
@@ -379,6 +386,90 @@ def guided_plan(state, message, *, defaults=None):
     )
 
 
+def recall_search(state, message):
+    """Answer from the saved task, even when intervening turns pushed it out of the prompt."""
+    text = normalized(message).strip(" .?!")
+    task = state.active()
+    if not task or len(text) > 150:
+        return None
+    liked = re.fullmatch(
+        r"(?:remind me )?(?:which|what) (?:was )?(?:the )?([\w -]{1,55}?) (?:did i|i) (like|love|dislike|reject)(?:d)?(?: earlier| before| last time| again)?",
+        text,
+    )
+    summary = re.fullmatch(
+        r"(?:remind me )?(?:what (?:budget|colou?r|size|material|filters|requirements|preferences)(?: and (?:budget|colou?r|size|material))? did i (?:ask for|set|mention)|what (?:was|is|were|are) my (?:budget|filters|preferences|requirements)|what did i ask for)(?: again| earlier)?",
+        text,
+    )
+    if not (summary or liked):
+        return None
+
+    def answer(reply, action="answer"):
+        state.turns += 1
+        return {
+            "action": action,
+            "reply": reply,
+            "products": [],
+            "search": None,
+            "dialogue_act": "recall",
+        }
+
+    if liked and liked[1] not in {
+        "one",
+        "ones",
+        "option",
+        "options",
+        "item",
+        "items",
+        "product",
+        "products",
+    }:
+        matches = [t for t in state.tasks if task_matches(t, liked[1])]
+        if len(matches) != 1:
+            return answer(
+                "Which saved search do you mean? I can check your earlier choices.", "clarify"
+            )
+        task = matches[0]
+    elif len(state.displayed_task_ids) > 1:
+        names = " or ".join(t.query for t in state.tasks if t.id in state.displayed_task_ids)
+        return answer(f"Do you mean the {names}?", "clarify")
+    if summary:
+        filters = task.filters
+        details = []
+        if filters.min_price is not None:
+            details.append(f"at least ${filters.min_price:.2f}")
+        if filters.max_price is not None:
+            details.append(f"up to ${filters.max_price:.2f}")
+        details.extend(f"{k.replace('_', ' ')} {v}" for k, v in filters.attributes.items())
+        details.extend("with " + " or ".join(group) for group in filters.listing_terms)
+        details.extend("without " + word for word in filters.excluded_terms)
+        details.extend(x for x in (filters.brand, task.need, task.recipient) if x)
+        return answer("You asked for " + ", ".join([task.query, *details]) + ".")
+    sentiment = "dislike" if liked[2] in {"dislike", "reject"} else "like"
+    latest = {pid: f.sentiment for f in task.feedback for pid in f.product_ids}
+    ids = [pid for pid, value in latest.items() if value == sentiment]
+    if not ids:
+        return answer(f"I don’t have a {sentiment} recorded for the {task.query} in this chat.")
+    titles = {
+        r["product_id"]: r["title"]
+        for r in task.sources.get("feedback_examples", {}).get("items", [])
+    }
+    cards = products_by_id(task, ids)
+    titles.update({r["product_id"]: r["title"][:160] for r in cards})
+    known = [titles[i] for i in ids if i in titles]
+    if not known:
+        return answer("I remember your reaction, but I no longer have the listing details.")
+    if task.id != state.active_task_id:
+        state.displayed_task_ids = []
+    state.active_task_id = task.id
+    state.pending_kind = state.pending_question = ""
+    task.sources.pop("pairing_offer", None)
+    focus_products(task, cards if len(ids) == 1 else [])
+    reply = f"You {sentiment}d " + " and ".join(known[:3]) + "."
+    if len(ids) > 1:
+        return answer(reply + " Which one should we focus on?", "clarify")
+    return answer(reply)
+
+
 def prepare_dialogue(state, message, record):
     context = record.get("result_context")
     defaults = record.get("defaults", {})
@@ -397,7 +488,9 @@ def prepare_dialogue(state, message, record):
                 "Of course. Take your time. I’m here if you’d like to compare anything."
             )
     else:
-        direct_reply = product_reaction(state, message, context.viewed if context else None)
+        direct_reply = recall_search(state, message) or product_reaction(
+            state, message, context.viewed if context else None
+        )
     if direct_reply:
         validated_plan = IntentPlan(
             intent=direct_reply["action"],

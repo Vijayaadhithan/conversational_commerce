@@ -18,11 +18,30 @@ def intent_clarification(saved, message):
     state.turns += 1
     active = state.active()
     if state.storefront_id:
-        if active and active.shown:
-            reply = "I may have misunderstood. Should I change who these are for, the style, or the type of product?"
+        displayed = [t.query for t in state.tasks if t.query and t.id in state.displayed_task_ids]
+        if len(displayed) > 1:
+            reply = (
+                "I’ve kept your current filters. Which item should I update, "
+                + " or ".join(displayed)
+                + "?"
+            )
+        elif active and active.query:
+            features = [" or ".join(group) for group in active.filters.listing_terms]
+            if features:
+                reply = (
+                    f"I still have {active.query} with "
+                    + " and ".join(features)
+                    + ". Which requirement should I change?"
+                )
+            elif active.filters.max_price is not None:
+                reply = f"I’ve kept your ${active.filters.max_price:.2f} limit for {active.query}. What would you like me to change?"
+            else:
+                reply = (
+                    f"I still have your search for {active.query}. What should I change about it?"
+                )
         else:
             reply = "I’m not sure what you’re looking for yet. Which item should we start with?"
-        if state.pending_kind == "intent_repair":
+        if state.pending_kind == "intent_repair" and not displayed:
             reply = "Let’s start with one detail. What would you like to see instead?"
         result = question(state, reply, "intent_repair")
         result["validation_recovered"] = True
@@ -99,8 +118,10 @@ def preference_question(task):
     """Ask about one useful missing preference without turning it into a requirement."""
     if task.shown:
         return "What would you like to change about these options?"
-    if task.filters.family in {"apparel", "footwear"} and not any(
-        name in task.filters.attributes for name in ("department", "age_range")
+    if (
+        not task.recipient
+        and task.filters.family in {"apparel", "footwear"}
+        and not any(name in task.filters.attributes for name in ("department", "age_range"))
     ):
         return "Who are these for (for example adult men, adult women, or children)?"
     if task.filters.max_price is None:

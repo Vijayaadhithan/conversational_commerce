@@ -30,7 +30,7 @@ from app.commerce_models import (
 )
 from app.commerce_performance import StageTimer, accumulate_search_stages, response_route
 from app.commerce_policy import scope_reply
-from app.commerce_shared_refinement import shared_refinement_plan
+from app.commerce_shared_refinement import scoped_attributes, shared_refinement_plan
 from app.commerce_storefront import TurnHandler, handle_storefront_turn
 from app.commerce_summary import add_summary
 from app.commerce_text import unseen_products_requested
@@ -78,7 +78,9 @@ class CommerceTurnService:
         command = direct_reply = resolved = None
         if state.storefront_id and not (validated_plan or policy_reply or prepare_commit):
             command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
-            if not direct_reply and (
+            if not direct_reply and scoped_attributes(state, message):
+                validated_plan = shared_refinement_plan(state, message)
+            elif not direct_reply and (
                 not state.browsing_paused
                 or re.search(
                     r"\b(?:show|find|give|want|need|looking for|recommend|browse|search|do you have)\b",
@@ -309,7 +311,7 @@ class CommerceTurnService:
                     if searched.get("available_relaxation") in applied:
                         searched.pop("available_relaxation")
                 accumulate_search_stages(search_stages, searched)
-                return personalize(searched, choices)
+                return personalize(searched, choices, anchor=record.get("anchor"))
 
             remaining = planner_budget - timings.seconds.get("intent_seconds", 0.0)
             deadline = asyncio.timeout(remaining if planner_budget else None)

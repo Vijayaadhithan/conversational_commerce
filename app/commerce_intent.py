@@ -280,7 +280,7 @@ def archive_task_number(message):
 
 def return_task_name(message):
     match = re.fullmatch(
-        r"(?:please )?(?:back|return|resume)(?: to)? (?:the )?([\w -]+)",
+        r"(?:please )?(?:go back|back|return|resume)(?: to)? (?:(?:the|my) )?([\w -]+)",
         normalized(message).rstrip(".!?"),
     )
     if match and (product_mentions(match[1]) or re.fullmatch(r"task [1-9]\d{0,2}", match[1])):
@@ -368,7 +368,8 @@ def direct_plan(message):
     if simple_budget_requests(message):
         return IntentPlan(intent="search", evidence=message, recommendation_requested=True)
     if re.fullmatch(
-        r"(?:please )?(?:the )?same (?:style|vibe|look)(?:,)? (?:but )?(?:cheaper|less expensive)(?: please)?",
+        r"(?:please )?(?:(?:the )?same (?:style|vibe|look)|(?:(?:show|find|give) me )?(?:more|something|others) like (?:that(?: one)?|it|this one))"
+        r",? (?:but )?(?:cheaper|less expensive)(?: please)?",
         text,
     ):
         return IntentPlan(

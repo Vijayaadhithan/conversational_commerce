@@ -182,3 +182,24 @@ calendar month within the current section. Ambiguous orders need a product type.
 
 Run python -m scripts.check_sales_memory against a configured catalog for a disposable
 account check of these flows.
+
+### Follow-ups across shopping decisions
+
+Within a chat, a shopper can ask which item they liked, return to a named
+search, or ask for a summary of its budget and attributes. A single remembered
+choice can anchor a cheaper alternative. Multiple choices require clarification.
+This uses the current conversation's product IDs independently of opt-in account
+memory. A new search or reset ends the previous bundle decision. Courtesy turns
+such as “thanks” can interrupt a decision without invalidating it.
+
+Combination searches reuse matching active tasks in the same storefront, including
+per-item price ceilings, excluded products and listing requirements. The total
+is an additional ceiling. A color swap rechecks the other items and their recorded
+prices, searches with the remaining budget and preserves the original selection
+when no replacement fits. Explicit shared edits can apply to both visible searches.
+Allowing fragrance removes the requirement for that product without requiring
+fragrance to be present.
+
+Run `python -m scripts.check_continuity` with the configured catalog and providers
+to replay the longer conversations in a disposable account. It reports individual
+turn times and checks the returned selections, prices and saved preferences.

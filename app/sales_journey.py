@@ -6,7 +6,9 @@ from itertools import product
 
 from fastapi import HTTPException
 
-from app.commerce_text import product_mentions
+from app.commerce_feedback import rejected_ids
+from app.commerce_models import shopping_state_for
+from app.commerce_text import CLOTHING_COLOR, product_keys, product_mentions
 from app.portal_shop import (
     ShopItemChange,
     allowed_sections,
@@ -18,7 +20,7 @@ from app.portal_shop import (
 from app.portal_shop_chat import store_reply
 from app.request_runtime import check_deadline
 from app.sales_results import latest_saved
-from app.search_models import ProductFilters, ProductSearchRequest
+from app.search_models import MAX_EXCLUDED_PRODUCTS, ProductFilters, ProductSearchRequest
 from app.storefronts import FAMILY_STOREFRONT, category_allowed
 
 BUDGET = re.compile(
@@ -56,6 +58,8 @@ def parse_combination(text):
     occasion = re.search(rf" for (?:my |a |an )?({OCCASIONS})$", brief)
     if occasion:
         brief = brief[: occasion.start()]
+    brief = re.sub(r"^(?:which|what) ", "", brief)
+    brief = re.sub(r" (?:together|combined|altogether)(?: are| would be| come to)?$", "", brief)
     brief = re.sub("^" + PREFIX, "", brief)
     department = re.match(r"(?:a |an )?(men['’]?s|women['’]?s) ", brief)
     if department:
@@ -119,12 +123,32 @@ def work_options(pool):
     )
 
 
+def department(row):
+    """Only use a collection when there is one clear label."""
+    label = ((row.get("attributes") or {}).get("department") or {}).get("value", "")
+    words = str(label) + " " + row.get("title", "")
+    groups = {
+        group
+        for group, pattern in (
+            ("mens", r"\bmen(?:['’]?s)?\b"),
+            ("womens", r"\bwomen(?:['’]?s)?\b"),
+            ("boys", r"\bboys?\b"),
+            ("girls", r"\bgirls?\b"),
+        )
+        if re.search(pattern, words, re.I)
+    }
+    return next(iter(groups)) if len(groups) == 1 else None
+
+
 def choose(pools, cap):
     """Bounded exact combination search. Prefer stronger ranks, then smaller totals."""
     best = None
+    labels = {row["product_id"]: department(row) for pool in pools for row in pool}
     for picks in product(*(enumerate(pool[:12]) for pool in pools)):
         rows = [row for _, row in picks]
         if len({r["product_id"] for r in rows}) != len(rows):
+            continue
+        if len({labels[r["product_id"]] for r in rows} - {None}) > 1:
             continue
         total = sum(price_in_usd(row) for row in rows)
         if total <= cap:
@@ -134,8 +158,23 @@ def choose(pools, cap):
     return best
 
 
+SWAP = re.compile(
+    rf"(?:(?:can|could) (?:we|you) |please )?(?:swap|replace|change|switch) (?:only |just )?(?:the |my )?"
+    rf"(?P<item>{SUPPORTED}) (?:for|with|to) (?:a |an |some )?(?P<color>{CLOTHING_COLOR})(?: ones?| (?P=item))?"
+    r"(?:[?.!, ]+keep (?:the )?(?P<keep>[\w ,]+))?"
+)
+
+
+def matching_tasks(state, name, scope):
+    if state.storefront_id != scope:
+        return []
+    keys = product_keys(name)
+    return [task for task in state.tasks if keys & product_keys(task.query)]
+
+
 def shopping_bundle(store, search, record, body, identity):
-    text = body.message.lower().strip(" !?.")
+    text = body.message.lower().replace("’", "'").strip(" !?.")
+    swap = SWAP.fullmatch(text)
     spec = parse_combination(text)
     saving = SAVE.fullmatch(text)
     changing = re.fullmatch(
@@ -145,7 +184,7 @@ def shopping_bundle(store, search, record, body, identity):
     remaining = re.fullmatch(
         r"(?:what(?:'s| is)|how much (?:is|do i have)) left(?: (?:in|of) my budget)?", text
     )
-    if not (spec or changing or saving or remaining):
+    if not (spec or changing or saving or remaining or swap):
         if record.get("storefront_id") != "clothing" or len(text) > 180:
             return None
         first_day = re.fullmatch(
@@ -177,8 +216,10 @@ def shopping_bundle(store, search, record, body, identity):
     with store.connect() as db:
         grants = allowed_sections(store, db, owner)
         previous_id, last = latest_saved(db, cid)
+        if last.get("dialogue_act") in {"thanks", "appreciation", "social", "check_in"}:
+            _, last = latest_saved(db, cid, "substantive")
     previous = last.get("outfit")
-    if not (spec or changing or saving or remaining):
+    if not (spec or changing or saving or remaining or swap):
         event = last.get("shopping_occasion")
         reply = None
         brief = {}
@@ -333,45 +374,144 @@ def shopping_bundle(store, search, record, body, identity):
         )
     if cap <= 0:
         return finish("What positive total budget would you like me to use?")
+    state = shopping_state_for(record)
+    pinned = {}
+    swap_index = None
+    if swap:
+        targets = [
+            i for i, name in enumerate(names) if product_keys(name) & product_keys(swap["item"])
+        ]
+        if len(targets) != 1 or not previous.get("ids"):
+            return finish(
+                "Which item in the combination should I replace?", action="clarify", outfit=previous
+            )
+        swap_index = targets[0]
+        keep = swap["keep"]
+        if keep and keep not in {"the rest", "rest", "everything else", "everything else the same"}:
+            parts = re.split(r",? and |, *", keep)
+            unchanged = {name for i, name in enumerate(names) if i != swap_index}
+            if any(p.removeprefix("the ") not in unchanged for p in parts):
+                return finish(
+                    "Which pieces should stay the same?", action="clarify", outfit=previous
+                )
+        spec["colors"] = {**spec.get("colors", {}), names[swap_index]: swap["color"]}
+        fresh = load_shop_products(search.database_url, set(previous["ids"]))
+        for i, pid in enumerate(previous["ids"]):
+            if i == swap_index:
+                continue
+            if (
+                pid not in fresh
+                or fresh[pid][0] != sections[i]
+                or not viable(fresh[pid][1])
+                or price_in_usd(fresh[pid][1]) != Decimal(previous["prices"][i])
+            ):
+                return finish(
+                    "One of the pieces has changed. Shall we review the combination again?",
+                    action="clarify",
+                )
+            pinned[i] = fresh[pid][1]
     workwear = spec["occasion"] in {"office", "interview", "work"}
     pools = []
     builds = set()
-    for name, family, scope in zip(names, families, sections, strict=True):
-        attrs = {}
+    for i, (name, family, scope) in enumerate(zip(names, families, sections, strict=True)):
+        if i in pinned:
+            pools.append([pinned[i]])
+            continue
+        matches = matching_tasks(state, name, scope)
+        if len(matches) > 1 or matches and matches[0].unsupported:
+            return finish(
+                f"Which requirements should I use for the {name}? I don’t want to drop a saved preference.",
+                action="clarify",
+            )
+        task = matches[0] if matches else None
+        fields = task.filters.model_dump() if task else {}
+        attrs = fields.get("attributes", {}).copy()
+        if task:
+            fields["exclude_product_ids"] = list(
+                dict.fromkeys([*fields["exclude_product_ids"], *rejected_ids(task)])
+            )
+        if name in spec.get("colors", {}):
+            attrs["color"] = spec["colors"][name]
+        if swap_index == i:
+            fields["exclude_product_ids"] = list(
+                dict.fromkeys([*fields.get("exclude_product_ids", []), previous["ids"][i]])
+            )
+        if spec["department"] and attrs.get("department", spec["department"]) != spec["department"]:
+            return finish(
+                f"Your saved {name} search uses a different department. Which should I use?",
+                action="clarify",
+            )
         if scope in {"clothing", "footwear"} and spec["department"]:
             attrs["department"] = spec["department"]
-        elif scope in {"clothing", "footwear"} and record["defaults"].get("department"):
-            attrs["department"] = record["defaults"]["department"]
+        elif (
+            scope in {"clothing", "footwear"}
+            and not (task and task.recipient)
+            and record["defaults"].get("department")
+        ):
+            attrs.setdefault("department", record["defaults"]["department"])
         if (
             not spec["department"]
+            and not (task and task.recipient)
             and family == "apparel"
             and name.rstrip("s") == "shirt"
             and record["defaults"].get("size")
         ):
-            attrs["size"] = record["defaults"]["size"]
+            attrs.setdefault("size", record["defaults"]["size"])
         style = spec.get("dress_code") or STYLE.get(spec["occasion"], "")
-        query = (name + " " + style).strip()
-        filters = ProductFilters(
+        query = " ".join(
+            x for x in [task.query if task else name, style, task.need if task else ""] if x
+        )
+        limit = min(cap, fields["max_price"]) if fields.get("max_price") is not None else cap
+        if swap:
+            limit = min(limit, cap - sum(price_in_usd(r) for r in pinned.values()))
+        if (
+            limit <= 0
+            or (fields.get("min_price") or 0) > limit
+            or len(query.encode()) > 1000
+            or len(fields.get("exclude_product_ids", [])) > MAX_EXCLUDED_PRODUCTS
+        ):
+            return finish(
+                f"I can’t fit the saved {name} requirements into that total. Which requirement should we change?",
+                action="clarify",
+                outfit=previous if swap else {"spec": spec},
+            )
+        if workwear and scope in {"clothing", "footwear"}:
+            if fields.get("audience") in {"baby", "newborn"}:
+                return finish(
+                    f"Should I start a separate adult search for {name}?", action="clarify"
+                )
+            fields["audience"] = "adult"
+        fields.update(
             storefront_id=scope,
             family=family,
-            max_price=cap,
+            max_price=limit,
             demo_in_stock=True,
             attributes=attrs,
-            audience="adult" if workwear and scope in {"clothing", "footwear"} else None,
         )
+        filters = ProductFilters.model_validate(fields)
         check_deadline()
         result = search.search(
             ProductSearchRequest(
-                query=query, product_goal=name, filters=filters, limit=12, rerank=False
+                query=query,
+                product_goal=task.query if task else name,
+                filters=filters,
+                limit=12,
+                rerank=False,
+                concerns=[n.value for n in task.needs] if task else [],
             )
         )
         builds.add(result["build_id"])
-        if len(builds) > 1:
+        if len(builds) > 1 or (
+            swap and previous.get("build_id") and previous["build_id"] != str(result["build_id"])
+        ):
             return finish("The catalog changed while I was checking those items. Please try again.")
         pool = [
             row
             for row in result["results"]
-            if category_allowed(row["category"], scope) and viable(row) and price_in_usd(row) <= cap
+            if category_allowed(row["category"], scope)
+            and viable(row)
+            and price_in_usd(row) <= limit
+            and row["product_id"] not in filters.exclude_product_ids
         ]
         if workwear and scope in {"clothing", "footwear"}:
             pool = work_options(pool)
@@ -382,6 +522,24 @@ def shopping_bundle(store, search, record, body, identity):
                     )
                 )
         if not pool:
+            if task and not swap:
+                requirements = []
+                if filters.attributes.get("fragrance_free"):
+                    requirements.append("with a fragrance-free claim")
+                requirements.append(f"up to ${limit:.2f}")
+                return finish(
+                    f"I couldn’t verify a {name} "
+                    + " ".join(requirements)
+                    + " with all your saved filters. Which requirement should we change?",
+                    action="clarify",
+                    outfit={"spec": spec},
+                )
+            if swap:
+                return finish(
+                    f"I couldn’t find replacement {name} in {swap['color']} with the other pieces and budget unchanged. Would another color work?",
+                    outfit=previous,
+                    action="clarify",
+                )
             return finish(
                 f"I couldn’t verify a suitable {name} option within that total. Should we try a different item or budget?",
                 outfit={"spec": spec},
@@ -389,12 +547,25 @@ def shopping_bundle(store, search, record, body, identity):
         pools.append(pool)
     choice = choose(pools, cap)
     if not choice:
+        if not swap and sum(min(price_in_usd(r) for r in pool) for pool in pools) <= cap:
+            return finish(
+                "I couldn’t put together a consistent set from those listings. Which department should I look in?",
+                action="clarify",
+                outfit={"spec": spec},
+            )
+        if swap:
+            return finish(
+                "I couldn’t match that change to the rest of the outfit. I kept your original picks. Would you like another color?",
+                outfit=previous,
+                action="clarify",
+            )
         return finish(
             "I couldn’t fit all those items into your budget from the options I checked. Would you like to change the total or drop an item?",
             outfit={"spec": spec},
         )
     _, total, rows = choice
     picked = {
+        "build_id": str(result["build_id"]),
         "spec": spec,
         "ids": [r["product_id"] for r in rows],
         "prices": [str(price_in_usd(r)) for r in rows],
@@ -415,6 +586,10 @@ def shopping_bundle(store, search, record, body, identity):
         details = list(dict.fromkeys(detail for row in rows if (detail := work_detail(row)[1])))
         if len(details) >= 2:
             intro += f" I’d pair {details[0]} with {details[1]} for a polished look."
+    if swap:
+        intro = (
+            f"I changed only the {names[swap_index]} to {swap['color']} and kept the other pieces."
+        )
     lines.append(
         f"Total ${total:.2f} · ${Decimal(spec['budget']) - total:.2f} left before demo shipping and discounts. Prices are historical USD and availability is simulated. Check sizes and colors before checkout. Say “save this combination” or give me a new total."
     )

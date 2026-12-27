@@ -14,6 +14,13 @@ GARMENT_REFERENCE = r"t[- ]?shirts?|tees?|shirts?|dresses|jeans|tube[ -]?tops?|j
 
 _TURN_FILTERS = {
     "any": "1=1",
+    # A courtesy exchange may interrupt a decision. Never cross a reset,
+    # new result set, cart operation or unrelated shopping request.
+    "substantive": (
+        "(coalesce(json_extract(c.metadata,'$.dialogue_act'),'') NOT IN "
+        "('thanks','social','appreciation','check_in') "
+        "OR json_extract(c.metadata,'$.shopping_reset')=1)"
+    ),
     "batch": "(json_extract(c.metadata,'$.action') IN ('recommend','multi') "
     "OR json_extract(c.metadata,'$.sales_search_result') = 1)",
     "catalog": (

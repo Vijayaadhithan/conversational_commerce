@@ -17,7 +17,7 @@ def explicit_purchase(message):
         return False
     return any(
         re.search(
-            r"^\s*(?:(?:please|now|i|also|can|could|you)\s+)*(?:need|want|recommend|suggest|looking for)\s+(?:[\w-]+\s+){0,5}"
+            r"^\s*(?:(?:please|now|i|also|can|could|you|actually)\s+)*(?:need|want|recommend|suggest|looking for|show me|find me)\s+(?:[\w-]+\s+){0,5}"
             + re.escape(term)
             + r"\b",
             message,

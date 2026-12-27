@@ -84,7 +84,7 @@ def quoted_features(text):
         if re.search(r"\b(?:is|are)\b", tail):
             continue
         tail = re.sub(r"^(?:any |a |an |the )", "", tail)
-        tail = re.sub(r" (?:and|or|in it|on them|on it|only)$", "", tail)
+        tail = re.sub(r" (?:and|or|in it|on them|on it|only|too|also|as well)$", "", tail)
         if (
             not tail
             or PROTECTED.search(tail)
@@ -199,10 +199,25 @@ def planner_removal(filters, plan, message):
 def edit_feature(filters, text):
     text = normalized(text).strip(" .?!…")
     if m := re.fullmatch(
-        r"(?:(?:use|show me|make it|only|just) )?(.+?) (?:instead of|rather than) (.+)", text
+        r"(?:(?:use|show me|make it|only|just|with) )?(.+?) (?:instead of|rather than) (.+)", text
     ):
         if saved_feature(filters, m[2]) and permitted(m[1]):
             return (m[2], m[1])
+    # A relaxed requirement is different from a new exclusion. Accept only
+    # one complete clause naming an existing positive constraint.
+    relaxed = re.fullmatch(
+        r"(?:(?:actually|please)[, ]+)?(?:the )?(.+?) "
+        r"(?:(?:isn.t|aren.t|is not|are not|is no longer|are no longer) "
+        r"(?:a must|required|necessary|essential|mandatory)|(?:is|are) optional)"
+        r"(?:[,. ]+(?:but )?keep (?:everything else|the rest)(?: the same)?)?",
+        text,
+    )
+    if relaxed:
+        for group in filters.listing_terms:
+            name = " or ".join(group)
+            if canonical(relaxed[1]) == canonical(name):
+                return (name,)
+        return None
     if name := named_removal(filters, text):
         # A compound instruction must still go through the planner.
         if not re.search(

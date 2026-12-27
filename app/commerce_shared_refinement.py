@@ -27,6 +27,58 @@ SHAREABLE = {
 }
 
 
+def scoped_attributes(state, message):
+    """Bind complete instructions to the displayed tasks. Permission is not a negative filter."""
+    if len(message) > 300 or state.browsing_paused or len(state.displayed_task_ids) < 2:
+        return {}
+    shown = [t for t in state.tasks if t.id in state.displayed_task_ids]
+    text = normalized(message).strip(" .!?")
+    if not shown or len(shown) != len(state.displayed_task_ids):
+        return {}
+    if state.storefront_id == "beauty":
+        attribute = r"fragrance[ -]free"
+    elif state.storefront_id in {"clothing", "footwear"}:
+        from app.commerce_text import CLOTHING_COLOR
+
+        attribute = CLOTHING_COLOR
+    else:
+        return {}
+    common = re.fullmatch(
+        rf"(?:please )?(?:(?:make |keep |show me )?(both|all)(?: of them)? (?:must be |should be |only )?({attribute})|(?:only |just )?({attribute}) for (both|all)(?: of them)?)(?: please)?",
+        text,
+    )
+
+    def field(value):
+        return ("fragrance_free", True) if state.storefront_id == "beauty" else ("color", value)
+
+    if common and ((common[1] or common[4]) == "all" or len(shown) == 2):
+        return {task.id: field(common[2] or common[3]) for task in shown}
+    edits = {}
+    for clause in re.split(
+        r"(?:[.,;]\s*| (?:and|but) )", text.removeprefix("actually ").removeprefix("actually, ")
+    ):
+        match = re.fullmatch(
+            rf"(?:(?:keep|make) )?(?:the )?([\w -]+?) (?:must be |should be |has to be |is )?({attribute}|can have fragrance|doesn.t need to be fragrance[ -]free)",
+            clause,
+        )
+        if not match or not re.fullmatch(attribute, match[2]) and state.storefront_id != "beauty":
+            return {}
+        matches = [t for t in shown if task_matches(t, match[1])]
+        if (
+            len(matches) != 1
+            or matches[0].id in edits
+            or not (
+                match[1] == normalized(matches[0].query)
+                or any(m[3] == match[1] for m in product_mentions(match[1]))
+            )
+        ):
+            return {}
+        edits[matches[0].id] = (
+            field(match[2]) if re.fullmatch(attribute, match[2]) else ("fragrance_free", None)
+        )
+    return edits
+
+
 def shared_targets(state, message):
     text = normalized(message)
     if AMBIGUOUS.search(text) or browsing_paused(message) or "amazon:" in text:
@@ -139,7 +191,11 @@ def shared_refinement_plan(state, message):
         not shared_targets(state, message) and len(state.displayed_task_ids) < 2
     ):
         return None
-    if pending_target(state, message) or scope_confirmation(state, message):
+    if (
+        scoped_attributes(state, message)
+        or pending_target(state, message)
+        or scope_confirmation(state, message)
+    ):
         return IntentPlan(intent="refine", evidence=message, recommendation_requested=True)
     natural = natural_preference(message)
     if natural and (not product_mentions(message) or shared_targets(state, message)):

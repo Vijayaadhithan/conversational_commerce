@@ -381,3 +381,85 @@ def test_listing_feature_bullets_are_evidence(scratch_database, description, exp
             [Jsonb({"content": {"features": [description]}}), *params],
         ).fetchone()[0]
     assert bool(n) == expected
+
+
+def test_natural_feature_corrections_gift_and_handoff(tmp_path):
+    _, app, model = harness(tmp_path, {})
+    with TestClient(app) as client:
+        app.state.product_search = search = Recorder()
+        cid = open_session(
+            app,
+            client,
+            "footwear",
+            "boots",
+            "footwear",
+            max_price="69.99",
+            listing_terms=[["zippers"]],
+            attributes={"color": "black"},
+        )
+        commerce(client, cid, "Only ones with rubber soles too")
+        assert search.calls[-1].filters.listing_terms == [["zippers"], ["rubber soles"]]
+        commerce(client, cid, "Actually zippers aren't a must, keep everything else")
+        f = search.calls[-1].filters
+        assert f.listing_terms == [["rubber soles"]] and f.attributes == {"color": "black"}
+        c = commerce(client, cid, "What about sandals for my sister at the same budget?")
+        task = c["preferences"]["tasks"][-1]
+        assert task["recipient"] == "my sister" and not task["need"]
+        assert task["filters"]["max_price"] == "69.99" and not task["filters"]["attributes"]
+        cid = open_session(app, client, "clothing", "shirts", "apparel", max_price="39.99")
+        c = commerce(client, cid, "Actually show me running shoes at the same budget.")
+        assert c["action"] == "handoff" and "39.99" in c["handoff"]["targets"][0]["message"]
+        assert not model
+
+
+def test_shared_filters_then_scoped_permission(tmp_path):
+    _, app, model = harness(tmp_path, {})
+    with TestClient(app) as client:
+        app.state.product_search = search = Recorder()
+        cid = open_session(app, client, "beauty")
+        tasks = [
+            ShoppingTask(
+                id=i,
+                query=name,
+                filters=ProductFilters(storefront_id="beauty", family="hair_care", max_price=cap),
+            )
+            for i, (name, cap) in enumerate([("shampoo", 25), ("conditioner", 15)], 1)
+        ]
+        state = ShoppingState(
+            tasks=tasks, active_task_id=2, displayed_task_ids=[1, 2], storefront_id="beauty"
+        )
+        app.state.store.commit_commerce_turn(cid, "initial", state, {"reply": "saved"}, 0)
+        for text in ["make both fragrance-free", "only fragrance-free for both"]:
+            c = commerce(client, cid, text)
+            assert c["action"] == "multi" and all(
+                r.filters.attributes == {"fragrance_free": True} for r in search.calls[-2:]
+            )
+        c = commerce(
+            client,
+            cid,
+            "Actually the conditioner can have fragrance. Keep the shampoo fragrance-free.",
+        )
+        assert c["action"] == "multi"
+        assert search.calls[-2].filters.attributes == {"fragrance_free": True}
+        assert search.calls[-1].filters.attributes == {}
+        assert [r.filters.max_price for r in search.calls[-2:]] == [25, 15]
+        assert not model
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [("Beach Wedding Anklet Barefoot Sandals Foot Jewelry", 0), ("Black Walking Sandals", 1)],
+)
+def test_sandal_identity(scratch_database, title, expected):
+    from app.search_filters import product_goal_sql
+
+    suffix, params = product_goal_sql("sandals")
+    with connect_database(scratch_database) as db:
+        assert (
+            db.execute(
+                "SELECT count(*) FROM (SELECT %s::text title, '{}'::jsonb attributes) p WHERE true"
+                + suffix,
+                [title, *params],
+            ).fetchone()[0]
+            == expected
+        )

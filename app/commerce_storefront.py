@@ -13,6 +13,7 @@ from app.commerce_requests import multi_requests
 from app.commerce_shared_refinement import (
     pending_target,
     scope_confirmation,
+    scoped_attributes,
     shareable_changes,
     shared_targets,
 )
@@ -58,7 +59,8 @@ def route_request(
     if plan.intent == "refine" and not plan.changes and snow_results_correction(state, message):
         return None
     if (
-        pending_target(state, message)
+        scoped_attributes(state, message)
+        or pending_target(state, message)
         or shared_targets(state, message)
         and (scope_confirmation(state, message) or shareable_changes(plan, message))
     ):

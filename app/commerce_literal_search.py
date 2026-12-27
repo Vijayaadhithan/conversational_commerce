@@ -297,6 +297,8 @@ def literal_search_plan(state, message):
     recipient = recipient_evidence(modifier) if apparel else None
     if recipient and recipient[0] == modifier:
         changes.append(Change(field="attribute.department", value=recipient[1], evidence=modifier))
+    elif modifier.casefold() == "office" and re.fullmatch("shirts?", body[start:end], re.I):
+        pass  # Retain the literal office-shirt goal for the product identity gate.
     elif modifier and modifier.casefold() not in IDENTITY_MODIFIERS.get(family, ()):
         if not color_allowed or not re.fullmatch(COLORS, modifier, re.I):
             return None
@@ -321,14 +323,20 @@ def literal_search_plan(state, message):
         if family == "apparel":
             recipient = recipient_evidence(remaining)
             if (
-                remaining.startswith("for ")
+                remaining.lower().startswith("for ")
                 and recipient
-                and normalized(recipient[0]) == normalized(remaining[4:])
+                and normalized(remaining[4:]).startswith(normalized(recipient[0]))
+                and ("department" not in fields)
+                and not any(c.field == "attribute.department" for c in changes)
             ):
                 changes.append(
                     Change(field="attribute.department", value=recipient[1], evidence=recipient[0])
                 )
-                break
+                fields.add("department")
+                remaining = remaining[4 + len(recipient[0]) :].strip()
+                if remaining and not FILTER.match(remaining):
+                    return None
+                continue
             special = re.match(
                 rf"(?:(?:actually[, ]+)?(?:keep (?:them|it) )?{PRICE_RANGE}|"
                 rf"(?:made (?:from|of)|in)\s+{PURE_FABRIC}|"

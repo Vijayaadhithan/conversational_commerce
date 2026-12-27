@@ -34,7 +34,7 @@ ATTRS = {
     "size": re.compile(r"\bsize\s+([xsml]|xx?s|[23x]?xl|medium|large|small|\d{1,2}(?:\.5)?)\b"),
 }
 FILLER = set(
-    """a an the those these ones one please can could would you i show give get me find need want looking for some any only just now actually from those that them keep it make change switch to instead meant in with of and same but filter by narrow down products items options styles color colour material pattern design designs must be have""".split()
+    """a an the those these ones one please can could would you i show give get me find need want looking for some any only just now actually from those that them keep it make change switch to instead meant in with of and same but filter by narrow down products items options styles color colour material pattern design designs must be have too also""".split()
 )
 
 
@@ -228,6 +228,7 @@ def simple_edit(state, message, *, base=None):
         ):
             return None
     if features:
+        residue = re.sub(r"\bas well(?: please)?$", "", residue.strip())
         residue = re.sub(
             r"\b(?:without|except|excluding|exclude|other than|apart from|anything but|anything|everything|featuring|avoid|no more|no|not|must include)\b",
             " ",
