@@ -96,17 +96,27 @@ Use enabled model IDs for your account and the tracked environment templates for
 | Local reranking | `RERANK_PROVIDER=local` | `RERANK_MODEL_PATH` | None |
 | Voyage reranking | `RERANK_PROVIDER=voyage` | `VOYAGE_RERANK_MODEL` | `VOYAGE_API_KEY` |
 
-The deployed demo uses NVIDIA Lightning (`nvidia/nemotron-3.5-lightning-30b-a3b`)
-through `COMMERCE_PLANNER_MODEL`; Ultra (`nvidia/nemotron-3-ultra-550b-a55b`) remains
-the answer/review model. Planning is bounded by `COMMERCE_PLANNER_BUDGET_SECONDS=30`;
-writing/review by `COMMERCE_ANSWER_TIMEOUT_SECONDS=8`. Local EmbeddingGemma serves
-embeddings. These are deployment settings, not guaranteed latency targets.
+The demo uses NVIDIA Lightning (`nvidia/nemotron-3.5-lightning-30b-a3b`) for both
+`COMMERCE_PLANNER_MODEL` and `LLM_MODEL`. Planning has a 30-second budget and
+writing and review share an 8-second budget. Local EmbeddingGemma serves embeddings.
+The [reviewer evaluation](decision-evaluation.md) describes the model selection.
 
 Set a provider key directly or through its `*_API_KEY_FILE`, never both. Keep private
 files mode 0600 and out of Git, images and logs. Do not print expanded Compose settings.
 Hosted adapters verify HTTPS, use bounded requests and sanitized errors, and send keys
 in headers. Queries/catalog excerpts go to selected embedding/ranking providers;
-conversation context goes to the LLM provider. No generation-provider fallback is automatic.
+conversation context goes to the LLM provider. With `COMMERCE_FLASH_LITE_BACKUP=1`,
+eligible NVIDIA writer timeouts or service outages may send the latest message and
+facts to Google for backup writing.
+
+With `COMMERCE_DECISION_REVIEW=1`, eligible generated answers go to Gemini Decision
+with their cited facts and latest request. The three checks each need a score of at
+least 0.8. Rejection, missing scores, timeouts and exhausted quota retain the original
+code-rendered reply. Fast responses skip review. Decision review, optional highlight
+selection and Flash Lite share `COMMERCE_GOOGLE_DAILY_CALLS` (60 per UTC day on the
+demo). Monitor `commerce_decision_review_approved_total`, `commerce_decision_review_rejected_total`
+and `commerce_decision_review_unavailable_total` alongside `commerce_grounded_answer_fallback_total`.
+Writer or evidence failures before review only contribute to the latter.
 
 Five actual provider failures open a 30-second circuit, followed by one probe. Local
 planner/writing cancellations do not count as provider failures or clear prior failures.

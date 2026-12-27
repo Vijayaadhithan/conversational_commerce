@@ -360,11 +360,14 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
                 with timings.measure("review_seconds"):
                     answers, counts = await decisions(chat, review_context, REVIEW_QUESTIONS)
                 usage.append(counts)
-                failure_stage = "review_verdict"
-                approved = all(
-                    answers[key]["type"] == "noul" and decision_at_least(answers[key]["noul"], 0.8)
+                failure_stage = "review_schema"
+                if not all(
+                    answers[key]["type"] == "noul" and decision_at_least(answers[key]["noul"], 0)
                     for key in REVIEW_QUESTIONS
-                )
+                ):
+                    raise ValueError("Invalid Decision scores")
+                failure_stage = "review_verdict"
+                approved = all(answers[key]["noul"] >= 0.8 for key in REVIEW_QUESTIONS)
             else:
                 review = await request(REVIEW_PROMPT, review_context, AnswerReview, 128)
                 failure_stage = "review_verdict"

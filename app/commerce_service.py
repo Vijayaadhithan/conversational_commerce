@@ -492,8 +492,14 @@ class CommerceTurnService:
             inference.extend(
                 await natural_answer(self.chat, state, message, commerce, dialogue, timings=timings)
             )
-            if commerce["answer_generation"]["status"] == "fallback":
+            generation = commerce["answer_generation"]
+            if generation["status"] == "fallback":
                 self.state.metrics.increment("grounded_answer_fallback_total")
+            if self.settings.commerce_decision_review and generation.get("review_model"):
+                outcome = "approved" if generation["status"] == "generated" else "unavailable"
+                if generation.get("failure_stage") == "review_verdict":
+                    outcome = "rejected"
+                self.state.metrics.increment(f"decision_review_{outcome}_total")
             commerce["preferences"] = preference_view(state)
         elif self.settings.commerce_summary and (
             commerce.get("products") or commerce.get("groups")
