@@ -4,6 +4,7 @@ import re
 from decimal import Decimal
 
 from app.commerce_brief import KIN, SUBTLE
+from app.commerce_goals import OFFICE_CONFLICTS
 from app.portal_shop import price_in_usd
 from app.sales_decision import listing_rating
 
@@ -14,10 +15,7 @@ SIMPLE = re.compile(
     r"\b(?:slim|minimal(?:ist)?|simple|classic|thin|small|petite|plain|understated)\b", re.I
 )
 OFFICE = re.compile(r"\b(?:office|interview|professional)\b", re.I)
-OFFICE_CONFLICT = re.compile(
-    r"\b(?:tactical|uniform|military|aloha|hawaiian|bowling|rockabilly|fishing|novelty|costume|beach|pajamas?|gym|sportswear)\b",
-    re.I,
-)
+OFFICE_CONFLICT = re.compile(rf"\b(?:{OFFICE_CONFLICTS})\b", re.I)
 
 
 def rating_evidence(row):
@@ -146,10 +144,11 @@ def shortlist(rows, task):
 
 
 def summary(rows):
-    return (
-        " · ".join(
-            f"{' / '.join(row['selection']['roles'])} #{i} (${price_in_usd(row):.2f}, {', '.join(row['selection']['reasons'])})"
-            for i, row in enumerate(rows, 1)
-        )
-        + "."
-    )
+    lines = []
+    for i, row in enumerate(rows, 1):
+        selection = row["selection"]
+        # Show one label per item. Keep all roles in the structured response.
+        label = selection["roles"][0]
+        reasons = ", ".join(selection["reasons"])
+        lines.append(f"{label} #{i} (${price_in_usd(row):.2f}, {reasons}).")
+    return "\n".join(lines)

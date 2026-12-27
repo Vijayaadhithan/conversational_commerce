@@ -154,6 +154,10 @@ def test_product_identity_gates_both_retrieval_paths_and_department_aliases(
 @pytest.mark.parametrize(
     "goal,title,content,expected",
     [
+        ("office shirts", "Tactical Dress Shirt", "", False),
+        ("office shirts", "Retro Bowling Button Down Shirt", "", False),
+        ("office shirts", "Tailored Button-Down Shirt", "", True),
+        ("shirts", "Bowling Button Down Shirt", "", True),
         ("red lipstick", "Empty Lipstick Tubes", "", False),
         ("lipstick", "Lipstick Brooch Lapel Pin", "", False),
         ("lipstick", "Red lipstick", "", True),

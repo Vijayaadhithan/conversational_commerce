@@ -268,3 +268,38 @@ def test_context_takes_precedence_over_cheapest_price():
         picks = shortlist(rows, task)
         assert [p["title"] for p in picks] == [good]
         assert picks[0]["selection"]["roles"] == ["My pick"]
+
+
+def test_shortlist_combined_pick_uses_one_label():
+    from app.sales_selection import shortlist, summary
+
+    rows = [tee(1, 11, 5), tee(2, 25, 4)]
+    picks = shortlist(rows, ShoppingTask(id=1, query="shirts"))
+    assert "Budget pick" in picks[0]["selection"]["roles"]
+    assert "My pick #1" in summary(picks)
+    assert "lowest listed price" in summary(picks)
+    assert " / " not in summary(picks)
+
+
+def test_material_advice_is_qualified(shop, monkeypatch):
+    start, _ = shop
+    original = ProductSearch.search
+
+    def fabric(self, request):
+        result = original(self, request)
+        for i, item in enumerate(result["results"]):
+            item["title"] = "Office shirt"
+            item["attributes"] = {
+                "material": {
+                    "field": "/details/Material",
+                    "status": "listing_claim",
+                    "value": "100% cotton" if not i else "cotton blend",
+                }
+            }
+        return result
+
+    monkeypatch.setattr(ProductSearch, "search", fabric)
+    send = start("clothing")
+    send("Show me men's office shirts under $40")
+    reply = send("Which of the first two would you pick for a hot commute and why?")["reply"]
+    assert "100% cotton" in reply and "can’t confirm" in reply

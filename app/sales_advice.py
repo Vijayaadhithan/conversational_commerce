@@ -325,6 +325,13 @@ def guidance(store, record, body, identity):
                         r"\b(?:no|not|non|without)[ -]+$", title[: detail.start()], re.I
                     ):
                         facts.append((i, row, detail[0]))
+                if heat and not facts and state.storefront_id == "clothing":
+                    for i, row in pair:
+                        material = (row.get("attributes", {}).get("material") or {}).get("value")
+                        if isinstance(material, str) and re.fullmatch(
+                            r"100\s*%\s*(?:cotton|linen)", material.strip(), re.I
+                        ):
+                            facts.append((i, row, material.strip()))
                 if facts:
                     i, winner, detail = min(
                         facts, key=lambda item: price_in_usd(item[1]) or Decimal("Infinity")
@@ -340,7 +347,11 @@ def guidance(store, record, body, identity):
                 if len(priced) == 2 and priced[0][0] != priced[1][0]:
                     reply += f" Option {priced[0][1]} saves ${priced[1][0] - priced[0][0]:.2f} over option {priced[1][1]} at historical prices."
                 if not facts:
-                    reply += " Would you like to narrow the search by a specific feature?"
+                    reply += (
+                        " Would you like me to look for lightweight options?"
+                        if heat
+                        else " Would you like to narrow the search by a specific feature?"
+                    )
         elif QUALITY.fullmatch(text):
             topic = "quality"
             rated = [

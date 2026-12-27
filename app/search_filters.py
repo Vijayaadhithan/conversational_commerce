@@ -3,7 +3,13 @@
 import re
 
 from app.clothing_sizes import waist_size, waist_size_pattern
-from app.commerce_goals import CLOSED_FOOTWEAR, OFFICE_USE, PARTY_USE, snow_footwear
+from app.commerce_goals import (
+    CLOSED_FOOTWEAR,
+    OFFICE_CONFLICTS,
+    OFFICE_USE,
+    PARTY_USE,
+    snow_footwear,
+)
 from app.commerce_taxonomy import IDENTITIES
 from app.commerce_text import CLOTHING_COLOR, PURE_FABRIC, bundle_request
 from app.demo_inventory import normalize_demo_size
@@ -522,7 +528,7 @@ def product_goal_sql(goal):
             [
                 r"\m(shirts?|blouses?|blazers?|jackets?|suits?|pants|trousers|skirts?|dresses|tops?)\M",
                 r"\m(dress shirts?|button[ -](down|up)|business casual|formal shirts?|office (shirts?|blouses?)|work blouses?)\M",
-                r"\m(t[ -]?shirts?|tees?|polos?|compression|jerseys?|merchandise|collar (stays?|supports?|extenders?)|shirt stays?|cufflinks?)\M",
+                rf"\m(t[ -]?shirts?|tees?|polos?|compression|jerseys?|merchandise|collar (stays?|supports?|extenders?)|shirt stays?|cufflinks?|{OFFICE_CONFLICTS})\M",
             ]
         )
     if snow_use:
