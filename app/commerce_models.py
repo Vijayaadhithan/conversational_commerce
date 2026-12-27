@@ -179,6 +179,9 @@ class ShoppingTask(BaseModel):
     focused_product_ids: list[str] = Field(
         default_factory=list, max_length=MAX_SEARCH_RESULTS, exclude_if=lambda ids: not ids
     )
+    comparison_ids: list[str] = Field(
+        default_factory=list, max_length=2, exclude_if=lambda ids: not ids
+    )
     feedback: list[ProductFeedback] = Field(default_factory=list, max_length=20)
 
     def requirements(self):
@@ -245,6 +248,7 @@ def preference_view(state):
                     "shown",
                     "recently_shown",
                     "focused_product_ids",
+                    "comparison_ids",
                     "last_search",
                     "seen_ids",
                 },

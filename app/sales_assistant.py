@@ -171,6 +171,7 @@ def batch_turn(store, db, record, body, identity, action, latest):
         task.shown = products
         task.focused_positions = []
         task.focused_product_ids = []
+        task.comparison_ids = []
         state.active_task_id = task.id
         state.displayed_task_ids = [task.id]
         state.turns += 1

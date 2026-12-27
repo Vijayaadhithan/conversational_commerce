@@ -119,6 +119,8 @@ def has_product_reference(message, task=None):
 
 def focus_products(task, products):
     task.focused_product_ids = [row["product_id"] for row in products]
+    if len(products) != 1 or products[0]["product_id"] not in task.comparison_ids:
+        task.comparison_ids = []
     task.focused_positions = [
         i for i, row in enumerate(task.shown, 1) if row["product_id"] in task.focused_product_ids
     ]

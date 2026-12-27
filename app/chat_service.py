@@ -9,6 +9,7 @@ from starlette.datastructures import State
 from app.catalog import strict_json
 from app.commerce_errors import InvalidShoppingIntent
 from app.commerce_goals import snow_results_correction
+from app.commerce_inspection import followup_plan
 from app.commerce_intent import (
     budget_refinement_plan,
     direct_plan,
@@ -132,6 +133,7 @@ class ChatService:
             return IntentPlan(intent="answer", scope="shopping", evidence=user), {}
         deterministic = (
             direct_plan(user)
+            or followup_plan(state, user)
             or (explicit_catalog_filter_plan(state, user) if not repair_reason else None)
             or (shared_refinement_plan(state, user) if not repair_reason else None)
             or (

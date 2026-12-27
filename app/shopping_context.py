@@ -592,6 +592,7 @@ def run_resolved(state, plan, message, search, request):
         task.sources.pop("bundle_contents", None)
         task.focused_positions = []
         task.focused_product_ids = []
+        task.comparison_ids = []
     if request.edit and request.edit.carry_budget:
         try:
             carry_budget(previous, task)

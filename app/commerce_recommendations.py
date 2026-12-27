@@ -3,6 +3,7 @@
 import re
 from decimal import Decimal
 
+from app.commerce_answer_context import product_footer
 from app.commerce_browsing import discover_goal, retrieval_avoid_terms, retrieval_query
 from app.commerce_discovery import (
     no_results_reply,
@@ -24,6 +25,12 @@ from app.commerce_goals import (
     PARTY_USE,
     TOP_RATED_CLOTHING,
     snow_footwear,
+)
+from app.commerce_inspection import (
+    comparison_fallback,
+    comparison_scope,
+    factual_reply,
+    followup_topic,
 )
 from app.commerce_intent import named_similarity_target
 from app.commerce_models import RECENT_PRODUCT_LIMIT
@@ -69,6 +76,22 @@ def _inspection_reply(state, task, plan, message, selected, evaluation):
         else ""
     )
     demo_answer = plan.intent == "answer" and state.storefront_id and inventory_question(message)
+    if (
+        state.storefront_id
+        and not changed
+        and not demo_answer
+        and plan.intent in {"answer", "compare"}
+    ):
+        if verified := factual_reply(selected, message):
+            result = {
+                "action": plan.intent,
+                "products": selected,
+                "search": task.last_search,
+                "snapshot_changed": False,
+                "answer_source": "verified_listing_fields",
+            }
+            result["reply"] = verified + "\n\n" + product_footer(result)
+            return state, result
     direct_answer = (
         inventory_reply(selected)
         if demo_answer
@@ -87,6 +110,11 @@ def _inspection_reply(state, task, plan, message, selected, evaluation):
             selected, compare=plan.intent == "compare", compact=plan.intent == "compare"
         )
     )
+    if not changed and not direct_answer and plan.intent in {"compare", "answer"}:
+        if fallback := comparison_fallback(selected, message):
+            display = (
+                fallback + "\n\n" + product_footer({"action": plan.intent, "products": selected})
+            )
     return state, {
         "action": plan.intent,
         "reply": note + (direct_answer + "\n\n" if direct_answer else "") + display,
@@ -111,6 +139,12 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         task.filters.storefront_id = state.storefront_id
     if plan.intent in {"details", "compare", "similar", "answer"}:
         selected = resolved_products(task, message)
+        if state.storefront_id and plan.intent in {"answer", "compare"}:
+            selected = comparison_scope(task, message, selected)
+            if followup_topic(message) == "price" and len(selected) != 2:
+                return state, question(
+                    state, "Which two options should I compare by price?", "reference"
+                )
         evaluation = len(selected) == 1 and asks_what_is_better(message)
         if plan.intent == "compare" and evaluation:
             plan.intent = "answer"
@@ -129,6 +163,13 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
                 "reference",
             )
         focus_products(task, selected)
+        if (
+            state.storefront_id
+            and plan.intent in {"answer", "compare"}
+            and len(selected) == 2
+            and all(row in task.shown for row in selected)
+        ):
+            task.comparison_ids = task.focused_product_ids.copy()
         if plan.intent != "similar":
             return _inspection_reply(state, task, plan, message, selected, evaluation)
         if len(selected) != 1:
@@ -454,6 +495,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         task.shown = products
         task.focused_positions = []
         task.focused_product_ids = []
+        task.comparison_ids = []
         task.last_search = search_metadata
     alternative = response.get("available_relaxation")
     if not products and alternative and plan.intent != "more" and not named_reference:

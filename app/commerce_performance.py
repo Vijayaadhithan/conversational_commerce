@@ -40,6 +40,8 @@ class StageTimer:
 
 
 def response_route(settings, message, commerce):
+    if commerce.get("answer_source") == "verified_listing_fields":
+        return {"mode": "fast", "reason": "verified_listing_fields"}
     if commerce.get("answer_source") == "simulated_demo_inventory":
         return {"mode": "fast", "reason": "validated_demo_inventory"}
     if commerce.get("answer_source") == "snow_results_correction":

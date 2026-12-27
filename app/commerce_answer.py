@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from app.catalog import strict_json
 from app.chat_service import compact_schema
 from app.commerce_answer_context import (
+    INSPECTION_PROMPT,
     REVIEW_PROMPT,
     WRITE_PROMPT,
     AnswerReview,
@@ -244,6 +245,8 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
         return []
     facts = answer_facts(state, commerce)
     context = {"latest_message": message, "facts": facts}
+    inspecting = commerce["action"] in {"answer", "details", "compare"} and commerce.get("products")
+    writer_prompt = INSPECTION_PROMPT if inspecting else WRITE_PROMPT
     usage = []
     timings = timings or StageTimer()
     failure_stage = "context"
@@ -272,9 +275,14 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
             raise ValueError("Answer context budget")
         # Dialogue helps tone/continuity but is never part of the evidence map.
         if model is GroundedAnswer and dialogue:
+            # Avoid stale product cards and prices in a follow-up. The active
+            # selection carries positions and facts for both writer and reviewer.
+            history = (
+                [item for item in dialogue if item["role"] == "user"] if inspecting else dialogue
+            )
             extra = [
                 {"role": item["role"], "content": clip(item["content"], 500)}
-                for item in dialogue[-2:]
+                for item in history[-2:]
             ]
             enriched = {**payload, "recent_dialogue": extra}
             proposed = messages[:-1] + [
@@ -313,9 +321,9 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
             try:
                 if backup_enabled:
                     async with asyncio.timeout(budget / 2):
-                        answer = await request(WRITE_PROMPT, context, GroundedAnswer, 400)
+                        answer = await request(writer_prompt, context, GroundedAnswer, 400)
                 else:
-                    answer = await request(WRITE_PROMPT, context, GroundedAnswer, 400)
+                    answer = await request(writer_prompt, context, GroundedAnswer, 400)
             except (HTTPException, TimeoutError) as exc:
                 if not backup_enabled or (
                     isinstance(exc, HTTPException) and exc.status_code not in {503, 504}
@@ -330,7 +338,7 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
                 with timings.measure("backup_generation_seconds"):
                     async with asyncio.timeout(min(3, available)):
                         result = await flash_lite_answer(
-                            chat, WRITE_PROMPT, context, min(400, settings.max_tokens)
+                            chat, writer_prompt, context, min(400, settings.max_tokens)
                         )
                 usage.append(result)
                 if result.get("done") is not True:
