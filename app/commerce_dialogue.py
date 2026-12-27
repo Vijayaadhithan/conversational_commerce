@@ -21,6 +21,7 @@ from app.commerce_text import (
     product_mentions,
     task_matches,
 )
+from app.listing_constraints import already_applied
 from app.sales_advice import PAIRINGS
 from app.shopper_profile import profile_command, profile_reply
 
@@ -400,8 +401,6 @@ def recall_search(state, message):
         r"(?:remind me )?(?:what (?:budget|colou?r|size|material|filters|requirements|preferences)(?: and (?:budget|colou?r|size|material))? did i (?:ask for|set|mention)|what (?:was|is|were|are) my (?:budget|filters|preferences|requirements)|what did i ask for)(?: again| earlier)?",
         text,
     )
-    if not (summary or liked):
-        return None
 
     def answer(reply, action="answer"):
         state.turns += 1
@@ -413,6 +412,12 @@ def recall_search(state, message):
             "dialogue_act": "recall",
         }
 
+    if state.displayed_task_ids == [task.id] and (feature := already_applied(task.filters, text)):
+        return answer(
+            f"Yes, I’m filtering for “{feature}”. I’ve kept your other requirements in place."
+        )
+    if not (summary or liked):
+        return None
     if liked and liked[1] not in {
         "one",
         "ones",

@@ -196,6 +196,19 @@ def planner_removal(filters, plan, message):
     return name
 
 
+def already_applied(filters, text):
+    """A shopper may correct a filler word we already removed from the feature."""
+    match = re.fullmatch(
+        r"(?:(?:use|show me|make it|only|just|with) )?(.+?) (?:instead of|rather than) (.+?) (?:too|also|as well)",
+        normalized(text).strip(" .?!…"),
+    )
+    if match and canonical(match[1]) == canonical(match[2]):
+        for group in filters.listing_terms:
+            if len(group) == 1 and canonical(group[0]) == canonical(match[1]):
+                return group[0]
+    return None
+
+
 def edit_feature(filters, text):
     text = normalized(text).strip(" .?!…")
     if m := re.fullmatch(

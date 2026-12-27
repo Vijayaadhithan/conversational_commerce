@@ -81,6 +81,7 @@ def check(client):
         ["zippers"],
         ["rubber soles"],
     ]
+    assert send("with rubber soles instead of rubber soles too")["action"] == "answer"
     edited = task(send("Actually zippers aren't a must, keep everything else"))
     assert edited["filters"]["listing_terms"] == [["rubber soles"]]
     gift = send("What about sandals for my sister at the same budget?")

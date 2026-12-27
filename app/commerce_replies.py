@@ -285,7 +285,10 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     ):
         opening += " Do you have a budget or a preferred fit in mind?"
     if plan.intent == "refine" and additions and not office:
-        opening += f" I've included ‘{additions[-1]}’ in this search."
+        if additions[-1].casefold() == "simpler" and task.filters.storefront_id == "fashion":
+            opening += " I looked for simpler designs and kept your other preferences."
+        else:
+            opening += f" I've included ‘{additions[-1]}’ in this search."
     if snow_match:
         warm = next((row for row in products if row["footwear_weather"]["warmth"]), None)
         if warm:
@@ -334,6 +337,11 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
                 if not re.search(OFFICE_USE, c, re.I)
                 and c.casefold() not in {"affordable", "inexpensive", "not too expensive"}
             ]
+        if task.filters.storefront_id == "fashion" and any(
+            c.casefold() == "simpler" for c in incomplete
+        ):
+            incomplete = [c for c in incomplete if c.casefold() != "simpler"]
+            opening += " I can’t verify the look from the listing text alone."
         if incomplete:
             opening += (
                 " These are partial matches. Some listings don’t confirm "

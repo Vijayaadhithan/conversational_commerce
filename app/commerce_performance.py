@@ -55,6 +55,16 @@ def response_route(settings, message, commerce):
         intent = commerce.get("intent", {})
         if (
             commerce["action"] == "recommend"
+            and commerce.get("preferences", {}).get("storefront_id") == "fashion"
+            and intent.get("intent") == "refine"
+            and intent.get("interpretation")
+            and len(intent.get("changes", [])) == 1
+            and intent["changes"][0].get("field") == "need"
+            and str(intent["changes"][0].get("value")).casefold() == "simpler"
+        ):
+            return {"mode": "fast", "reason": "validated_style_refinement"}
+        if (
+            commerce["action"] == "recommend"
             and commerce.get("products")
             and commerce.get("preferences", {}).get("storefront_id")
             and (

@@ -399,6 +399,10 @@ def test_natural_feature_corrections_gift_and_handoff(tmp_path):
         )
         commerce(client, cid, "Only ones with rubber soles too")
         assert search.calls[-1].filters.listing_terms == [["zippers"], ["rubber soles"]]
+        count = len(search.calls)
+        repeated = commerce(client, cid, "with rubber soles instead of rubber soles too")
+        assert repeated["action"] == "answer" and "rubber soles" in repeated["reply"]
+        assert len(search.calls) == count
         commerce(client, cid, "Actually zippers aren't a must, keep everything else")
         f = search.calls[-1].filters
         assert f.listing_terms == [["rubber soles"]] and f.attributes == {"color": "black"}
