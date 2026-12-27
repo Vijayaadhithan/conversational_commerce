@@ -268,3 +268,5 @@ def test_free_form_outfit_discovery(retail):
     assert "trousers" in send("smart casual")["reply"]
     bundle = send("a shirt, trousers and shoes")["outfit"]
     assert bundle["total"] == "113.00" and bundle["spec"]["budget"] == "150"
+    swapped = send("I like the shirt and trousers. Can we just change the shoes to black?")
+    assert swapped["outfit"]["ids"][:2] == bundle["ids"][:2]

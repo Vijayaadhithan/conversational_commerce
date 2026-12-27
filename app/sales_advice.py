@@ -76,10 +76,16 @@ def pick(task, rows, preferences):
                     facts.append(
                         f"the listed {key.replace('_', ' ')} matches your preference for {target}"
                     )
+        primary = row.get("selection") or {}
+        if "My pick" in primary.get("roles", []) and primary.get("reasons"):
+            reason = primary["reasons"][0]
+            facts.append(("it " if reason.startswith("matches") else "it’s ") + reason)
         rating = listing_rating(row)
         count = (row.get("rating") or {}).get("count") or 0
         choices.append(
             (
+                row["product_id"] in liked,
+                "My pick" in primary.get("roles", []),
                 len(facts),
                 quality.get("supported_concerns", 0),
                 rating if count >= 10 else 0,
@@ -91,7 +97,7 @@ def pick(task, rows, preferences):
         )
     if not choices:
         return None
-    _, _, _, negative_cost, negative_pos, winner, facts = max(choices)
+    *_, negative_cost, negative_pos, winner, facts = max(choices)
     pos = -negative_pos
     reason = facts[0] if facts else ""
     if not reason:
@@ -100,9 +106,9 @@ def pick(task, rows, preferences):
         else:
             reason = "it has the lowest listed price among the options I could recommend"
     reply = f"I’d pick option {pos} at ${-negative_cost:.2f} because {reason}."
-    cheapest = max(choices, key=lambda c: c[3])
-    if cheapest[3] > negative_cost:
-        reply += f" If price matters more, option {-cheapest[4]} saves you ${cheapest[3] - negative_cost:.2f}."
+    cheapest = max(choices, key=lambda c: c[-4])
+    if cheapest[-4] > negative_cost:
+        reply += f" If price matters more, option {-cheapest[-3]} saves you ${cheapest[-4] - negative_cost:.2f}."
     if task.need and not winner.get("listing_quality", {}).get("supported_concerns"):
         reply += " I couldn’t verify every preference in the listing."
     return winner, reply + " Prices are historical USD."
@@ -282,6 +288,15 @@ def guidance(store, record, body, identity):
         if context := CONTEXT_CHOICE.fullmatch(text):
             topic = "comparison"
             use = context["use"]
+            label = (
+                "a " + use
+                if use.endswith("commute")
+                else "an interview"
+                if use == "interview"
+                else "the office"
+                if use == "office"
+                else use
+            )
             pair = options
             if "first " in text:
                 pair = [(i, r) for i, r in options if i <= 2]
@@ -314,9 +329,9 @@ def guidance(store, record, body, identity):
                     i, winner, detail = min(
                         facts, key=lambda item: price_in_usd(item[1]) or Decimal("Infinity")
                     )
-                    reply = f"For {use}, I’d start with option {i}. Its listing says “{detail}”."
+                    reply = f"For {label}, I’d start with option {i}. Its listing says “{detail}”."
                 else:
-                    reply = f"I can’t tell which would work better for {use} from those listings."
+                    reply = f"I can’t tell which would work better for {label} from those listings."
                 if heat and facts:
                     reply += " I can’t confirm which will feel cooler."
                 priced = sorted(

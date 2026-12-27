@@ -15,7 +15,8 @@ SIMPLE = re.compile(
 )
 OFFICE = re.compile(r"\b(?:office|interview|professional)\b", re.I)
 OFFICE_CONFLICT = re.compile(
-    r"\b(?:tactical|uniform|military|aloha|hawaiian|costume|beach|pajamas?|gym|sportswear)\b", re.I
+    r"\b(?:tactical|uniform|military|aloha|hawaiian|bowling|rockabilly|fishing|novelty|costume|beach|pajamas?|gym|sportswear)\b",
+    re.I,
 )
 
 
@@ -52,6 +53,17 @@ def matches_context(row, task):
     title = row["title"]
     return not (
         (SUBTLE.search(task.need) and LOUD.search(title))
+        or (
+            re.search(r"\bmoisturi[sz]ers?\b", task.query, re.I)
+            and not re.search(
+                r"\b(?:lip|lips|beard|hair|hand|foot|feet)\b", task.query + " " + task.need, re.I
+            )
+            and re.search(
+                r"\b(?:lip (?:balm|treatment|gloss|oil)|hair (?:cream|conditioner)|beard oil|foot mask)\b",
+                title,
+                re.I,
+            )
+        )
         or (OFFICE.search(task.query + " " + task.need) and OFFICE_CONFLICT.search(title))
         or (
             not task.filters.attributes.get("department")
@@ -113,12 +125,10 @@ def shortlist(rows, task):
                 reasons.append("matches your size in demo stock")
             else:
                 reasons.append("top ranked for your request")
-        if row is value:
+        if len(result) > 1 and row is value:
             roles.append("Best value")
-            reasons.append(
-                f"lowest price here with at least 4 stars and 10 ratings ({rating_evidence(row)}/5 from {row['rating']['count']})"
-            )
-        if row is cheapest:
+            reasons.append(f"{rating_evidence(row)}/5 from {row['rating']['count']} ratings")
+        if len(result) > 1 and row is cheapest:
             roles.append("Budget pick")
             saving = price_in_usd(first) - price_in_usd(row)
             reasons.append(

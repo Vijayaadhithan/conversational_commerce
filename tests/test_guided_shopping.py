@@ -254,3 +254,17 @@ def test_repairs_only_unmodified_seeded_sizes(scratch_database, tmp_path):
         assert db.execute(
             "SELECT variants #>> '{0,options,size}' FROM commerce.demo_inventory ORDER BY product_id"
         ).fetchall() == [("W44 L29",), ("custom",)]
+
+
+def test_context_takes_precedence_over_cheapest_price():
+    from app.sales_selection import shortlist
+
+    for query, bad, good in [
+        ("office shirts", "Men's retro button-down bowling shirt", "Men's office dress shirt"),
+        ("moisturizer", "Ultra moisturizing lip balm", "Daily face moisturizer"),
+    ]:
+        task = ShoppingTask(id=1, query=query)
+        rows = [tee(1, 4, 5) | {"title": bad}, tee(2, 25, 4) | {"title": good}]
+        picks = shortlist(rows, task)
+        assert [p["title"] for p in picks] == [good]
+        assert picks[0]["selection"]["roles"] == ["My pick"]

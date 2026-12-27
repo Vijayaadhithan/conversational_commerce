@@ -349,6 +349,13 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         ):
             incomplete = [c for c in incomplete if c.casefold() != "simpler"]
             opening += " I can’t verify the look from the listing text alone."
+        if any(re.fullmatch(r"(?:nothing|not) (?:too )?flashy", c, re.I) for c in incomplete):
+            incomplete = [
+                c
+                for c in incomplete
+                if not re.fullmatch(r"(?:nothing|not) (?:too )?flashy", c, re.I)
+            ]
+            opening += " I looked for understated designs. Check the photos to see if they suit your taste."
         if incomplete:
             opening += (
                 " These are partial matches. Some listings don’t confirm "

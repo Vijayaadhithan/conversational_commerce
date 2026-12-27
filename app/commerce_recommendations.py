@@ -619,6 +619,16 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             reply += f"\nI can show up to {limit} in this batch. Ask for more to continue."
         elif requested and len(products) < requested:
             reply += f"\nThis search returned {len(products)} of the {requested} you requested."
+    if (
+        not products
+        and plan.intent == "similar"
+        and plan.cheaper_than_reference
+        and not alternative
+    ):
+        reply = (
+            f"I couldn’t find similar options for {task.query} below ${Decimal(selected[0]['price']['amount']):.2f} with your other requirements. "
+            "Would you like to see a different style in that price range?"
+        )
     if context_miss:
         reply = f"I couldn’t verify a close match for {task.query} with these preferences. Would you like to change the style or try another product?"
     selection = ""

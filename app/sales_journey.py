@@ -163,7 +163,7 @@ def choose(pools, cap):
 
 
 SWAP = re.compile(
-    rf"(?:(?:can|could) (?:we|you) |please )?(?:swap|replace|change|switch) (?:only |just )?(?:the |my )?"
+    rf"(?:(?:can|could) (?:we|you) |please )?(?:just |only )?(?:swap|replace|change|switch) (?:only |just )?(?:the |my )?"
     rf"(?P<item>{SUPPORTED}) (?:for|with|to) (?:a |an |some )?(?P<color>{CLOTHING_COLOR})(?: ones?| (?P=item))?"
     r"(?:[?.!, ]+keep (?:the )?(?P<keep>[\w ,]+))?"
 )
@@ -216,7 +216,7 @@ def work_outfit(text):
 def shopping_bundle(store, search, record, body, identity):
     text = body.message.lower().replace("’", "'").strip(" !?.")
     swap_text = re.sub(
-        rf"^i (?:like|love|want to keep) (?:the )?(?P<keep>{SUPPORTED}(?: and (?:the )?{SUPPORTED})*)[.,! ]+(?=(?:can |could |please )?(?:we |you )?(?:swap|change|replace|switch) )(.+)$",
+        rf"^i (?:like|love|want to keep) (?:the )?(?P<keep>(?:{SUPPORTED})(?: and (?:the )?(?:{SUPPORTED}))*)[.,! ]+(?=(?:can |could |please )?(?:we |you )?(?:just |only )?(?:swap|change|replace|switch) )(.+)$",
         r"\2. keep \g<keep>",
         text,
     )
