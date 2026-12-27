@@ -175,7 +175,7 @@ def create_app(
             await asyncio.sleep(operations.monitor_interval)
 
     routes_merchant.register_routes(app, access, transport)
-    routes_portal.register_routes(app, access)
+    routes_portal.register_routes(app)
     routes_conversations.register_routes(app, access, service)
     routes_search.register_routes(app, access)
     routes_operations.register_routes(app, settings, operations, refresh_status)

@@ -3,7 +3,7 @@
 import json
 import re
 
-from app.commerce_replies import card_reply, compare_prices, fragrance_reply
+from app.commerce_cards import card_reply, compare_prices, fragrance_reply
 from app.commerce_text import normalized, product_keys
 from app.portal_shop import price_in_usd
 from app.sales_decision import listing_rating

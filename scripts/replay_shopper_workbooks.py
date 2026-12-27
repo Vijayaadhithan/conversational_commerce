@@ -15,18 +15,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from app.config import Settings
-from scripts.evaluation_client import evaluation_client
+from scripts.evaluation_client import evaluation_client, start_shopping
 
 
 def replay(client, day, cases):
-    def new(section):
-        response = client.post(
-            "/conversations", json={"mode": "commerce", "storefront_id": section}
-        )
-        response.raise_for_status()
-        return response.json()["id"]
-
-    cid = new("clothing")
+    cid = start_shopping(client, "clothing")
     previous = []
     context = {}
     task = None
@@ -51,7 +44,7 @@ def replay(client, day, cases):
             # A copied assistant reply occupies the prompt cell. The tester clicked
             # the handoff and sent the original request in a fresh Beauty chat.
             text = transfer or cases[16]
-            cid = new("beauty")
+            cid = start_shopping(client, "beauty")
             context = {}
         start = time.perf_counter()
         res = client.post(

@@ -285,7 +285,7 @@ def test_single_request_wrapper_is_validated_as_one_task(product):
         )
     )
     search = Search()
-    state, result = handle_turn({}, proposal, message, search.search)
+    state, _ = handle_turn({}, proposal, message, search.search)
     assert len(state.tasks) == 1 and state.active().query == product
     assert search.calls[-1].filters.max_price == Decimal("24.99")
 
@@ -401,7 +401,7 @@ def test_facial_product_goal_is_kept_separately_from_soft_concerns():
         plan("search", message, change("query", "moisturizer", "moisturizer"))
     )
     search = Search()
-    state, _ = handle_turn({}, proposal, message, search.search)
+    handle_turn({}, proposal, message, search.search)
     assert search.calls[-1].product_goal == "face moisturizer"
     assert "dry skin" in search.calls[-1].concerns
 

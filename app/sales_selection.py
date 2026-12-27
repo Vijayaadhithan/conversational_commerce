@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from app.commerce_brief import KIN, SUBTLE
 from app.commerce_goals import OFFICE_CONFLICTS
+from app.demo_inventory import available
 from app.portal_shop import price_in_usd
 from app.sales_decision import listing_rating
 
@@ -24,15 +25,16 @@ def rating_evidence(row):
     return rating if rating and count >= 10 else Decimal(0)
 
 
-def recommendable(row):
+def eligible_for_advice(row):
+    """Exclude unavailable items, warnings and conflicts from personal recommendations."""
     quality = row.get("listing_quality") or {}
-    return (
-        (row.get("demo_inventory") or {}).get("quantity", 1) > 0
-        and price_in_usd(row) is not None
-        and not any(
-            quality.get(k) for k in ("cautions", "feedback_conflicts", "contradicted_concerns")
-        )
+    return available(row) and not any(
+        quality.get(key) for key in ("cautions", "feedback_conflicts", "contradicted_concerns")
     )
+
+
+def recommendable(row):
+    return eligible_for_advice(row) and price_in_usd(row) is not None
 
 
 def recipient_conflict(title, recipient):

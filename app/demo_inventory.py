@@ -23,6 +23,11 @@ LETTER_SIZES = {
 VOLUME = re.compile(r"\b\d+(?:\.\d+)?\s*(?:fl\.?\s*oz\.?|ml)\b", re.I)
 
 
+def available(row):
+    """Legacy listing cards may omit inventory. Exclude known sold-out items."""
+    return ((row.get("demo_inventory") or {}).get("quantity", 1) or 0) > 0
+
+
 def stock_status(quantity):
     return "sold_out" if quantity == 0 else "low_stock" if quantity <= LOW_STOCK else "in_stock"
 

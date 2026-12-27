@@ -37,7 +37,7 @@ class NewUser(UserAccess):
     username: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$")
 
 
-def register_routes(app, access):
+def register_routes(app):
     password_slots = asyncio.Semaphore(2)
 
     def portal(request, admin=False):

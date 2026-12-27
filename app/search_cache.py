@@ -34,6 +34,14 @@ def code_signature():
     root = Path(__file__).parent
     for name in (
         "product_search.py",
+        "search_evidence.py",
+        "search_goals.py",
+        "catalog_pdp.py",
+        "catalog_content.py",
+        "catalog_fields.py",
+        "clothing_sizes.py",
+        "demo_inventory.py",
+        "commerce_text.py",
         "catalog_enrichment.py",
         "commerce_goals.py",
         "qdrant_client.py",

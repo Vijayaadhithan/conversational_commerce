@@ -215,22 +215,16 @@ class Store(SecurityStore):
                 "UPDATE conversations SET title=? WHERE id=? AND state_version=1 AND mode='commerce'",
                 (user[:80], conversation_id),
             )
-            db.execute(
-                "INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?, 'user', ?, ?)",
-                (conversation_id, user, stamp),
+            return self._save_messages(
+                db,
+                conversation_id,
+                user,
+                metadata["reply"],
+                stamp,
+                identity,
+                response,
+                metadata=metadata,
             )
-            cursor = db.execute(
-                "INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?, 'assistant', ?, ?)",
-                (conversation_id, metadata["reply"], stamp),
-            )
-            db.execute(
-                "INSERT INTO commerce_turns(message_id,metadata) VALUES (?,?)",
-                (cursor.lastrowid, json.dumps(metadata, ensure_ascii=False)),
-            )
-            if response is not None:
-                response["message_id"] = cursor.lastrowid
-                self.complete_request(db, identity, response)
-            return cursor.lastrowid
 
     def commit_turn(
         self, conversation_id, user, answer, summary, boundary, identity=None, response=None
@@ -245,18 +239,29 @@ class Store(SecurityStore):
                 "UPDATE conversations SET summary=?,summarized_through=?,updated_at=? WHERE id=?",
                 (summary, boundary, stamp, conversation_id),
             )
+            return self._save_messages(db, conversation_id, user, answer, stamp, identity, response)
+
+    def _save_messages(
+        self, db, conversation_id, user, answer, stamp, identity, response, *, metadata=None
+    ):
+        """Persist the message pair and replay result in the caller's open transaction."""
+        db.execute(
+            "INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?, 'user', ?, ?)",
+            (conversation_id, user, stamp),
+        )
+        cursor = db.execute(
+            "INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?, 'assistant', ?, ?)",
+            (conversation_id, answer, stamp),
+        )
+        if metadata is not None:
             db.execute(
-                "INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?, 'user', ?, ?)",
-                (conversation_id, user, stamp),
+                "INSERT INTO commerce_turns(message_id,metadata) VALUES (?,?)",
+                (cursor.lastrowid, json.dumps(metadata, ensure_ascii=False)),
             )
-            cursor = db.execute(
-                "INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?, 'assistant', ?, ?)",
-                (conversation_id, answer, stamp),
-            )
-            if response is not None:
-                response["message_id"] = cursor.lastrowid
-                self.complete_request(db, identity, response)
-            return cursor.lastrowid
+        if response is not None:
+            response["message_id"] = cursor.lastrowid
+            self.complete_request(db, identity, response)
+        return cursor.lastrowid
 
     def delete(self, conversation_id):
         with self.connect() as db:

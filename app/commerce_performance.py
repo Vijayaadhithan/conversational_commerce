@@ -6,16 +6,9 @@ import time
 from contextlib import contextmanager
 
 from app.commerce_intent import direct_plan
+from app.search_models import SEARCH_PHASES
 
-SEARCH_STAGES = {
-    "setup_cache_seconds",
-    "eligibility_seconds",
-    "embedding_seconds",
-    "branches_seconds",
-    "hydration_seconds",
-    "reranking_seconds",
-    "postprocess_seconds",
-}
+SEARCH_STAGES = frozenset(("setup_cache_seconds", *SEARCH_PHASES))
 
 
 class StageTimer:
@@ -37,6 +30,21 @@ class StageTimer:
 
     def snapshot(self):
         return {name: round(value, 6) for name, value in self.seconds.items()}
+
+
+def turn_route(settings, message, commerce, *, service_turn, validated_catalog):
+    """Honor deterministic outcomes before applying optional reply-generation policy."""
+    if commerce.get("dialogue_act") or commerce["action"] == "handoff":
+        return {"mode": "fast", "reason": commerce.get("dialogue_act", "storefront_handoff")}
+    if commerce.get("selection_summary") and not service_turn:
+        return {"mode": "fast", "reason": "ranked_shortlist"}
+    if commerce.get("offered_filter_removal"):
+        return {"mode": "fast", "reason": "verified_alternative"}
+    if commerce.get("planner_outcome") == "deadline":
+        return {"mode": "fast", "reason": "planner_deadline"}
+    if validated_catalog and not commerce.get("validation_recovered"):
+        return {"mode": "fast", "reason": "validated_catalog_request"}
+    return response_route(settings, message, commerce)
 
 
 def response_route(settings, message, commerce):

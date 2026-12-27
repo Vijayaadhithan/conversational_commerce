@@ -8,6 +8,7 @@ import httpx
 
 from app.catalog import strict_json
 from app.provider_safety import bounded_lines, circuit
+from app.providers import hosted_options
 from app.request_runtime import remaining_timeout
 from app.usage_budget import finish_call, reserve_call
 
@@ -50,14 +51,7 @@ async def selection_stream(chat, messages, schema):
             "max_tokens": min(128, settings.max_tokens),
             "response_format": {"type": "json_object"},
         }
-        if settings.provider == "nvidia":
-            body["chat_template_kwargs"] = {"enable_thinking": False}
-        if settings.provider == "openrouter":
-            body["provider"] = {
-                "data_collection": "deny",
-                "require_parameters": True,
-                "allow_fallbacks": False,
-            }
+        body.update(hosted_options(settings.provider))
     size, done = 0, False
     breaker = circuit() if not local else None
     if breaker:

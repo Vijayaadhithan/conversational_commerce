@@ -20,7 +20,7 @@ def secured(tmp_path):
     store = Store(settings.database)
     identities = {}
     for name, role in [("alice", "user"), ("bob", "user"), ("admin", "admin")]:
-        uid, token = store.issue_token(name, role)
+        _, token = store.issue_token(name, role)
         identities[name] = {"Authorization": "Bearer " + token}
     ops = replace(OperationsSettings(), monitor_interval=0, request_burst=1000, model_burst=1000)
     return settings, store, identities, ops
@@ -31,7 +31,7 @@ def response(request):
 
 
 def build(secured, handler=response, **limits):
-    settings, store, users, ops = secured
+    settings, _, _, ops = secured
     return create_app(settings, httpx.MockTransport(handler), replace(ops, **limits))
 
 

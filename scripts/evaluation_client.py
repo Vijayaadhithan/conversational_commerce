@@ -24,6 +24,14 @@ class EvaluationClient(TestClient):
         return response, perf_counter() - started
 
 
+def start_shopping(client, storefront_id):
+    response = client.post(
+        "/conversations", json={"mode": "commerce", "storefront_id": storefront_id}
+    )
+    response.raise_for_status()
+    return response.json()["id"]
+
+
 @contextmanager
 def evaluation_client(settings, *, portal_sections=()):
     store = Store(settings.database)

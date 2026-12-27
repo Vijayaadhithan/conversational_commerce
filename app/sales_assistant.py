@@ -1,29 +1,19 @@
 """Coordinate shopping shortcuts against saved results and cart state."""
 
 import re
+from functools import partial
 
-import psycopg
-from fastapi import HTTPException
-
-from app.catalog import CatalogError
-from app.commerce_errors import IntentError
-from app.commerce_models import (
-    RECENT_PRODUCT_LIMIT,
-    IntentPlan,
-    preference_view,
-    shopping_state_for,
-)
-from app.commerce_storefront import handle_storefront_turn
+from app.commerce_models import shopping_state_for
 from app.commerce_text import garment_mismatch, product_keys
 from app.portal_shop import allowed_sections, owned_shop_chat, price_in_usd
 from app.portal_shop_chat import MAX_TURN_ITEMS
+from app.sales_batches import batch_turn, find_and_compare, make_shortlist
 from app.sales_cart import (
     remove_priciest,
     shopping_response,
     update_saved_products,
     variant_choices,
 )
-from app.sales_decision import listing_rating
 from app.sales_requests import CHEAPER, NUMBER, NUMBERS, PLURAL, SalesAction, sales_action
 from app.sales_results import (
     GARMENT_REFERENCE,
@@ -31,301 +21,93 @@ from app.sales_results import (
     compare_candidates,
     comparison_winners,
     decision_reply,
-    displayed_products,
     evidence_comparison,
     latest_saved,
     product_groups,
     select_from_results,
     shortlisted_groups,
     single_selection,
-    subject_key,
 )
-from app.search_models import MAX_SEARCH_RESULTS
 
 
-def batch_turn(store, db, record, body, identity, action, latest):
-    if latest and not latest.get("products") and action.kind != "current_offer":
-        return shopping_response(
-            store,
-            db,
-            record,
-            body,
-            identity,
-            "There are no matching items to sort. You can change a filter or ask me to use the previous list.",
+def _compare_marked(action, record, body, last, batch_id, batch, respond):
+    if (
+        action.subject.startswith("i ")
+        and not last.get("awaiting_marks")
+        and not body.result_context
+    ):
+        return None
+    context = body.result_context
+    marked = context.marked if context and context.turn_id == batch_id else []
+    by_id = {p["product_id"]: p for p in batch.get("products", [])}
+    if not (
+        2 <= len(marked) <= 5 and len(marked) == len(set(marked)) and set(marked) <= by_id.keys()
+    ):
+        return respond(
+            "I can’t see two current selections yet. Tick Compare on 2 to 5 results, or give me their option numbers."
+            if not last.get("awaiting_marks")
+            else "The checkmarks haven’t reached this chat. Which option numbers should I use?",
+            awaiting_marks=True,
+        )
+    selected = [by_id[k] for k in marked]
+    if record.get("storefront_id") == "clothing" and garment_mismatch(action.subject, selected):
+        return respond(
+            "The checked items don’t match what you described. Could you check the selections or give me the option numbers?",
+            awaiting_marks=True,
+        )
+    if (
+        last.get("sales_compared") == marked
+        and last.get("sales_comparison_result") == batch_id
+        and action.subject.startswith("i ")
+    ):
+        return respond(
+            f"Yes, I can see the {len(marked)} items you marked. Which detail would you like to compare more closely?",
             action="answer",
+            sales_compared=marked,
+            sales_comparison_result=batch_id,
         )
-    if action.kind == "current_offer":
-        has_batch = bool(latest.get("products") and len(latest.get("groups", [])) <= 1)
-        question = (
-            "Would you like to see the three lowest-priced options from these results?"
-            if has_batch
-            else "Which products would you like me to look for?"
-        )
-        _, last = latest_saved(db, record["id"])
-        if has_batch and last.get("offered_price_sort"):
-            shown = displayed_products(latest["products"], body.sales_result_sort)
-            priced = [
-                (price_in_usd(row), i)
-                for i, row in enumerate(shown, 1)
-                if price_in_usd(row) is not None
-                and (row.get("demo_inventory") or {}).get("quantity", 1) > 0
-            ]
-            if priced:
-                amount, pos = min(priced)
-                reply = f"I can’t verify live discounts. Among the options in demo stock, option {pos} has the lowest historical price at ${amount:.2f}."
-                if last.get("offered_lowest"):
-                    reply = f"Option {pos} at ${amount:.2f} is the lowest historical price I can verify in demo stock. Today’s discounts aren't available in this catalog."
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
-                    reply + " " + question,
-                    action="answer",
-                    offered_price_sort=True,
-                    offered_lowest=True,
-                )
-        return shopping_response(
-            store,
-            db,
-            record,
-            body,
-            identity,
-            "I have historical listing prices. I can’t verify today’s offers or discounts. "
-            + question,
-            action="answer",
-            offered_price_sort=has_batch,
-        )
-    products = latest.get("products", [])
-    if not products or len(latest.get("groups", [])) > 1:
-        return shopping_response(
-            store,
-            db,
-            record,
-            body,
-            identity,
-            "Which results should I use? Name the product group or ask me to find options first.",
-        )
-    if action.kind == "repeat_batch_operation":
-        if not latest.get("batch_operation"):
-            return shopping_response(
-                store,
-                db,
-                record,
-                body,
-                identity,
-                "What would you like me to do with those results?",
-            )
-        reply = latest["reply"]
-    elif action.kind == "sort_rating":
-        products = sorted(products, key=lambda row: listing_rating(row) or 0, reverse=True)
-        reply = "I’ve sorted these options by highest customer rating."
-        if len(products) == 1 and (rating := listing_rating(products[0])) is not None:
-            reply = f"Only one item matches. Its customer rating is {rating:g} out of 5."
-        if any(listing_rating(row) is None for row in products):
-            reply += " Listings without a rating are at the end."
-    else:
-        if not 1 <= action.position <= MAX_SEARCH_RESULTS:
-            return shopping_response(
-                store,
-                db,
-                record,
-                body,
-                identity,
-                f"Choose between 1 and {MAX_SEARCH_RESULTS} options from these results.",
-            )
-        priced = [row for row in products if price_in_usd(row) is not None]
-        products = sorted(priced, key=price_in_usd)[: action.position]
-        if not products:
-            return shopping_response(
-                store,
-                db,
-                record,
-                body,
-                identity,
-                "These listings have no recorded USD prices. I can look for other options.",
-                action="answer",
-            )
-        reply = (
-            f"I found {len(products)} {'option' if len(products) == 1 else 'options'} "
-            "with the lowest listed prices in this batch."
-        )
-        if len(products) == 1:
-            reply = f"The lowest listed price here is ${price_in_usd(products[0]):.2f}."
-        if len(products) < action.position:
-            reply += f" Only {len(products)} had a recorded USD price."
-    products = [{**row, "display_position": index} for index, row in enumerate(products, 1)]
-    state = shopping_state_for(record)
-    source = product_groups(latest)
-    task_id = source[0]["task_id"] if source else state.active_task_id
-    task = next((task for task in state.tasks if task.id == task_id), None)
-    if task:
-        shown = {row["product_id"] for row in products}
-        previous = {
-            row["product_id"]: row
-            for row in [*task.recently_shown, *task.shown]
-            if row["product_id"] not in shown
-        }
-        task.recently_shown = list(previous.values())[-RECENT_PRODUCT_LIMIT:]
-        task.shown = products
-        task.focused_positions = []
-        task.focused_product_ids = []
-        task.comparison_ids = []
-        state.active_task_id = task.id
-        state.displayed_task_ids = [task.id]
-        state.turns += 1
-    return shopping_response(
-        store,
-        db,
-        record,
-        body,
-        identity,
+    reply = (
+        decision_reply(selected, "price")
+        if all(price_in_usd(p) is not None for p in selected)
+        else "Here are the selected listings side by side. Some prices are unavailable."
+    )
+    return respond(
         reply,
-        action="recommend",
-        batch_operation=latest.get("batch_operation")
-        if action.kind == "repeat_batch_operation"
-        else action.kind,
-        products=products,
-        shopping_state=state if task else None,
+        action="compare",
+        products=selected,
+        sales_compared=marked,
+        sales_comparison_result=batch_id,
     )
 
 
-def make_shortlist(store, db, record, body, identity, selections):
-    if any(count < 1 for _, count in selections) or sum(n for _, n in selections) > MAX_TURN_ITEMS:
-        return shopping_response(
-            store, db, record, body, identity, "Choose up to 20 products for the shortlist."
-        )
-    groups = []
-    for group, count in selections:
-        # A count asks the assistant to choose. Skip known sold-out cards before
-        # pinning the products, then validate stock again when the shopper adds them.
-        available = [
-            item
-            for item in group["products"]
-            if not item.get("demo_inventory")
-            or any(
-                variant["quantity"] > 0 for variant in item["demo_inventory"].get("variants", [])
-            )
-        ]
-        if len(available) < count:
-            return shopping_response(
-                store,
-                db,
-                record,
-                body,
-                identity,
-                f"I found {len(available)} available options for {group['query']}. "
-                "Choose a smaller number or ask me to show more.",
-            )
-        products = [
-            {**row, "display_position": position}
-            for position, row in enumerate(available[:count], 1)
-        ]
-        groups.append(
-            {
-                "task_id": group["task_id"],
-                "query": group["query"],
-                "action": "recommend",
-                "reply": f"{count} shortlisted for {group['query']}.",
-                "products": products,
-                "search": group.get("search"),
-            }
-        )
-    products = [product for group in groups for product in group["products"]]
-    if len({item["product_id"] for item in products}) != len(products):
-        return shopping_response(
-            store,
-            db,
-            record,
-            body,
-            identity,
-            "One product appeared in more than one group. Name the distinct options you want to shortlist.",
-        )
-    breakdown = " and ".join(f"{len(group['products'])} for {group['query']}" for group in groups)
-    return shopping_response(
-        store,
-        db,
-        record,
-        body,
-        identity,
-        f"I shortlisted {breakdown}.",
-        action="multi",
-        products=products,
-        groups=groups,
-        sales_shortlist=True,
+def _explain_color(record, body, batch, respond):
+    groups = product_groups(batch)
+    if record.get("storefront_id") != "clothing" or len(groups) != 1:
+        return None
+    task = shopping_state_for(record).active()
+    color = task.filters.attributes.get("color") if task else None
+    rows = batch.get("products", [])
+    if not (
+        color
+        and rows
+        and groups[0]["task_id"] == task.id
+        and re.search(r"\b" + re.escape(color) + r"\b", body.message, re.I)
+        and product_keys(task.query, storefront_id="clothing")
+        & product_keys(body.message, storefront_id="clothing")
+        and (batch.get("search") or {})
+        .get("filters_applied", {})
+        .get("attributes", {})
+        .get("color")
+        == color
+    ):
+        return None
+    count = len(rows)
+    return respond(
+        f"I narrowed {task.query} to {color}. The current selection has {count} matching "
+        f"{'listing' if count == 1 else 'listings'} after applying your filters.",
+        action="details",
+        products=rows,
     )
-
-
-def find_and_compare(store, record, body, identity, action, search, handler):
-    cid = record["id"]
-    with store.connect() as db:
-        reset_id, _ = latest_saved(db, cid, "reset")
-        _, latest = latest_saved(db, cid, "catalog", reset_id or 0)
-        references = [
-            (group["task_id"], product)
-            for group in product_groups(latest)
-            if subject_key(group.get("query", "")) == subject_key(action.subject)
-            for index, product in enumerate(
-                displayed_products(group["products"], body.sales_result_sort), 1
-            )
-            if (product.get("display_position") or index) == action.position
-        ]
-        state = shopping_state_for(record)
-        task_id, reference = references[0] if len(references) == 1 else (None, None)
-        task = next((item for item in state.tasks if item.id == task_id), None)
-        if (
-            not task
-            or not any(product["product_id"] == reference["product_id"] for product in task.shown)
-            or price_in_usd(reference) is None
-        ):
-            return shopping_response(
-                store,
-                db,
-                record,
-                body,
-                identity,
-                "Which listing should I use as the price reference? Include its result group and option number.",
-            )
-
-    search_message = f"Find one cheaper option than {reference['product_id']} for task {task_id}"
-    plan = IntentPlan(
-        intent="cheaper", task_id=task_id, evidence=search_message, recommendation_requested=True
-    )
-    try:
-        next_state, result = handle_storefront_turn(
-            record["shopping_state"], plan, search_message, search, handler
-        )
-    except (CatalogError, psycopg.Error, OSError):
-        raise HTTPException(503, "The catalog is unavailable. Try again shortly.") from None
-    except IntentError:
-        raise HTTPException(
-            409, "The price reference changed. Choose it from the current results."
-        ) from None
-    candidates = [
-        product
-        for product in result.get("products", [])
-        if price_in_usd(product) is not None and price_in_usd(product) < price_in_usd(reference)
-    ]
-    if result["action"] == "recommend" and candidates:
-        products = [
-            {**product, "display_position": index}
-            for index, product in enumerate([candidates[0], reference], 1)
-        ]
-        result.update(
-            action="compare",
-            products=products,
-            reply=evidence_comparison(products, action.criterion, "save"),
-            sales_comparison_selection=True,
-        )
-    result.update(
-        preferences=preference_view(next_state), state_version=record["state_version"] + 1
-    )
-    response = {"conversation_id": cid, "reply": result["reply"], "commerce": result}
-    store.commit_commerce_turn(
-        cid, body.message, next_state, result, record["state_version"], identity, response
-    )
-    return response
 
 
 def sales_turn(store, database_url, owner, record, body, identity, search, handler):
@@ -355,125 +137,19 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     if not re.search(r"\b(?:size|color|colour|variant)\b", body.message, re.I):
                         return None
         record = owned_shop_chat(db, owner, cid, allowed_sections(store, db, owner))
+        respond = partial(shopping_response, store, db, record, body, identity)
         reset_id, _ = latest_saved(db, cid, "reset")
         latest_id, latest = latest_saved(db, cid, "catalog", reset_id or 0)
         shortlist_id, shortlist = latest_saved(db, cid, "shortlist", reset_id or 0)
-        if action.kind == "compare_marked":
-            if (
-                action.subject.startswith("i ")
-                and not last.get("awaiting_marks")
-                and not body.result_context
-            ):
-                return None
+        if action.kind in {"compare_marked", "explain_filter"}:
             batch_id, batch = latest_saved(db, cid, "batch", reset_id or 0)
-            context = body.result_context
-            marked = context.marked if context and context.turn_id == batch_id else []
-            by_id = {p["product_id"]: p for p in batch.get("products", [])}
-            if not (
-                2 <= len(marked) <= 5
-                and len(marked) == len(set(marked))
-                and set(marked) <= by_id.keys()
-            ):
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
-                    "I can’t see two current selections yet. Tick Compare on 2 to 5 results, or give me their option numbers."
-                    if not last.get("awaiting_marks")
-                    else "The checkmarks haven’t reached this chat. Which option numbers should I use?",
-                    awaiting_marks=True,
-                )
-            selected = [by_id[k] for k in marked]
-            if record.get("storefront_id") == "clothing" and garment_mismatch(
-                action.subject, selected
-            ):
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
-                    "The checked items don’t match what you described. Could you check the selections or give me the option numbers?",
-                    awaiting_marks=True,
-                )
-            if (
-                last.get("sales_compared") == marked
-                and last.get("sales_comparison_result") == batch_id
-                and action.subject.startswith("i ")
-            ):
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
-                    f"Yes, I can see the {len(marked)} items you marked. Which detail would you like to compare more closely?",
-                    action="answer",
-                    sales_compared=marked,
-                    sales_comparison_result=batch_id,
-                )
-            reply = (
-                decision_reply(selected, "price")
-                if all(price_in_usd(p) is not None for p in selected)
-                else "Here are the selected listings side by side. Some prices are unavailable."
-            )
-            return shopping_response(
-                store,
-                db,
-                record,
-                body,
-                identity,
-                reply,
-                action="compare",
-                products=selected,
-                sales_compared=marked,
-                sales_comparison_result=batch_id,
-            )
-        if action.kind == "explain_filter":
-            _, batch = latest_saved(db, cid, "batch", reset_id or 0)
-            groups = product_groups(batch)
-            if record.get("storefront_id") != "clothing" or len(groups) != 1:
-                return None
-            task = shopping_state_for(record).active()
-            color = task.filters.attributes.get("color") if task else None
-            rows = batch.get("products", [])
-            if not (
-                color
-                and rows
-                and groups[0]["task_id"] == task.id
-                and re.search(r"\b" + re.escape(color) + r"\b", body.message, re.I)
-                and product_keys(task.query, storefront_id="clothing")
-                & product_keys(body.message, storefront_id="clothing")
-                and (batch.get("search") or {})
-                .get("filters_applied", {})
-                .get("attributes", {})
-                .get("color")
-                == color
-            ):
-                return None
-            count = len(rows)
-            return shopping_response(
-                store,
-                db,
-                record,
-                body,
-                identity,
-                f"I narrowed {task.query} to {color}. The current selection has {count} matching "
-                f"{'listing' if count == 1 else 'listings'} after applying your filters.",
-                action="details",
-                products=rows,
-            )
+            if action.kind == "explain_filter":
+                return _explain_color(record, body, batch, respond)
+            return _compare_marked(action, record, body, last, batch_id, batch, respond)
         if action.kind == "acknowledge_unseen":
             if not latest.get("unseen_results"):
                 return None
-            return shopping_response(
-                store,
-                db,
-                record,
-                body,
-                identity,
+            return respond(
                 "Yes. You asked for options you haven’t seen in this chat. I left out the earlier products.",
                 action="answer",
             )
@@ -499,19 +175,12 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         criterion = action.criterion
 
         if action.kind == "cancel":
-            return shopping_response(
-                store, db, record, body, identity, "Okay, I canceled the pending cart request."
-            )
+            return respond("Okay, I canceled the pending cart request.")
         if action.kind == "variant":
             selection = body.cart_variants
             pending = last.get("sales_pending")
             if not pending or (selection and selection.turn_id != last_id):
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
+                return respond(
                     "That variant request is no longer active. Ask me to add the item again.",
                 )
             choices = (
@@ -521,12 +190,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             )
             required = {item["product"]["product_id"] for item in last["sales_variants"]}
             if set(choices) != required:
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
+                return respond(
                     "Choose a variant for each listed item.",
                     sales_variants=last["sales_variants"],
                     sales_pending=pending,
@@ -549,12 +213,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                 or (body.result_context and body.result_context.turn_id != result_id)
                 or last.get("action") not in {"recommend", "multi", "compare"}
             ):
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
+                return respond(
                     "I can’t match that count to an active list. Please select the items or give their option numbers. Your cart hasn’t changed.",
                 )
             choices, compared = {}, []
@@ -562,12 +221,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             if selections := shortlisted_groups(latest, action.counts):
                 return make_shortlist(store, db, record, body, identity, selections)
             if action.subject == "shortlist" or action.subject.startswith("narrow"):
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
+                return respond(
                     "Which products should I shortlist? Use the names of the groups shown in your results.",
                 )
             return None
@@ -585,12 +239,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     return None
                 chosen = single_selection(products, action.subject, focus=focus)
                 if len(chosen) != 1:
-                    return shopping_response(
-                        store,
-                        db,
-                        record,
-                        body,
-                        identity,
+                    return respond(
                         "Which option should I save? Use its number or exact listing name.",
                         action="compare",
                         products=last["products"],
@@ -599,12 +248,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             if not result_id:
                 if action.kind in {"compare", "add"} and not explicit:
                     return None
-                return shopping_response(
-                    store,
-                    db,
-                    record,
-                    body,
-                    identity,
+                return respond(
                     "Which products should I use? Show me the results or give me their names.",
                 )
             if action.kind == "save_compared":
@@ -632,12 +276,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         prompt = "There’s one option in these results. Ask me to look for another within your budget."
                     else:
                         prompt = "Which options should I compare? If option numbers repeat, include the product group."
-                    return shopping_response(
-                        store,
-                        db,
-                        record,
-                        body,
-                        identity,
+                    return respond(
                         prompt,
                     )
                 compared = [item["product_id"] for item in selected]
@@ -647,12 +286,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     "sales_comparison_result": result_id,
                 }
                 if action.kind == "compare":
-                    return shopping_response(
-                        store,
-                        db,
-                        record,
-                        body,
-                        identity,
+                    return respond(
                         decision_reply(selected, criterion)
                         if criterion in {"price", "rating"}
                         else evidence_comparison(selected, criterion),
@@ -660,12 +294,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         **comparison,
                     )
                 if criterion not in {"price", "rating"}:
-                    return shopping_response(
-                        store,
-                        db,
-                        record,
-                        body,
-                        identity,
+                    return respond(
                         evidence_comparison(selected, action.criterion, operation),
                         action="compare",
                         sales_comparison_selection=operation == "save",
@@ -680,12 +309,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         if winners
                         else "I need a listed rating for both options to pick a winner."
                     )
-                    return shopping_response(
-                        store,
-                        db,
-                        record,
-                        body,
-                        identity,
+                    return respond(
                         decision_reply(selected, criterion)
                         + f"\n{problem} Which option should I use?",
                         action="compare",
@@ -709,12 +333,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                     else None
                 )
                 if expected is not None and len(ids) != expected:
-                    return shopping_response(
-                        store,
-                        db,
-                        record,
-                        body,
-                        identity,
+                    return respond(
                         f"The referenced list has {len(ids)} products. Which {expected} should I add?",
                     )
                 compared = []
@@ -737,12 +356,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         action.subject,
                     )
                     if price_choice or size or len(selected) > 1 or ordinal:
-                        return shopping_response(
-                            store,
-                            db,
-                            record,
-                            body,
-                            identity,
+                        return respond(
                             "Which option should I add? Give me its name or compare the options first.",
                         )
                     return None

@@ -78,3 +78,29 @@ def test_live_redis_bounds_and_ttl_without_touching_other_keys():
         if keys:
             cache.client.delete(*keys)
         cache.close()
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "search_goals.py",
+        "search_evidence.py",
+        "catalog_fields.py",
+        "catalog_content.py",
+        "demo_inventory.py",
+    ],
+)
+def test_retrieval_helper_changes_invalidate_cached_cards(monkeypatch, module):
+    from pathlib import Path
+
+    from app.search_cache import code_signature
+
+    baseline = code_signature()
+    original = Path.read_bytes
+
+    def changed(path):
+        source = original(path)
+        return source + b"\n# change" if path.name == module else source
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    assert code_signature() != baseline

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from app.catalog import CatalogError
 from app.commerce_errors import IntentError, PreferenceConflict, ScopeConflict
 from app.commerce_goals import snow_results_correction
-from app.commerce_intent import filter_edit_plan
+from app.commerce_intent_rules import filter_edit_plan
 from app.commerce_models import IntentPlan, ShoppingState
 from app.commerce_refinements import explicit_budget
 from app.commerce_requests import multi_requests

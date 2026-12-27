@@ -109,7 +109,7 @@ def test_portal_shop_persists_and_validates_account_cart(portal, monkeypatch):
 def test_cart_chat_pins_results_and_recalls_previous_chat_actions(portal, monkeypatch):
     from app.commerce_models import ShoppingState
 
-    client, store, service, _ = portal
+    client, store, _, _ = portal
     _, alice = make_tester(portal)
     _, bob = make_tester(portal, "bob")
     first = conversation(client, alice).json()["id"]

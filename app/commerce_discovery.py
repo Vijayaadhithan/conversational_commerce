@@ -2,8 +2,8 @@
 
 import re
 
+from app.commerce_concerns import SKIN_CONCERN, SKIN_PROFILE
 from app.commerce_models import ShoppingState
-from app.commerce_preferences import SKIN_CONCERN, SKIN_PROFILE
 from app.search_normalization import display_goal
 
 

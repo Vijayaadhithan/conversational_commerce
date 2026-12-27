@@ -3,19 +3,20 @@
 import re
 
 from app.commerce_browsing import continue_browsing
+from app.commerce_concerns import (
+    SKIN_CONCERN,
+    preserve_literal_preferences,
+    preserve_unextracted_concerns,
+)
 from app.commerce_discovery import question, wants_recommendations
 from app.commerce_errors import IntentError
 from app.commerce_feedback import recover_reaction
 from app.commerce_goals import semantic_product_family
-from app.commerce_intent import direct_plan, fill_explicit_goal, short_product_goal
+from app.commerce_intent import direct_plan
+from app.commerce_intent_rules import fill_explicit_goal, short_product_goal
 from app.commerce_models import (
     ACTIVE_TASK_LIMIT,
     ShoppingState,
-)
-from app.commerce_preferences import (
-    SKIN_CONCERN,
-    preserve_literal_preferences,
-    preserve_unextracted_concerns,
 )
 from app.commerce_refinements import linked
 from app.commerce_task_history import make_search_room, task_limit_reply
@@ -240,12 +241,16 @@ def select_task(state, plan, message):
             for change in plan.changes
             if change.field == "query" and isinstance(change.value, str)
         ]
-        if not state.active().query and not goals:
-            plan.intent = "refine"
-        elif (
-            goals
-            and normalized(goals[0].value) == normalized(state.active().query)
-            and not re.search(r"new|another|also|now|instead|different|switch", normalized(message))
+        if (
+            not state.active().query
+            and not goals
+            or (
+                goals
+                and normalized(goals[0].value) == normalized(state.active().query)
+                and not re.search(
+                    r"new|another|also|now|instead|different|switch", normalized(message)
+                )
+            )
         ):
             plan.intent = "refine"
     if not state.active() or plan.intent == "new_task":

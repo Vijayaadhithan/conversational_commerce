@@ -1,0 +1,184 @@
+"""Resolve deterministic commands and accepted offers before calling the planner."""
+
+import re
+from dataclasses import dataclass
+
+from app.commerce_brief import literal_brief
+from app.commerce_dialogue import prepare_dialogue
+from app.commerce_goals import DROP_MOISTURIZING, TOP_RATED_CLOTHING
+from app.commerce_intent_rules import filter_edit_plan, fresh_search_request
+from app.commerce_literal_search import focused_catalog_request
+from app.commerce_models import (
+    Change,
+    IntentPlan,
+    ShoppingState,
+)
+from app.commerce_shared_refinement import scoped_attributes, shared_refinement_plan
+from app.commerce_text import unseen_products_requested
+from app.shopping_context import resolve_request
+from app.shopping_requests import Request
+
+
+@dataclass(frozen=True)
+class PreparedTurn:
+    state: ShoppingState
+    dialogue: list
+    message: str
+    original_message: str | None
+    command: tuple | None
+    direct_reply: dict | None
+    resolved: Request | None
+    plan: IntentPlan | None
+    restart: bool
+    unseen: bool
+    unseen_stock: bool
+
+
+def prepare_turn(
+    record, state, dialogue, message, *, original_message, validated_plan, service_turn, fast_path
+):
+    """Preserve the original utterance for storage when a command expands into a search."""
+    command = direct_reply = resolved = None
+    if state.storefront_id and not (validated_plan or service_turn):
+        command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
+        if not (direct_reply or validated_plan) and fast_path:
+            validated_plan = literal_brief(state, message)
+        if not direct_reply and scoped_attributes(state, message):
+            validated_plan = shared_refinement_plan(state, message)
+        elif (
+            not direct_reply
+            and not validated_plan
+            and (
+                not state.browsing_paused
+                or re.search(
+                    r"\b(?:show|find|give|want|need|looking for|recommend|browse|search|do you have)\b",
+                    message,
+                    re.I,
+                )
+            )
+        ):
+            resolved = resolve_request(state, message)
+            if resolved:
+                validated_plan = resolved.plan(state, message)
+
+    if state.active() and not (validated_plan or direct_reply or service_turn):
+        pairing = state.active().sources.pop("pairing_offer", None)
+        if (
+            pairing
+            and dialogue
+            and dialogue[-1]["content"] == state.pending_question
+            and re.fullmatch(r"\s*(?:yes(?: please)?|sure|okay|ok|go ahead)[!.\s]*", message, re.I)
+        ):
+            original_message = message
+            message = "Show me " + pairing["value"]
+            validated_plan = IntentPlan(
+                intent="new_task",
+                scope="shopping",
+                evidence=message,
+                recommendation_requested=True,
+                changes=[Change(field="query", value=pairing["value"], evidence=pairing["value"])],
+            )
+            resolved = None
+    accepted = re.fullmatch(
+        r"\s*(?:yes(?:[, ]+please)?|sure|okay|ok|go ahead)[.!?\s]*", message, re.I
+    )
+    offer = dialogue[-1].get("offered_filter_removal") if dialogue else None
+    if (
+        offer
+        and not validated_plan
+        and state.active()
+        and offer["task_id"] == state.active_task_id
+        and accepted
+    ):
+        edit = f"For task {state.active_task_id}, remove {offer['field']}"
+        if validated_plan := filter_edit_plan(edit):
+            original_message = original_message or message
+            message = edit
+    if (
+        state.storefront_id == "clothing"
+        and state.active()
+        and dialogue
+        and dialogue[-1]["content"].rstrip().endswith(DROP_MOISTURIZING)
+        and accepted
+    ):
+        benefit = next(
+            (
+                need.value
+                for need in state.active().needs
+                if re.fullmatch(r"moisturi[sz]ing(?: benefits?)?", need.value, re.I)
+            ),
+            None,
+        )
+        if benefit:
+            original_message = original_message or message
+            message = f"Remove the concern about {benefit}"
+            validated_plan = IntentPlan(
+                intent="refine",
+                evidence=message,
+                recommendation_requested=True,
+                changes=[Change(field="need", value=None, evidence=message)],
+            )
+    unseen = bool(state.storefront_id and unseen_products_requested(message))
+    unseen_stock = unseen and bool(re.search(r"\bfresh stocks?\b", message, re.I))
+    if (
+        state.storefront_id == "clothing"
+        and len(dialogue) >= 2
+        and dialogue[-1].get("action") == "handoff"
+        and re.match(r"\s*(?:no|instead|what about)\b", message, re.I)
+        and re.search(r"\b(?:in|from) (?:the )?clothing\b", message, re.I)
+        and (
+            benefit := re.search(
+                r"\bmoisturi[sz]ing(?: benefits?)?\b", dialogue[-2]["content"], re.I
+            )
+        )
+    ):
+        original_message = original_message or message
+        message = "Show me new clothing options with " + benefit.group()
+        validated_plan = IntentPlan(
+            intent="new_task",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[
+                Change(field="query", value="clothing", evidence="clothing"),
+                Change(field="need", value=benefit.group(), evidence=benefit.group()),
+            ],
+        )
+    if state.storefront_id == "clothing" and re.fullmatch(
+        r"\s*(?:(?:leave it|never mind)[.!?,\s]+)?(?:just )?"
+        r"(?:show|give)(?: me)? the best (?:things|items|products|options)"
+        r"(?: you (?:do )?have)? in (?:the|your) store[.!?\s]*",
+        message,
+        re.I,
+    ):
+        original_message = original_message or message
+        message = TOP_RATED_CLOTHING
+        validated_plan = IntentPlan(
+            intent="new_task",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[Change(field="query", value="clothing", evidence="clothing")],
+        )
+    restart = fresh_search_request(message) if state.storefront_id else None
+    if restart:
+        original_message = original_message or message
+        message = restart
+        state = ShoppingState(storefront_id=state.storefront_id, turns=state.turns)
+        dialogue = []
+    elif not validated_plan and (focused := focused_catalog_request(state, message)):
+        original_message = original_message or message
+        message = focused
+    return PreparedTurn(
+        state=state,
+        dialogue=dialogue,
+        message=message,
+        original_message=original_message,
+        command=command,
+        direct_reply=direct_reply,
+        resolved=resolved,
+        plan=validated_plan,
+        restart=bool(restart),
+        unseen=unseen,
+        unseen_stock=unseen_stock,
+    )

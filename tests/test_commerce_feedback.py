@@ -380,12 +380,12 @@ def test_same_style_cheaper_uses_batch_or_focused_price_without_model_guessing(w
     price = min(Decimal(row["price"]["amount"]) for row in state.active().shown)
     proposal = direct_plan(wording)
     assert proposal.intent == "similar" and proposal.cheaper_than_reference
-    state, result = handle_turn(state.model_dump(), proposal, wording, search.search)
+    state, _ = handle_turn(state.model_dump(), proposal, wording, search.search)
     assert len(search.calls) == 2
     assert search.calls[-1].filters.max_price == price - Decimal("0.01")
     assert state.active().filters.attributes == filters["attributes"]
     state, search = seeded()
     state, _ = turn(state, search, "details about the third", "details")
     price = Decimal(state.active().shown[2]["price"]["amount"])
-    _, result = handle_turn(state.model_dump(), direct_plan(wording), wording, search.search)
+    handle_turn(state.model_dump(), direct_plan(wording), wording, search.search)
     assert len(search.calls) == 2 and search.calls[-1].filters.max_price == price - Decimal("0.01")

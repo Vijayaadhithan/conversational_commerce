@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app.config import Settings
-from app.sales_journey import department
+from app.outfit_selection import department
 from app.storefronts import STOREFRONTS
 from scripts.evaluation_client import evaluation_client
 

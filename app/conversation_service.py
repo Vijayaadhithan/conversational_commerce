@@ -21,8 +21,9 @@ from app.commerce_storefront import TurnHandler
 from app.config import Settings
 from app.demo_orders import demo_turn
 from app.inference_usage import aggregate_usage
-from app.sales_advice import ADVICE, advice_turn, guidance
+from app.sales_advice import ADVICE, advice_turn
 from app.sales_assistant import sales_turn
+from app.sales_guidance import guidance
 from app.sales_journey import shopping_bundle
 from app.sales_requests import SalesMessage
 from app.sales_results import latest_saved

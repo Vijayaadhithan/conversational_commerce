@@ -10,14 +10,12 @@ from app.catalog import strict_json
 from app.commerce_errors import InvalidShoppingIntent
 from app.commerce_goals import snow_results_correction
 from app.commerce_inspection import followup_plan
-from app.commerce_intent import (
+from app.commerce_intent import direct_plan, preserve_literal_metal_goal, style_refinement_plan
+from app.commerce_intent_rules import (
     budget_refinement_plan,
-    direct_plan,
     displayed_choice_plan,
-    preserve_literal_metal_goal,
     product_evaluation_plan,
     recipient_plan,
-    style_refinement_plan,
 )
 from app.commerce_literal_search import (
     explicit_catalog_filter_plan,

@@ -16,9 +16,10 @@ from app.commerce_answer_context import (
     validate_answer,
     writing_prompt,
 )
+from app.commerce_cards import recommendation_highlights
 from app.commerce_google import DECISION_MODEL, FLASH_LITE_MODEL, decisions, flash_lite_answer
 from app.commerce_performance import StageTimer
-from app.commerce_replies import recommendation_highlights, recommendation_reply
+from app.commerce_replies import recommendation_reply
 from app.commerce_text import normalized
 from app.request_runtime import remaining_timeout
 from app.text_budget import byte_size, clip

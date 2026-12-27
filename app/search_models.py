@@ -16,6 +16,14 @@ from pydantic import (
 from app.storefronts import StorefrontID
 
 MAX_SEARCH_RESULTS = 20
+SEARCH_PHASES = (
+    "eligibility_seconds",
+    "embedding_seconds",
+    "branches_seconds",
+    "hydration_seconds",
+    "reranking_seconds",
+    "postprocess_seconds",
+)
 MAX_EXCLUDED_BRANDS = 100
 MAX_EXCLUDED_PRODUCTS = 5000
 

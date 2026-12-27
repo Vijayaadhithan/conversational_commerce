@@ -201,7 +201,7 @@ def test_each_product_enforces_its_own_attributes():
         )
     )
     search = Search()
-    state, result = handle_turn({}, proposal, message, search.search)
+    _, result = handle_turn({}, proposal, message, search.search)
     assert result["action"] == "multi"
     assert search.calls[0].filters.attributes == {"fragrance_free": True}
     assert search.calls[0].filters.brand is None
@@ -309,7 +309,7 @@ def test_return_to_short_product_name_preserves_specific_goal_and_budget():
     proposal = IntentPlan.model_validate(
         plan("switch_task", message, change("query", "lipstick", "lipstick"), task_id=1)
     )
-    state, result = handle_turn(saved.model_dump(), proposal, message, Search().search)
+    state, _ = handle_turn(saved.model_dump(), proposal, message, Search().search)
     assert state.active_task_id == 1 and len(state.tasks) == 2
     assert state.active().query == "red lipstick" and state.active().filters.max_price == Decimal(
         "18"

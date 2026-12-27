@@ -170,7 +170,7 @@ def memory_turn(store, url, record, body, identity):
                 if wanted:
                     break
         if len(candidates) == 1:
-            pid, (goal, row) = next(iter(candidates.items()))
+            goal, row = next(iter(candidates.values()))
             record["anchor"] = row
             return "Show me " + goal
         if len(candidates) > 1:

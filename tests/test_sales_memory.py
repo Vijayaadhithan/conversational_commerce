@@ -14,7 +14,7 @@ from app.search_models import ProductSearchRequest
 
 @pytest.fixture
 def choices(portal, monkeypatch):
-    client, store, *_ = portal
+    client = portal[0]
     uid, user = make_tester(portal, grants=["clothing", "footwear"])
     products = {}
     calls = []
@@ -147,7 +147,7 @@ def test_work_discovery(choices):
 
 
 def test_cross_chat_and_account_isolation(choices, portal):
-    chat, change, calls, uid = choices
+    chat, change, _, uid = choices
     send = chat()
     change(3, "save")
     assert not send("show my shopping memory")["memory_enabled"]
@@ -186,7 +186,7 @@ def test_cross_chat_and_account_isolation(choices, portal):
 
 
 def test_purchase_recall_and_cancellation(choices, portal):
-    chat, change, calls, uid = choices
+    chat, change, _, _ = choices
     send = chat()
     send("enable shopping memory")
     change(2, "add")
@@ -200,7 +200,7 @@ def test_purchase_recall_and_cancellation(choices, portal):
 
 
 def test_save_unsave_expiry_and_gifts(choices, portal):
-    chat, change, calls, uid = choices
+    chat, change, _, uid = choices
     send = chat()
     send("enable shopping memory")
     change(2, "save")

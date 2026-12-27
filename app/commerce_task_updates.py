@@ -3,18 +3,12 @@
 import re
 
 from app.commerce_browsing import reconcile_concerns
+from app.commerce_concerns import SKIN_CONCERN, SKIN_PROFILE, vague_preference
 from app.commerce_discovery import question, wants_recommendations
 from app.commerce_errors import PreferenceConflict
 from app.commerce_goals import TOP_RATED_CLOTHING
-from app.commerce_models import (
-    Change,
-)
-from app.commerce_preferences import (
-    SKIN_CONCERN,
-    SKIN_PROFILE,
-    apply_changes,
-    vague_preference,
-)
+from app.commerce_models import Change
+from app.commerce_preferences import apply_changes
 from app.commerce_ratings import rating_requirements
 from app.commerce_text import (
     FOREIGN_CURRENCY,

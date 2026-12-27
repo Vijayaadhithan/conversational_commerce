@@ -95,7 +95,7 @@ def main():
                     if group.get("products") and commerce["action"] not in {"compare", "details"}:
                         assert group["search"]["reranking"]["applied"]
                 print(f"Passed execution: {message} -> {commerce['action']}", flush=True)
-                return commerce, events
+                return commerce
 
             if args.case in {"all", "scope"}:
                 cid = create("beauty")
@@ -106,46 +106,44 @@ def main():
                     "blue triangle banana",
                 ]:
                     before = preferences(cid)
-                    value, _ = send(cid, message, "beauty")
+                    value = send(cid, message, "beauty")
                     assert value.get("policy_redirect") and not value["products"], message
                     assert preferences(cid) == before
-                greeting, _ = send(cid, "hello", "beauty")
+                greeting = send(cid, "hello", "beauty")
                 assert greeting["action"] == "smalltalk"
-                value, _ = send(cid, "hair fall need a shampoo and dandruf under 30$", "beauty")
+                value = send(cid, "hair fall need a shampoo and dandruf under 30$", "beauty")
                 assert value["products"] and len(value["preferences"]["tasks"]) == 1
                 need = value["preferences"]["tasks"][0]["need"].lower()
                 assert "hair fall" in need and ("dandruf" in need or "dandruff" in need)
 
             if args.case in {"all", "handoff"}:
                 source = create("beauty")
-                value, _ = send(source, "Recommend moisturizer under $30", "beauty")
+                value = send(source, "Recommend moisturizer under $30", "beauty")
                 assert value["products"]
                 before = preferences(source)
-                value, _ = send(
-                    source, "Recommend a cotton shirt for adult men under $40", "beauty"
-                )
+                value = send(source, "Recommend a cotton shirt for adult men under $40", "beauty")
                 assert value["action"] == "handoff" and preferences(source) == before
                 target = value["handoff"]["targets"][0]
                 assert target["storefront_id"] == "clothing"
                 destination = create("clothing")
-                value, _ = send(destination, target["message"], "clothing")
+                value = send(destination, target["message"], "clothing")
                 assert value["products"] and preferences(source) == before
                 for scope, message in [
                     ("fashion", "Recommend a silver necklace under $50"),
                     ("footwear", "Recommend running shoes for adult women under $150"),
                 ]:
-                    value, _ = send(create(scope), message, scope)
+                    value = send(create(scope), message, scope)
                     assert value["action"] == "recommend" and value["products"]
 
             if args.case in {"all", "multiple"}:
                 cid = create()
-                value, _ = send(cid, "Recommend shampoo under $15 and moisturizer under $25")
+                value = send(cid, "Recommend shampoo under $15 and moisturizer under $25")
                 assert value["action"] == "multi" and len(value["groups"]) == 2
                 before = {
                     task["query"]: task["filters"]["max_price"]
                     for task in preferences(cid)["tasks"]
                 }
-                value, _ = send(cid, "Shampoo under $10 instead")
+                value = send(cid, "Shampoo under $10 instead")
                 after = {
                     task["query"]: task["filters"]["max_price"]
                     for task in preferences(cid)["tasks"]
@@ -156,19 +154,19 @@ def main():
 
             if args.case in {"all", "stream"}:
                 cid = create("beauty")
-                value, events = send(
+                value = send(
                     cid, "Recommend moisturizer for dry skin under $30", "beauty", streaming=True
                 )
                 assert value["products"] and value["reply"]
                 assert all(row["why_recommended"] for row in value["products"])
                 ids = [row["product_id"] for row in value["products"]]
-                compared, _ = send(cid, "Compare the first two", "beauty")
+                compared = send(cid, "Compare the first two", "beauty")
                 assert [row["product_id"] for row in compared["products"]] == ids[:2]
-                more, _ = send(cid, "More options", "beauty")
+                more = send(cid, "More options", "beauty")
                 assert more["products"] and set(ids).isdisjoint(
                     row["product_id"] for row in more["products"]
                 )
-                empty, _ = send(cid, "Moisturizer under $0.01", "beauty")
+                empty = send(cid, "Moisturizer under $0.01", "beauty")
                 assert not empty["products"] and empty["action"] == "recommend"
                 assert len(client.get(f"/conversations/{cid}/messages").json()["messages"]) == 8
     report["passed"] = True

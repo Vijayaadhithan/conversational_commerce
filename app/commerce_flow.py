@@ -6,7 +6,7 @@ from app.commerce_discovery import question
 from app.commerce_errors import IntentError, PreferenceConflict
 from app.commerce_feedback import named_product_ids, products_by_id
 from app.commerce_goals import snow_results_correction
-from app.commerce_intent import archive_task_number, filter_edit_plan, return_task_name
+from app.commerce_intent_rules import archive_task_number, filter_edit_plan, return_task_name
 from app.commerce_models import ACTIVE_TASK_LIMIT, IntentPlan, PendingSearch, ShoppingState
 from app.commerce_recommendations import recommend_or_inspect
 from app.commerce_refinements import linked

@@ -11,15 +11,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.catalog_pdp import build_pdp_profile
-from scripts.curate_balanced_catalog import (
-    ASIN_RE,
-    GLOBAL_JUNK,
-    build_v1_record,
-    extract_images,
-    file_fingerprint,
-    parse_price,
-)
-from scripts.enrich_full_ecommerce import extract_extended_attributes
+from app.enrichment_pipeline import fingerprint
+from scripts.catalog_attributes import extract_extended_attributes
+from scripts.catalog_classification import GLOBAL_JUNK
+from scripts.catalog_records import ASIN_RE, build_v1_record, extract_images, parse_price
 
 QUOTAS = {"baby_socks": 50, "socks": 100, "handkerchiefs": 30}
 
@@ -111,11 +106,11 @@ def expand(source, archive, target):
     path = source / json.loads((source / "current.json").read_text())["manifest"]
     manifest = json.loads(path.read_text())
     origin = next(item for item in manifest["sources"] if item["name"] == "Amazon_Fashion")
-    if file_fingerprint(archive)["sha256"] != origin["sha256"]:
+    if fingerprint(archive)["sha256"] != origin["sha256"]:
         raise ValueError("Archive differs from the selected catalog source")
     files = ["subset.jsonl", "pdp_profiles.jsonl", "raw_selected.jsonl"]
     for name in files[:2]:
-        if file_fingerprint(path.parent / name) != manifest["outputs"][name]:
+        if fingerprint(path.parent / name) != manifest["outputs"][name]:
             raise ValueError("Parent catalog checksum mismatch")
     with (path.parent / files[0]).open() as f:
         existing = {json.loads(line)["product_id"] for line in f}
@@ -147,7 +142,7 @@ def expand(source, archive, target):
                 raise ValueError("Parent data mismatch")
             for row in rows:
                 dst.write((json.dumps(row[index], ensure_ascii=False) + "\n").encode())
-        manifest["outputs"][name] = file_fingerprint(out / name)
+        manifest["outputs"][name] = fingerprint(out / name)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     with (target / "current.json").open("x") as f:
         json.dump({"run_id": run, "manifest": f"runs/{run}/manifest.json"}, f)

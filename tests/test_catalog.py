@@ -43,7 +43,7 @@ def test_reject_invalid_or_ineligible_rows(tmp_path, change):
 
 
 def test_invalid_unicode_rejected(tmp_path):
-    root, run, manifest = make_source(tmp_path)
+    root, run, _ = make_source(tmp_path)
     (run / "subset.jsonl").write_bytes(b'{"title":"\\ud800"}\n')
     with pytest.raises(catalog.CatalogError):
         with catalog.validated_source(root):
@@ -174,7 +174,7 @@ def test_failure_after_insertion_rolls_back_new_snapshot(pg, tmp_path, monkeypat
 
 
 def test_file_mutation_during_import_rolls_back(pg, tmp_path):
-    root, run, manifest = make_source(tmp_path)
+    root, run, _ = make_source(tmp_path)
     with catalog.validated_source(root) as source:
         path = run / "subset.jsonl"
         path.write_bytes(path.read_bytes().replace(b"12.30", b"13.30"))

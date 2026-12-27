@@ -5,11 +5,13 @@ line-length = 100
 extend-exclude = ["data", "models", "local_notes"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "B007", "RUF100"]
+select = ["E4", "E7", "E9", "F", "I", "B007", "RUF100", "RUF059", "SIM114", "ARG001"]
 
 [tool.ruff.lint.per-file-ignores]
 # CLI entry points add the repository root before importing application modules.
 "scripts/*.py" = ["E402"]
+# Pytest injects fixtures by argument name, including setup-only dependencies.
+"tests/*.py" = ["ARG001"]
 
 [tool.ruff.format]
 quote-style = "double"

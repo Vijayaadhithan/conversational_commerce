@@ -43,7 +43,7 @@ def _unique_object(pairs):
     return result
 
 
-def _invalid_number(value):
+def _invalid_number(_value):
     raise CatalogError("Non-finite JSON number")
 
 

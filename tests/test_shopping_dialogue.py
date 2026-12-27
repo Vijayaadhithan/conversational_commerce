@@ -320,7 +320,7 @@ def test_context_across_shopper_corrections(shop):
 
 
 def test_scent_requires_evidence_and_confirmation(shop, monkeypatch):
-    new, _, _, calls, portal = shop
+    _, _, _, calls, portal = shop
     client, _, _, _ = portal
     _, user = make_tester(portal, name="scent", grants=["beauty"])
     cid = conversation(client, user, "beauty").json()["id"]

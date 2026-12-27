@@ -6,8 +6,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from app.commerce_cards import concise_reasons
 from app.commerce_inspection import comparison_fallback
-from app.commerce_replies import concise_reasons
 
 
 class AnswerSentence(BaseModel):

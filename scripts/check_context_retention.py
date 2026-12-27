@@ -12,18 +12,11 @@ from pathlib import Path
 
 from app.config import Settings
 from app.storefronts import STOREFRONTS, category_allowed
-from scripts.evaluation_client import evaluation_client
+from scripts.evaluation_client import evaluation_client, start_shopping
 
 
 def check(client):
     checks = 0
-
-    def session(section):
-        response = client.post(
-            "/conversations", json={"mode": "commerce", "storefront_id": section}
-        )
-        response.raise_for_status()
-        return response.json()["id"]
 
     def turn(cid, text, goal, maximum, *, include=None, exclude=None, audience=None, attr=None):
         nonlocal checks
@@ -60,7 +53,7 @@ def check(client):
             assert Decimal(str(product["price"]["amount"])) <= Decimal(maximum), text
         checks += 1
 
-    cid = session("clothing")
+    cid = start_shopping(client, "clothing")
     turn(cid, "show me newborn clothing under $40", "clothing", "39.99", audience="newborn")
     turn(
         cid,
@@ -81,7 +74,7 @@ def check(client):
     turn(cid, "drop the grips filter", "socks", "39.99", audience="newborn")
     turn(cid, "anything except hoodies under $50", "clothing", "49.99", exclude=["hoodies"])
 
-    cid = session("footwear")
+    cid = start_shopping(client, "footwear")
     turn(cid, "boots with side zippers under $80", "boots", "79.99", include=[["side zippers"]])
     turn(cid, "without laces", "boots", "79.99", include=[["side zippers"]], exclude=["laces"])
     turn(
@@ -103,7 +96,7 @@ def check(client):
         attr={"color": "black"},
     )
 
-    cid = session("footwear")
+    cid = start_shopping(client, "footwear")
     turn(cid, "boots with zippers under $70", "boots", "69.99", include=[["zippers"]])
     turn(
         cid,
@@ -121,7 +114,7 @@ def check(client):
     )
     turn(cid, "How about a pair of sandals at the same budget?", "sandals", "69.99")
 
-    cid = session("fashion")
+    cid = start_shopping(client, "fashion")
     turn(cid, "backpacks with pockets under $65", "backpacks", "64.99", include=[["pockets"]])
     turn(
         cid,
@@ -132,7 +125,7 @@ def check(client):
     )
     turn(cid, "wallets, same budget", "wallets", "64.99")
 
-    cid = session("beauty")
+    cid = start_shopping(client, "beauty")
     turn(cid, "moisturizers with a pump under $30", "moisturizers", "29.99", include=[["pump"]])
     turn(cid, "without glitter", "moisturizers", "29.99", include=[["pump"]], exclude=["glitter"])
     turn(cid, "shampoo, same budget", "shampoo", "29.99")

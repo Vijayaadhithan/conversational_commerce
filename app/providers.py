@@ -73,6 +73,21 @@ def llm_client_options(settings):
     }
 
 
+def hosted_options(provider: str) -> dict:
+    """Apply the same provider constraints to streaming and buffered requests."""
+    if provider == "openrouter":
+        return {
+            "provider": {
+                "data_collection": "deny",
+                "require_parameters": True,
+                "allow_fallbacks": False,
+            }
+        }
+    if provider == "nvidia":
+        return {"chat_template_kwargs": {"enable_thinking": False}}
+    return {}
+
+
 async def hosted_chat(client, settings, payload):
     messages = list(payload["messages"])
     model = payload.get("model", settings.model)
@@ -95,14 +110,7 @@ async def hosted_chat(client, settings, payload):
             },
         )
         body["response_format"] = {"type": "json_object"}
-    if settings.provider == "openrouter":
-        body["provider"] = {
-            "data_collection": "deny",
-            "require_parameters": True,
-            "allow_fallbacks": False,
-        }
-    if settings.provider == "nvidia":
-        body["chat_template_kwargs"] = {"enable_thinking": False}
+    body.update(hosted_options(settings.provider))
     breaker = circuit()
     if breaker:
         breaker.enter(settings.provider)

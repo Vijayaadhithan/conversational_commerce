@@ -1,4 +1,429 @@
-# Deployment and operations
+# Engineering handbook
+
+[Getting started](../README.md) · [Module map](../README.md#module-map) · [Deployment workflow](../AGENTS.md)
+
+| Area | Sections |
+| --- | --- |
+| Runtime | [Storage](#storage-and-request-processing) · [Conversations](#conversation-contracts) · [Storefronts](#storefront-isolation) · [Demo orders](#guided-shopping-and-demo-orders) · [Memory](#sales-guidance-and-shopping-memory) |
+| Catalog | [Retrieval](#search-and-reranking) · [Cache](#embedding-lifecycle-and-cache) · [Import](#catalog-import-and-enrichment) · [Index builds](#build-refresh-and-resume-embeddings) |
+| Integration | [Merchant API](#merchant-feed-and-cart-api) · [Local frontend](#local-frontend) · [HTTPS](#https-and-frontend) |
+| Operations | [Deployment](#docker-deployment) · [Providers](#model-providers) · [Access](#access-control) · [Retries](#retry-contract) · [Monitoring](#limits-usage-and-monitoring) |
+| Maintenance | [Recovery](#recovery) · [Retention](#retention-policy) · [Inventory repair](#guided-demo-and-inventory-correction) · [Evaluation](#conversation-evaluation) · [Release checks](#release-checks-and-limits) |
+
+## Storage and request processing
+
+`app/main.py` composes routes, services, provider clients and admission controls.
+Routes validate input and access; services own shopping policy and atomic persistence.
+Run one worker per conversation SQLite database.
+
+| Store | Responsibility |
+| --- | --- |
+| SQLite | Accounts, sessions, conversations, preferences, retry records and usage accounting |
+| PostgreSQL | Authoritative catalog snapshots, hard filters and search-generation metadata |
+| Parquet | Checksummed embedding batches, written with DuckDB and retained for recovery |
+| Qdrant | Online dense and BM25 retrieval |
+| Redis | Optional bounded search cache; failure leaves search available |
+
+The balanced catalog workflow selects products from four archives and writes
+the subset and product profiles to `data/ecommerce_full`. The separate ETL
+repository can also publish normalized Parquet and JSONL snapshots.
+Keep PostgreSQL metadata and embedding files together for model-free Qdrant recovery.
+
+## Conversation contracts
+
+Create a commerce conversation, then submit messages to its `/messages` route.
+Ownership applies to history, preferences, deletion and retries; administrators do
+not bypass it. Unknown and foreign IDs both return 404. Messages are limited to
+4,000 UTF-8 bytes. Saved history uses `after`/`limit` pagination.
+
+Each turn validates a proposed intent against literal user evidence, updates the
+selected shopping task, retrieves eligible products when needed, and prepares a
+response. Invalid intent gets at most one repair; failed repair clarifies without
+applying rejected changes. Exact supported commands can use a deterministic route.
+
+Tasks retain separate budgets, recipients, concerns and result references. Ambiguous
+shared constraints need clarification. Recent dialogue is untrusted context; current
+input and saved state take priority. Preferences live in structured state, not lossy
+chat summaries. Reset excludes old dialogue from planning.
+
+Broad goals support browsing without inventing a product type. Retrieval aliases
+preserve original user wording. Product questions and comparisons can use displayed
+results without another search. Pagination and similarity retain task scope;
+changing the brief invalidates an obsolete similarity reference.
+
+Criticism stores negative feedback and excludes rejected products. Positive retrieval
+wording and bounded `avoid_terms` guide ranking without changing hard filters.
+Explicit new needs can override corresponding old soft preferences. Listing evidence
+ranks supported concerns above partial matches and avoids padding with weaker results.
+Specific sneaker requests require sneaker identity; generic shoe wording is insufficient.
+Unrequested costume, storage, exercise and indoor-footwear formats receive cautions
+where they conflict with the shopping goal. These rules do not verify suitability.
+
+With natural replies enabled, contextual goals, feedback and preference changes use
+evidence-cited writing and review. Direct budget/pagination/attribute commands retain
+the fast route. Narrow fragrance questions use listing evidence; a scent label does
+not establish added-fragrance ingredients. Generation cannot change products or filters.
+Writing and review share an eight-second default deadline and fall back to a grounded
+reply if late or rejected. Planner timeouts explain temporary failure and preserve state.
+Local cancellation does not trip a provider circuit; real provider failures still do.
+
+With `Accept: text/event-stream`, clients receive progress, validated product metadata
+and reply deltas. The terminal `done` follows atomic persistence of both messages,
+shopping state and replay data. Disconnects can happen after a commit: recover with
+the same idempotency key. See [retry behavior](#retry-contract).
+
+## Storefront isolation
+
+Clothing, beauty, footwear and fashion sessions have separate state. The backend
+enforces the recorded storefront and account grants. Cross-section requests produce
+handoffs rather than silently switching scope. Frontend handoffs prefill literal
+requests for review; source preferences are not copied. This is not private tenant
+catalog isolation, which remains separate work.
+
+The frontend browses catalog collections before creating a conversation. Shopping
+search opens an optional assistant beside the grid or in a mobile sheet. Comparison
+and details can use returned browse fields. The shortlist lasts for the current
+page visit. Signed-in accounts have persistent demo carts and wishlists. Checkout and orders are simulated. Chat reads simulated stock from the active
+catalog and identifies it as demo inventory. Live stock, delivery estimates, and
+returns or refunds require a seller or fulfillment system of record.
+
+### Guided shopping and demo orders
+
+A signed-in shopper can request two to four supported items with one total in USD.
+The assistant checks each department grant and searches each department separately.
+It requests up to 20 candidates per item for work outfits and 12 otherwise, all from one search build. It minimizes
+the sum of ranked positions subject to the cap and distinct IDs, breaking ties by
+price. For interviews and office outfits it excludes conflicting titles such as tactical
+uniforms, then prioritizes listing details like dress shirts and Oxford shoes.
+“Save this combination” checks access, current prices and demo availability
+before atomically saving items to the wishlist. Single-section cards remain scoped.
+
+“Checkout” previews the accessible cart. “Confirm demo order” requires the immediately
+preceding quote in that chat within 15 minutes. Current variants, totals and quantities
+are rechecked. The receipt, cart changes, chat response and retry record commit together.
+Discounts are 10% at $75, shipping is $5 below $50 before discounts, and there is no tax.
+Dispatch is simulated after one day, delivery after three. Cancel by order number before
+dispatch or return the whole order during the 30 days after delivery. Refunds are
+simulated. No payment details or address are required.
+
+### Sales guidance and shopping memory
+
+A signed-in shopper can say “I'm not sure”, “too expensive”, “the fit” or “not my style”
+after a single product list. Follow-ups use that list's option numbers and recorded
+attributes. “Best value” chooses the lowest historical price among eligible visible
+options with at least four stars and ten ratings, falling back to price if none qualify.
+Fit answers use demo variants. The first-day-at-work flow asks about dress code and
+pieces, preserving any stated total. “I'm just looking” pauses recommendations.
+
+Shopping memory is off by default. “Turn on shopping memory” starts learning from new
+explicit likes and dislikes, wishlist saves and demo purchases. “Show my shopping memory”
+reviews recent items in the current section. “Clear shopping memory” or “turn off shopping
+memory” deletes the learned records across sections. It leaves the original orders,
+chats, wishlist and explicit preferences intact. Clearing the entire saved profile also
+disables learning. There is no history backfill.
+
+SQLite retains at most 60 choice records per account. Reads ignore records older than
+90 days and writes prune them. Records refer to catalog IDs, with optional conversation
+or demo order references. Unsaving, moving from wishlist and cancelling or returning a
+demo order remove the corresponding signal. An explicit dislike applies to the item,
+never its whole brand. For simple personal searches in a fresh chat, likes, saves and
+attributes shared by at least two recent distinct items can change the order of eligible
+results. Product data is reread from the current catalog. Matching happens outside the
+shared search cache. “Something like what I bought last month” uses the previous UTC
+calendar month within the current section. Ambiguous orders need a product type.
+
+Run `python -m scripts.check_sales_memory` against a configured catalog for a disposable
+account check of these flows.
+
+### Follow-ups across shopping decisions
+
+Within a chat, a shopper can ask which item they liked, return to a named
+search, or ask for a summary of its budget and attributes. A single remembered
+choice can anchor a cheaper alternative. Multiple choices require clarification.
+This uses the current conversation's product IDs independently of opt-in account
+memory. A new search or reset ends the previous bundle decision. Courtesy turns
+such as “thanks” can interrupt a decision without invalidating it.
+
+Combination searches reuse matching active tasks in the same storefront, including
+per-item price ceilings, excluded products and listing requirements. The total
+is an additional ceiling. A color swap rechecks the other items and their recorded
+prices, searches with the remaining budget and preserves the original selection
+when no replacement fits. Explicit shared edits can apply to both visible searches.
+Allowing fragrance removes the requirement for that product without requiring
+fragrance to be present.
+
+Run `python -m scripts.check_continuity` with the configured catalog and providers
+to replay the longer conversations in a disposable account. It reports individual
+turn times and checks the returned selections, prices and saved preferences.
+
+## Search and reranking
+
+`POST /products/search` accepts relevance text, structured `filters`, `limit` (1–20)
+and optional `rerank`. Query text is limited to 1,000 UTF-8 bytes. Mandatory budgets
+and attributes must be in filters; query text alone does not enforce them.
+
+Filters cover domain, family, brand, historical USD price, supported explicit
+attributes and product/brand exclusions. Unknown or conflicting required values do
+not match. Attribute strings generally match entire observed values case-insensitively;
+`fragrance_free` is boolean. Empty matches stay empty; constraints are not relaxed.
+
+One read-only repeatable-read PostgreSQL transaction pins the catalog/build. SQL
+computes eligible IDs, including product-identity gates, before both Qdrant branches:
+
+1. Dense cosine and native English BM25 retrieve eligible candidates.
+2. Reciprocal rank fusion combines rankings with deterministic tie breaks.
+3. PostgreSQL hydrates products from the pinned snapshot.
+4. The configured reranker scores eligible candidates; listing evidence orders results.
+
+`QDRANT_EXACT=1` is the default. Evaluate recall before enabling ANN. The eligible-set
+limit defaults to 100,000; exceeding it fails explicitly. Qdrant is required, with no
+PostgreSQL online fallback. `SEARCH_BACKEND=postgres` is retired.
+
+Reranking cannot add products or relax filters. Metadata identifies the actual model,
+including configured CPU fallback. Ranking scores, excerpts and provider review are
+not proof of relevance, medical suitability, live stock or current prices.
+
+## Embedding lifecycle and cache
+
+A generation pins its catalog, input contract, model identity, dimensions and vector
+files. Compatible selected-input hashes reuse vectors; text/model-contract changes
+require inference. Metadata-only changes hydrate current facts while reusing vectors.
+Every generation remains a complete snapshot. Completed batches resume after failure;
+concurrent catalog changes prevent publication.
+
+The builder verifies Qdrant before atomically publishing catalog/search pointers.
+Never serve query embeddings from a different model contract than the active index.
+Hosted identity is a contract hash, not an independently verified weight checksum.
+
+A worker keeps up to 256 query vectors for five minutes, keyed by model digest,
+build and normalized query. With Redis unset, COMMERCE_LOCAL_CACHE=1 enables
+up to 64 detached result entries with the configured TTL. Portal greetings and
+demo order commands have separate bounded capacity while retaining conversation locks.
+
+Cache keys include generation, collection, retrieval mode, model, filters and ranking
+code. Readiness validates the active collection before cache hits. Redis fails open;
+Qdrant does not. See [index maintenance](#build-refresh-and-resume-embeddings) for builds and
+[operations](#recovery) for backup and restore.
+
+## Catalog import and enrichment
+
+Imports validate completed ETL manifests, checksums, selected observations and schema
+before publishing immutable snapshots. Add migrations; never edit applied migration
+files. Enrichment preserves selected IDs, order, prices and observations while adding
+source-backed attributes. Unknown stock, ingredients and variants stay unknown.
+Stage catalog changes until a compatible search index is verified and published.
+
+The default import source is `data/ecommerce_full`. The balanced workflow targets
+20,000 products, with 5,000 each for beauty, clothing, fashion and footwear.
+An existing snapshot can be validated and imported without the raw archives.
+
+```dotenv
+CATALOG_DATABASE_URL=postgresql:///conversational_commerce
+CATALOG_ETL_OUTPUT_DIR=data/ecommerce_full
+```
+
+For a **new build only**, download the four archives listed in
+[data_sources.json](../data_sources.json) and curate into a new directory.
+Reusing a directory can overwrite the current snapshot and its pointer.
+
+```sh
+.venv/bin/python scripts/download_catalogs.py
+.venv/bin/python scripts/curate_balanced_catalog.py --output-dir data/ecommerce_next
+.venv/bin/python scripts/enrich_full_ecommerce.py --catalog-dir data/ecommerce_next --llm-polish none
+```
+
+Review the curation and enrichment reports before importing. Check all four
+archives were included and the storefront quotas were met. The optional
+`--llm-polish sparse` setting can use paid Gemini calls. Keep the entire run,
+including `raw_selected.jsonl` for future enrichment, and the `current.json`
+pointer. The four raw archives can be downloaded again for a future rebuild.
+
+Use the intended snapshot directory for the following commands. For example,
+set `CATALOG_ETL_OUTPUT_DIR=data/ecommerce_next` for the new build above.
+Initialize a new database once, then stage the import and use its printed ID.
+
+```sh
+.venv/bin/python scripts/init_catalog.py --create-database
+.venv/bin/python scripts/import_catalog.py --check-only
+.venv/bin/python scripts/import_catalog.py --stage
+.venv/bin/python scripts/build_search_index.py --catalog-import-id IMPORT_ID
+.venv/bin/python scripts/verify_catalog.py
+.venv/bin/python scripts/verify_search_index.py
+```
+
+Database creation requires appropriate privileges. Omit `--create-database` for
+an existing database. `CATALOG_ADMIN_DATABASE_URL` can select a separate creation
+role. Migrations are checksummed. Imports are transactional and idempotent.
+Staging preserves the serving generation until index verification publishes
+both pointers. Keep the previous verified generation for recovery.
+
+The [separate ETL project](https://github.com/Vijayaadhithan/conversational_commerce_etl)
+can still supply an alternative subset. Use `--etl-output-dir` on import and
+verification to select its output. For that workflow, `scripts/enrich_catalog.py`
+reads `CATALOG_ENRICHMENT_SOURCE_DIR` and writes `CATALOG_ENRICHMENT_OUTPUT_DIR`.
+
+### Add apparel basics without replacing existing products
+
+Run `.venv/bin/python scripts/expand_catalog.py --target data/ecommerce_retail`
+once with a fresh target, the original balanced snapshot and its matching Amazon
+Fashion archive. The command validates parent checksums and produces an additive
+snapshot. Follow the staging, indexing and verification steps above using that
+directory. Keep the prior snapshot and index for recovery. Run
+`.venv/bin/python -m scripts.check_retail_journey` against the expanded catalog to
+exercise the retrieval services with an isolated temporary demo account.
+
+## Build, refresh and resume embeddings
+
+```sh
+.venv/bin/python scripts/build_search_index.py
+.venv/bin/python scripts/verify_search_index.py
+.venv/bin/python scripts/search_products.py 'moisturizer for dry skin' \
+  --filters '{"domain":"beauty","family":"skin_care","max_price":"30.00"}'
+```
+
+Unchanged compatible input reuses vectors. New or changed text needs inference;
+price-only changes do not. Removed products disappear from the next generation.
+Use a dedicated `SEARCH_ARTIFACT_DIR` per database and retain previous verified builds.
+
+```sh
+.venv/bin/python scripts/build_search_index.py --reembed-product amazon:YOURASIN01
+.venv/bin/python scripts/build_search_index.py --reembed-all
+.venv/bin/python scripts/build_search_index.py --resume-build BUILD_ID
+```
+
+Each force invocation starts a new generation; resume the printed build ID instead
+of repeating force flags. Staged builds also need `--catalog-import-id IMPORT_ID`
+when resuming. Resume requires the same catalog/model/input contract.
+`scripts/build_qdrant_index.py` rebuilds Qdrant from retained vectors without inference;
+use `--verify-only` to check it. See [retention](#retention-policy).
+
+## Local frontend
+
+The sibling `querixco` uses server-only `.dev.vars` bindings:
+`COMMERCE_API_URL`, a `portal`-scoped `COMMERCE_API_TOKEN`, and a random
+`COMMERCE_SESSION_SECRET` of at least 32 characters. Preserve existing bindings;
+never expose them through `VITE_*` variables. Use the
+[portal provisioning commands](#private-tester-accounts), including an
+initial administrator, for the current authenticated flow.
+For a fresh local frontend, `scripts/setup_local_frontend.py` can create the
+portal-only token and session secret. It preserves existing bindings.
+
+Start the backend with one Uvicorn worker on `127.0.0.1:8000`. In the frontend:
+
+```sh
+npm ci
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+Open `/commerce/login`, then a granted department. Keep `127.0.0.1` consistent;
+`localhost` has different cookies. Check browsing, conversation creation, filters,
+comparison, shortlist, saved history, refresh and handoffs between sections.
+The old anonymous sample walkthrough is not the hosted access contract.
+
+## Merchant feed and cart API
+
+Use this opt-in server-to-server connector for a single merchant per deployment.
+A merchant integration can search its own feed, pass the last criteria into a
+follow-up and submit exact cart lines to its own checkout service. The private
+demo, its simulated orders, and its historical search index stay separate.
+The connector uses keyword matching and variant filters. It does not send the
+merchant feed to the demo models. Prices are USD.
+
+### Publish a snapshot
+
+Supply UTF-8 JSON Lines, one sellable variant per line. Each SKU must be unique.
+For example, a two-size product could have these records.
+
+~~~json
+{"product_id":"p123","sku":"navy-S","title":"Oxford shirt","category":"Shirts","price":"24.00","currency":"USD","quantity":5,"color":"navy","size":"S","material":"cotton"}
+{"product_id":"p123","sku":"navy-M","title":"Oxford shirt","category":"Shirts","price":"24.00","currency":"USD","quantity":1,"color":"navy","size":"M","material":"cotton"}
+~~~
+
+The first seven fields above are required. Optional fields are size, color,
+material, brand and fragrance_free (boolean). Product IDs and SKUs accept
+letters, digits, dots, dashes, underscores and colons, beginning with a letter or
+digit. Preserve leading zeroes by using strings. Each price must have two
+decimal places. Each quantity is a nonnegative integer. Files can contain up to
+250,000 rows of 8 KiB each.
+
+Run the importer as the service account in the same filesystem as the API.
+
+~~~sh
+python -m scripts.import_merchant_catalog data/incoming.jsonl --merchant shop --output data/shop.sqlite3
+~~~
+
+This builds a new SQLite FTS5 file, validates the entire snapshot and atomically
+replaces the old catalog. Invalid, duplicate and empty feeds leave the previous
+file in place. Republish whenever stock, options or pricing change. A feed is
+a snapshot, so the merchant must validate stock again when receiving the cart.
+
+### Enable the API
+
+Keep the following in the deployment's private environment. The URL is the
+merchant's backend, never supplied by a shopper. Provide the credential as a
+separate readable secret file. The checkout URL returned by the merchant must
+use the same HTTPS origin as this endpoint.
+
+~~~dotenv
+API_AUTH_REQUIRED=1
+MERCHANT_ID=shop
+MERCHANT_CATALOG_PATH=data/shop.sqlite3
+MERCHANT_CART_URL=https://shop.example/api/carts
+MERCHANT_CART_TOKEN_FILE=data/credentials/merchant-outbound.token
+~~~
+
+Recreate the API with the private settings. Issue a dedicated inbound token.
+
+~~~sh
+python scripts/manage_api_users.py issue --name shop-bridge --scopes merchant --token-file data/credentials/shop-bridge.token
+~~~
+
+The merchant's server authenticates requests using that Bearer token. Keep both
+credentials out of browsers and source control. Shopping, portal and wildcard
+tokens cannot call these routes. Without MERCHANT_ID the routes are absent.
+
+### Search and follow up
+
+Send a JSON body to POST /merchant/search.
+
+~~~json
+{"criteria":{"query":"show me navy shirts under $30","size":"M"},"limit":3}
+~~~
+
+The response includes revision, normalized criteria and products. The variant
+must match all filters and have stock. At most one SKU is returned per product.
+Filter fields are size, color, material, brand, fragrance_free and max_price
+(inclusive). Pass exact variant values as fields. A query can contain simple
+color, US/UK/EU shoe size and dollar limits. More complex requirements should
+be expressed by the caller as structured filters. To request a cheaper
+alternative, reuse the criteria and set cheaper_than_sku at the top level.
+The original product is excluded and the upper bound is strict. The default
+limit is three and the maximum is twenty.
+
+### Hand off a reviewed cart
+
+After the shopper chooses the exact options, send POST /merchant/cart with a
+unique Idempotency-Key (8–128 characters, e.g. a UUID) and a cart like this.
+Replace the example revision with the one returned by search.
+
+~~~json
+{"revision":"0000000000000000000000000000000000000000000000000000000000000000","currency":"USD","lines":[{"sku":"navy-M","quantity":1,"unit_price":"24.00"}]}
+~~~
+
+Use one line per SKU, 1–50 units per line and 1–50 lines per cart. The API
+checks the revision, prices and quantities against the current snapshot.
+It sends the same JSON to the configured merchant URL with a server-side Bearer
+token and an idempotency key scoped to the client and merchant. No shopper
+identity, chat or payment data is sent.
+
+The receiving service must deduplicate by that key, reject changed payloads,
+revalidate price and stock, and return HTTP 200 or 201 with cart_id, checkout_url
+and accepted. The accepted object must equal the submitted cart in the same
+line order. Return 409 or 422 for a stale cart. A new cart requires a fresh key.
+On a timeout or unconfirmed result, retry the identical request and key.
+Completed requests replay locally. A timeout after remote processing depends
+on the merchant implementing idempotency. Keep checkout URLs short-lived and
+scoped to the intended shopper. No order is placed and no payment is taken.
 
 ## Docker deployment
 
@@ -99,7 +524,7 @@ Use enabled model IDs for your account and the tracked environment templates for
 The demo uses NVIDIA Lightning (`nvidia/nemotron-3.5-lightning-30b-a3b`) for both
 `COMMERCE_PLANNER_MODEL` and `LLM_MODEL`. Planning has a 30-second budget and
 writing and review share an 8-second budget. Local EmbeddingGemma serves embeddings.
-The [reviewer evaluation](decision-evaluation.md) describes the model selection.
+The [reviewer evaluation](#reviewer-evaluation) describes the model selection.
 
 Set a provider key directly or through its `*_API_KEY_FILE`, never both. Keep private
 files mode 0600 and out of Git, images and logs. Do not print expanded Compose settings.
@@ -290,7 +715,7 @@ automatically. No automatic retention, backup deletion or ETL cleanup is enabled
 
 ## Release checks and limits
 
-Follow [development checks](development.md#checks-and-code-organization) and evaluate
+Follow [development checks](../README.md#checks) and evaluate
 changed behavior. CI audits dependency locks and scans secrets with redacted output;
 review findings individually. Dependency/Actions updates are manual. Private config,
 data and models stay ignored and excluded from images.
@@ -301,16 +726,97 @@ remain separate work. `scripts/load_test.py` uses real models; run it deliberate
 
 ## Guided demo and inventory correction
 
-COMMERCE_SALES_SHORTLISTS=1 enables the three-item guided selection for eligible
+`COMMERCE_SALES_SHORTLISTS=1` enables the three-item guided selection for eligible
 storefront requests. An explicit count still takes precedence. Advice uses the
 visible batch, listed prices, verified preferences and available ratings. A
 provider 429 starts a bounded reranking cooldown, reported as rate_limit_cooldown.
 The CPU model handles ranking in that interval.
 
 For a catalog seeded before fixed title sizes were supported, back up the
-commerce.demo_inventory table and run python -m scripts.repair_demo_sizes in
-the tools container. Inspect the dry run before repeating with --apply. The
+commerce.demo_inventory table and run `python -m scripts.repair_demo_sizes` in
+the tools container. Inspect the dry run before repeating with `--apply`. The
 transaction updates only unchanged seeded rows in the active snapshot. The
 script preserves item totals and skips custom inventory. Recreate the API to
 clear in-process search caches. Existing carts keep their selected SKU. An
 obsolete SKU needs a new selection before checkout.
+
+## Conversation evaluation
+
+These manual checks use live services and may consume provider quota.
+Run `scripts/smoke_test.py` against a running local API with a shopping token.
+It checks a price filter, comparison and saved history, then removes its
+test conversation. Use `--general-chat` for the optional chat recall check.
+
+| Script | Available `--case` values (first is default) |
+| --- | --- |
+| `scripts/check_search.py` | `retrieval`, `reranking`, `explanations`, `all` |
+| `scripts/check_concern_flow.py` | `concerns`, `intent`, `all` |
+| `scripts/check_shopping_journeys.py` | `all`, `scope`, `handoff`, `multiple`, `stream` |
+
+```sh
+make eval-sales
+```
+
+The sales smoke suite uses a temporary portal account and conversation database.
+It calls the configured catalog and models and may consume provider quota.
+The capture goes to `data/evaluation/sales/capture.json`.
+Set `EVAL_OUTPUT` to write a separate capture.
+
+Pass `--cases` and `--output` to `scripts/evaluate_conversations.py` for a different replay.
+Use `--portal` when those cases need cart or wishlist actions.
+
+| Fixture | Coverage |
+| --- | --- |
+| `conversations_sales.json` | Portal shopping smoke test across four storefronts |
+| `conversations_demo.json` | 44 journeys covering preference changes, retrieval and conversation flow |
+| `storefront_conversations.json` | Storefront scope and handoff matrix |
+| `storefront_latency.json` | Latency comparisons |
+| `listing_quality.json` | Search evidence and candidate checks through `scripts/evaluate_listing_quality.py` |
+
+Review actual replies and the first five cards, including identity, budgets, rejected
+items, recipient retention, ingredient uncertainty and references. Vary wording and
+verify catalog exhaustion. HTTP success and mechanical assertions do not prove relevance.
+
+Use `scripts/prepare_conversation_review.py` and `scripts/summarize_evaluation.py`
+for capture-specific labels, or `scripts/review_storefront_replay.py` for the storefront
+worksheet/scoring flow. Do not reuse historical labels after catalog changes. Identify
+AI-only review, distinguish warm/cold measurements, and report failures as well as latency.
+Live release checks also need authenticated SSE, saved history and desktop/mobile UI.
+
+### Reviewer evaluation
+
+In the 27 December 2026 Server 2 comparison, ten synthetic shopping questions
+each had one acceptable and one flawed answer. The test used predetermined
+labels without independent human review. Three NVIDIA Ultra reviews and one
+writing request returned 404 and were excluded. Lightning supplied the NVIDIA
+comparison. The first pair was tested separately and the remaining candidates
+were tested in pairs.
+
+| Live reviewer | Good replies accepted | Bad replies blocked | Correct | Median | P95 | Reported input / output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Gemini Decision 1 | 8/10 | 10/10 | 18/20 | 636 ms | 684 ms | 14,450 / 0 |
+| NVIDIA Lightning | 3/10 | 10/10 | 13/20 | 604 ms | 890 ms | 14,355 / 480 |
+
+Times cover review only. P95 uses nearest rank. The server had no billing
+rates configured. Zero output tokens reported for Decision do not imply zero
+cost. These results measure the reviewer on a small test set and cannot
+establish changes in overall shopping accuracy.
+
+Decision rejected a valid clarification and a correct paraphrase of a drying
+restriction. Both reviewers blocked the wrong product attribution, reversed
+price difference, invented delivery and order claims, and an irrelevant answer.
+
+Two isolated seven-turn clothing replays kept the cotton and price constraints.
+Of eight turns requiring generation, three fell back before review, four were
+rejected and one passed. A separate seven-case writing check returned two
+approvals, four rejections and one invalid response. Five additional experimental
+probes matched the labeled intent and tone in all five cases. Two tone scores
+were below 0.70. At 0.80 the proposed-action check blocked three incorrect
+actions and accepted one of two correct ones. These historical results describe
+the earlier model configuration and do not measure current end-to-end quality.
+
+Run `python -m scripts.evaluate_decisions --live` with the configured providers.
+Use `--planner` to compare the NVIDIA planner when it differs from the writer.
+Use `--start 0 --stop 2` to run only the first good/bad pair. The script charges
+the normal usage ledger, stops on an unavailable review, and reserves half the
+Google daily allowance for other work. A full run uses 20 calls per reviewer.

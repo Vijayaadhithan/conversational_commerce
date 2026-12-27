@@ -7,7 +7,7 @@ from contextlib import aclosing
 from fastapi import HTTPException
 
 from app.catalog import strict_json
-from app.commerce_replies import concise_reasons
+from app.commerce_cards import concise_reasons
 from app.summary_stream import SummaryStreamError, selection_stream
 from app.text_budget import byte_size
 

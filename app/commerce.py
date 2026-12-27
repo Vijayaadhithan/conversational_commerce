@@ -1,5 +1,14 @@
 """Public commerce interface; implementations are separated by responsibility."""
 
+from app.commerce_cards import card_reply as card_reply
+from app.commerce_cards import explain_products as explain_products
+from app.commerce_cards import task_concerns as task_concerns
+from app.commerce_concerns import SKIN_CONCERN as SKIN_CONCERN
+from app.commerce_concerns import SKIN_PROFILE as SKIN_PROFILE
+from app.commerce_concerns import concern_covered as concern_covered
+from app.commerce_concerns import preserve_literal_preferences as preserve_literal_preferences
+from app.commerce_concerns import preserve_unextracted_concerns as preserve_unextracted_concerns
+from app.commerce_concerns import vague_preference as vague_preference
 from app.commerce_discovery import intent_clarification as intent_clarification
 from app.commerce_discovery import question as question
 from app.commerce_discovery import skin_discovery as skin_discovery
@@ -8,17 +17,8 @@ from app.commerce_errors import IntentError as IntentError
 from app.commerce_errors import PreferenceConflict as PreferenceConflict
 from app.commerce_flow import handle_turn as handle_turn
 from app.commerce_intent import direct_plan as direct_plan
-from app.commerce_intent import fill_explicit_goal as fill_explicit_goal
-from app.commerce_preferences import SKIN_CONCERN as SKIN_CONCERN
-from app.commerce_preferences import SKIN_PROFILE as SKIN_PROFILE
+from app.commerce_intent_rules import fill_explicit_goal as fill_explicit_goal
 from app.commerce_preferences import apply_changes as apply_changes
-from app.commerce_preferences import concern_covered as concern_covered
-from app.commerce_preferences import preserve_literal_preferences as preserve_literal_preferences
-from app.commerce_preferences import preserve_unextracted_concerns as preserve_unextracted_concerns
-from app.commerce_preferences import vague_preference as vague_preference
-from app.commerce_replies import card_reply as card_reply
-from app.commerce_replies import explain_products as explain_products
-from app.commerce_replies import task_concerns as task_concerns
 from app.commerce_requests import multi_requests as multi_requests
 from app.commerce_requests import split_product_requests as split_product_requests
 from app.commerce_text import FOREIGN_CURRENCY as FOREIGN_CURRENCY
