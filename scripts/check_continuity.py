@@ -33,7 +33,7 @@ def check(client):
                         "message": message,
                         "seconds": round(seconds, 3),
                         "action": c["action"],
-                        "reply": c["reply"][:240],
+                        "reply": c["reply"][:650],
                     },
                     ensure_ascii=False,
                 ),
@@ -90,6 +90,13 @@ def check(client):
         re.search(r"\banklets?\b|foot jewelry", r["title"], re.I) for r in gift["products"]
     )
 
+    assert send("7")["action"] == "clarify"
+    sized = task(send("US 7"))
+    assert (
+        sized["filters"]["attributes"]["size"] == "US 7"
+        and sized["filters"]["max_price"] == "69.99"
+    )
+
     send = chat("beauty")
     send("Show me shampoo under $8 and conditioner under $10")
     pair = send("Which shampoo and conditioner together are under $30?")["outfit"]
@@ -121,14 +128,13 @@ def check(client):
     first = send("shirt and trousers with shoes")
     outfit = first["outfit"]
     assert len(outfit["ids"]) == 3 and Decimal(outfit["total"]) <= 150
-    assert (
-        len(
-            {department({"title": line}) for line in first["reply"].splitlines() if " · " in line}
-            - {None}
-        )
-        <= 1
-    )
     change = send("Can we swap just the shoes for black ones? Keep the shirt and trousers.")
+    for result in [first, change]:
+        labels = {
+            department({"title": line}) for line in result["reply"].splitlines() if " · " in line
+        } - {None}
+        assert len(labels) <= 1 and "mixed" not in labels
+        assert "french terry" not in result["reply"].lower()
     new = change["outfit"]
     assert new["ids"][:2] == outfit["ids"][:2] and Decimal(new["total"]) <= 150
     if change["action"] == "clarify":

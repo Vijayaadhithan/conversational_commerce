@@ -94,7 +94,7 @@ def viable(row):
 
 # The word "dress" also occurs in tactical uniforms and black-tie listings.
 WORK_CONFLICT = re.compile(
-    r"\b(tactical|camo|camouflage|tuxedo|satin stripe|military|uniform|security|joggers?|gym|athletic wear|sportswear|sweatpants?|airsoft|painter|combat|costumes?|pajamas?|beach|swim|cufflinks?|tie clips?|food service|motorcycle|aloha|motorsports?)\b",
+    r"\b(tactical|camo|camouflage|tuxedo|satin stripe|military|uniform|security|joggers?|gym|athletic wear|sportswear|sweat[ -]?pants?|french terry|lounge[ -]?pants?|track[ -]?pants?|workout|skate(?:board)? shoes?|punk|athletic shoes?|running shoes?|airsoft|painter|combat|costumes?|pajamas?|beach|swim|cufflinks?|tie clips?|food service|motorcycle|aloha|motorsports?)\b",
     re.I,
 )
 WORK_DETAILS = (
@@ -137,7 +137,10 @@ def department(row):
         )
         if re.search(pattern, words, re.I)
     }
-    return next(iter(groups)) if len(groups) == 1 else None
+    if len(groups) > 1:
+        # "Women & Girls" must not act as a wildcard in a men's outfit.
+        return "mixed"
+    return next(iter(groups), None)
 
 
 def choose(pools, cap):
@@ -148,7 +151,8 @@ def choose(pools, cap):
         rows = [row for _, row in picks]
         if len({r["product_id"] for r in rows}) != len(rows):
             continue
-        if len({labels[r["product_id"]] for r in rows} - {None}) > 1:
+        selected = {labels[r["product_id"]] for r in rows} - {None}
+        if "mixed" in selected or len(selected) > 1:
             continue
         total = sum(price_in_usd(row) for row in rows)
         if total <= cap:
@@ -458,6 +462,18 @@ def shopping_bundle(store, search, record, body, identity):
         ):
             attrs.setdefault("size", record["defaults"]["size"])
         style = spec.get("dress_code") or STYLE.get(spec["occasion"], "")
+        if workwear:
+            hints = {
+                "trousers": "office chinos dress pants slacks",
+                "pants": "office chinos dress pants slacks",
+                "shoes": "office dress shoes leather loafers",
+                "shirt": "office button-down dress shirt",
+            }
+            style = (style + " " + hints.get(name, "")).strip()
+            # Narrow the replacement search using the department of the fixed pieces.
+            labels = {department(row) for row in pinned.values()} - {None, "mixed"}
+            if len(labels) == 1 and scope in {"clothing", "footwear"}:
+                attrs.setdefault("department", next(iter(labels)))
         query = " ".join(
             x for x in [task.query if task else name, style, task.need if task else ""] if x
         )
@@ -495,7 +511,7 @@ def shopping_bundle(store, search, record, body, identity):
                 query=query,
                 product_goal=task.query if task else name,
                 filters=filters,
-                limit=12,
+                limit=20 if workwear else 12,
                 rerank=False,
                 concerns=[n.value for n in task.needs] if task else [],
             )
@@ -515,7 +531,11 @@ def shopping_bundle(store, search, record, body, identity):
         ]
         if workwear and scope in {"clothing", "footwear"}:
             pool = work_options(pool)
-            if spec.get("dress_code") in {"smart casual", "business casual", "casual"}:
+            if spec.get("dress_code") in {
+                "smart casual",
+                "business casual",
+                "casual",
+            } and name not in {"shoes", "pants", "trousers"}:
                 pool.sort(
                     key=lambda row: not re.search(
                         r"\b(casual|chinos?|khaki|button.down|loafers?)\b", row["title"], re.I
@@ -590,6 +610,12 @@ def shopping_bundle(store, search, record, body, identity):
         intro = (
             f"I changed only the {names[swap_index]} to {swap['color']} and kept the other pieces."
         )
+    if (
+        swap
+        and re.search(r"\b(?:sneakers?|trainers?)\b", rows[swap_index]["title"], re.I)
+        and workwear
+    ):
+        intro += " These are sneakers, so check that your office allows them."
     lines.append(
         f"Total ${total:.2f} · ${Decimal(spec['budget']) - total:.2f} left before demo shipping and discounts. Prices are historical USD and availability is simulated. Check sizes and colors before checkout. Say “save this combination” or give me a new total."
     )

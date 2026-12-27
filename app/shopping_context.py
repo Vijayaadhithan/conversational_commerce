@@ -119,6 +119,27 @@ def resolve_request(state, message):
         return None
     if state.active() and state.active().unsupported:
         return None
+    task = state.active()
+    if task and task.recipient.startswith("my ") and state.pending_kind == "gift_size":
+        size = re.fullmatch(
+            r"(?:(?:she|he|they) wears? )?(?:a |an )?(?:size )?(?:(us|uk|eu) (?:size )?)?(\d{1,2}(?:\.5)?|xxs|xs|s|m|l|xl|xxl|[23]xl)(?: please)?",
+            text.strip(" .!?"),
+        )
+        if size:
+            value = size[2].upper()
+            edit = Refinement(task.query, task.filters.family)
+            if state.storefront_id == "footwear" and value[0].isdigit():
+                if not size[1]:
+                    return Request(
+                        goal=task.query,
+                        edit=edit,
+                        question=f"Is that US, UK or EU sizing? You can say “US {value}”.",
+                        pending="gift_size",
+                    )
+                value = size[1].upper() + " " + value
+            elif size[1] or state.storefront_id != "clothing":
+                return None
+            return Request(goal=task.query, edit=replace(edit, attributes=(("size", value),)))
     gift = re.fullmatch(
         r"(?:(?:show me|find me|i need|what about|how about|recommend|suggest) )?(?:a pair of |some |a |an )?"
         r"([\w -]+?) for (my (?:sister|brother|mom|mum|dad|mother|father|wife|husband|daughter|son|friend|partner))"
@@ -647,7 +668,14 @@ def run_resolved(state, plan, message, search, request):
         if not request.edit and match and (field != "size" or "size" in text or match[0] == text):
             attrs[field] = match[0].upper() if field == "size" else match[0]
             task.sources["attribute." + field] = {"value": attrs[field], "evidence": match[0]}
-    for k, v in budget_overrides(message).items():
+    size_reply = (
+        before
+        and before.pending_kind == "gift_size"
+        and request.edit
+        and not request.restart
+        and (request.pending == "gift_size" or "size" in dict(request.edit.attributes))
+    )
+    for k, v in ({} if size_reply else budget_overrides(message)).items():
         fields[k] = v
         task.sources[k] = {"value": str(v), "evidence": message}
     if request.edit:
@@ -672,9 +700,12 @@ def run_resolved(state, plan, message, search, request):
         return state, question(state, ask, request.pending)
     state, result = recommend_or_inspect(state, plan, message, "", search)
     if request.recipient and result["products"] and state.storefront_id in {"clothing", "footwear"}:
-        result["reply"] += (
-            "\nWhat size does your " + request.recipient.removeprefix("my ") + " wear?"
-        )
+        ask = "What size does your " + request.recipient.removeprefix("my ") + " wear?"
+        if state.storefront_id == "footwear":
+            ask += " Please include US, UK or EU."
+        state.pending_kind = task.pending_kind = "gift_size"
+        state.pending_question = task.pending_question = ask
+        result["reply"] += "\n" + ask
     if (
         request.correction
         and result["products"]

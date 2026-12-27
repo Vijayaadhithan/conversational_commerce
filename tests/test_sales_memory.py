@@ -289,6 +289,7 @@ def test_combination_keeps_coherent_departments():
     b = item(2, "Women's trousers")
     c = item(3, "Men's chinos")
     assert choose([[a], [b]], 50) is None
+    assert choose([[a], [item(4, "Dress shoes for Women & Girls")]], 50) is None
     assert choose([[a], [b, c]], 50)[2] == [a, c]
     assert parse_combination("which shampoo and conditioner together are under $30")["strict"]
 

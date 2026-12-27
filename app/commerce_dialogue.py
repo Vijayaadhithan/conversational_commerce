@@ -439,7 +439,13 @@ def recall_search(state, message):
             details.append(f"at least ${filters.min_price:.2f}")
         if filters.max_price is not None:
             details.append(f"up to ${filters.max_price:.2f}")
-        details.extend(f"{k.replace('_', ' ')} {v}" for k, v in filters.attributes.items())
+        for key, value in filters.attributes.items():
+            if key == "fragrance_free":
+                details.append("labelled fragrance-free" if value else "listed with fragrance")
+            elif key == "color":
+                details.append(f"in {value}")
+            else:
+                details.append(f"{key.replace('_', ' ')} {value}")
         details.extend("with " + " or ".join(group) for group in filters.listing_terms)
         details.extend("without " + word for word in filters.excluded_terms)
         details.extend(x for x in (filters.brand, task.need, task.recipient) if x)
