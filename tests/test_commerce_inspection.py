@@ -189,3 +189,27 @@ def test_high_numbered_option_keeps_display_position_after_inspection():
     assert value["answer_generation"]["status"] == "generated"
     assert value["answer_generation"]["evidence"]["p1"]["position"] == 3
     assert len(calls) == 2
+
+
+def test_writer_and_reviewer_share_grounded_comparison_and_explicit_shape():
+    state, value = ask(shirts(), HEAT, "compare")
+    chat, calls = fake_chat(
+        [
+            sentence("Option 2 has short sleeves and option 1 has long sleeves.", "p1", "p2"),
+            APPROVED,
+        ]
+    )
+    asyncio.run(natural_answer(chat, state, HEAT, value))
+    assert value["answer_generation"]["status"] == "generated"
+    assert "only top-level field is sentences" in calls[0]["messages"][0]["content"]
+    for call in calls:
+        facts = json.loads(call["messages"][1]["content"])["facts"]
+        assert "option 2 is listed with short sleeves" in facts["result"]["checked_comparison"]
+
+
+def test_example_placeholders_cannot_reach_a_shopper():
+    state, value = ask(shirts(), HEAT, "compare")
+    chat, calls = fake_chat([sentence("Your direct answer here.", "p1", "p2")])
+    asyncio.run(natural_answer(chat, state, HEAT, value))
+    assert len(calls) == 1 and value["answer_generation"]["failure_stage"] == "evidence_validation"
+    assert "Your direct answer here." not in value["reply"]

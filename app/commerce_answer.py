@@ -8,14 +8,13 @@ from fastapi import HTTPException
 from app.catalog import strict_json
 from app.chat_service import compact_schema
 from app.commerce_answer_context import (
-    INSPECTION_PROMPT,
     REVIEW_PROMPT,
-    WRITE_PROMPT,
     AnswerReview,
     GroundedAnswer,
     answer_facts,
     product_footer,
     validate_answer,
+    writing_prompt,
 )
 from app.commerce_google import DECISION_MODEL, FLASH_LITE_MODEL, decisions, flash_lite_answer
 from app.commerce_performance import StageTimer
@@ -243,10 +242,10 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
     ):
         commerce["answer_generation"] = {"status": "not_applicable"}
         return []
-    facts = answer_facts(state, commerce)
+    facts = answer_facts(state, commerce, message)
     context = {"latest_message": message, "facts": facts}
     inspecting = commerce["action"] in {"answer", "details", "compare"} and commerce.get("products")
-    writer_prompt = INSPECTION_PROMPT if inspecting else WRITE_PROMPT
+    writer_prompt = writing_prompt(facts)
     usage = []
     timings = timings or StageTimer()
     failure_stage = "context"
