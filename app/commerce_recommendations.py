@@ -55,6 +55,7 @@ from app.demo_inventory import inventory_question, inventory_reply
 from app.listing_constraints import describe_features
 from app.listing_quality import title_product_type
 from app.sales_decision import listing_rating
+from app.sales_selection import matches_context, shortlist, summary
 from app.search_models import (
     MAX_EXCLUDED_BRANDS,
     MAX_SEARCH_RESULTS,
@@ -228,6 +229,22 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
     )
     if keep_similarity:
         query = task.last_search["query"]
+    # All shopping routes, including corrections and UI edits, pass here.
+    # Only a deliberate availability edit may opt back into sold-out sizes.
+    if state.storefront_id:
+        if (
+            task.filters.attributes.get("size")
+            and "demo_in_stock" not in task.sources
+            and not task.filters.demo_in_stock
+        ):
+            task.filters.demo_in_stock = True
+            task.sources["demo_in_stock"] = {"value": True, "source": "available_size"}
+        elif (
+            not task.filters.attributes.get("size")
+            and task.sources.get("demo_in_stock", {}).get("source") == "available_size"
+        ):
+            task.filters.demo_in_stock = None
+            task.sources.pop("demo_in_stock")
     filters = task.filters.model_copy(deep=True)
     filters.exclude_product_ids = list(
         dict.fromkeys([*filters.exclude_product_ids, *rejected_ids(task)])
@@ -428,8 +445,31 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             re.I,
         )
     )
+    # Typed edits and identity-specific requests have already passed the SQL
+    # gates. Keep hybrid ranking for these, including on an external outage.
+    structured = bool(
+        state.storefront_id
+        and plan.intent in {"search", "new_task", "refine"}
+        and not (plan.interpretation or named_reference or retrieval_avoid_terms(task))
+        and (
+            not task.need
+            and (
+                re.fullmatch(r"(?:office shirts?|walking shoes?)", task.query, re.I)
+                or filters.attributes.get("size")
+                or filters.attributes.get("material")
+                and re.search(r"100\s*%", str(filters.attributes["material"]))
+            )
+            or (
+                task.filters.family == "watches"
+                and task.recipient
+                and re.fullmatch(
+                    r"(?:nothing (?:too )?flashy|understated|subtle|minimalist)", task.need, re.I
+                )
+            )
+        )
+    )
     request = ProductSearchRequest(
-        rerank=not (exact_context or plain_identity),
+        rerank=not (exact_context or plain_identity or structured),
         query=query,
         product_goal=product_goal,
         concerns=task_concerns(task),
@@ -465,6 +505,32 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
     if named_reference:
         title = normalized(named_reference)
         rows = [row for row in rows if normalized(row["title"]) != title][:limit]
+    guided = (
+        response.get("guided_selection")
+        and not requested
+        and not correction
+        and plan.intent
+        in {"search", "refine", "new_task", "similar", "more", "cheaper", "different_brand"}
+        and not re.search(r"\b(?:all|everything|entire|full list|sold out)\b", message, re.I)
+        and not named_reference
+        and message != TOP_RATED_CLOTHING
+        and not snow_use
+        and task.sources.get("demo_in_stock", {}).get("value", True) is not None
+    )
+    context_miss = False
+    if guided and rows:
+        rows = [r for r in rows if matches_context(r, task)]
+        context_miss = not rows
+        picks = shortlist(rows, task)
+        if picks:
+            rows = picks
+            page_size = 3
+        elif any((r.get("demo_inventory") or {}).get("quantity") == 0 for r in rows):
+            rows = [r for r in rows if (r.get("demo_inventory") or {}).get("quantity") != 0][:3]
+        else:
+            # Show cautioned results with their original evidence, never label
+            # them as a pick or discard a safety warning.
+            rows = rows[:3]
     products = explain_products(rows, task)
     new_ids = [row["product_id"] for row in products if row["product_id"] not in task.seen_ids]
     if len(task.seen_ids) + len(new_ids) > 100:
@@ -553,6 +619,12 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             reply += f"\nI can show up to {limit} in this batch. Ask for more to continue."
         elif requested and len(products) < requested:
             reply += f"\nThis search returned {len(products)} of the {requested} you requested."
+    if context_miss:
+        reply = f"I couldn’t verify a close match for {task.query} with these preferences. Would you like to change the style or try another product?"
+    selection = ""
+    if products and all(p.get("selection") for p in products):
+        selection = summary(products)
+        reply = selection + "\n" + reply
     if wording := describe_features(filters):
         if products:
             reply += "\nI filtered for listings " + wording + "."
@@ -584,6 +656,7 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         "reply": reply,
         "products": products,
         "search": search_metadata,
+        **({"selection_summary": selection} if selection else {}),
         **(
             {"offered_filter_removal": {"task_id": task.id, "field": alternative}}
             if not products and alternative and plan.intent != "more" and not named_reference

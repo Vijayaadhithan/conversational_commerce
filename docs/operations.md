@@ -298,3 +298,19 @@ data and models stay ignored and excluded from images.
 Automated off-host backups, external alert delivery, private catalog tenant isolation,
 multiple API replicas, broad human relevance testing and sustained capacity testing
 remain separate work. `scripts/load_test.py` uses real models; run it deliberately.
+
+## Guided demo and inventory correction
+
+COMMERCE_SALES_SHORTLISTS=1 enables the three-item guided selection for eligible
+storefront requests. An explicit count still takes precedence. Advice uses the
+visible batch, listed prices, verified preferences and available ratings. A
+provider 429 starts a bounded reranking cooldown, reported as rate_limit_cooldown.
+The CPU model handles ranking in that interval.
+
+For a catalog seeded before fixed title sizes were supported, back up the
+commerce.demo_inventory table and run python -m scripts.repair_demo_sizes in
+the tools container. Inspect the dry run before repeating with --apply. The
+transaction updates only unchanged seeded rows in the active snapshot. The
+script preserves item totals and skips custom inventory. Recreate the API to
+clear in-process search caches. Existing carts keep their selected SKU. An
+obsolete SKU needs a new selection before checkout.

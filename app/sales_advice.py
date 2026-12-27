@@ -174,7 +174,24 @@ WHY_PICK = re.compile(
     r"why (?:did you (?:pick|choose|recommend) )?(?:that one|it|that|your pick|this one) "
     r"(?:over|instead of|rather than|vs\.?|compared (?:to|with)) (?:the )?(?:option |#)?(first|second|third|fourth|fifth|[1-9]\d?)(?: one| option)?"
 )
+CONTEXT_CHOICE = re.compile(
+    r"(?:which (?:one )?(?:of (?:the )?(?:first (?:two|2)|these two|these|them) )?(?:(?:would you|should i|do you) (?:pick|choose|buy|recommend|prefer|wear)|(?:is|would be) (?:best|better))|"
+    r"(?:what|which) would you (?:pick|choose|wear)|(?:which|what)(?:'s| is) better)"
+    r" (?:for|in|on) (?:a |my |the )?(?P<use>(?:hot|warm|humid|summer)(?: (?:weather|days?|commute|climate))?|office|work|interview|daily wear|commuting)"
+    r"(?:[, ]+and why)?"
+)
+DOUBT = re.compile(
+    r"(?:h+m+[, ]+)?(?:i (?:really )?like (?:it|these|them|that one|the second one|option [1-9]\d?)[, ]+but )?"
+    r"(?:(?:i'm |i am )?(?:still |a bit )?(?:not sure|worried|unsure|concerned|hesitant)(?: about (?:the |its )?(?P<issue>price|cost|fit|size|quality|style|design))?"
+    r"|(?:it(?:'s| is) |they(?:'re| are) )?(?:a (?:little|bit) )?(?P<price>too much|pricey|too expensive|too pricey|over budget|out of my price range))"
+)
+QUALITY = re.compile(
+    r"(?:(?:what|how) about )?(?:the )?quality|(?:is (?:it|this|that)|are (?:they|these)) worth (?:it|the (?:extra )?(?:money|price))"
+)
 GUIDED = (
+    DOUBT,
+    QUALITY,
+    CONTEXT_CHOICE,
     WHY_PICK,
     HESITANT,
     EXPENSIVE,
@@ -191,6 +208,9 @@ GUIDED = (
 def guidance(store, record, body, identity):
     """Short follow-ups refer only to a current, single list with verified option numbers."""
     text = " ".join(body.message.casefold().replace("’", "'").strip(" .?!…").split())
+    doubt = DOUBT.fullmatch(text)
+    if doubt:
+        text = doubt["issue"] or ("too expensive" if doubt["price"] else "not sure")
     if len(text) > 180 or not any(pattern.fullmatch(text) for pattern in GUIDED):
         return None
     state = shopping_state_for(record)
@@ -203,7 +223,7 @@ def guidance(store, record, body, identity):
         _, last = latest_saved(db, record["id"], "substantive")
         source = last.get("guidance_topic")
         if not source and not (
-            last.get("action") == "recommend"
+            last.get("action") in {"recommend", "compare"}
             or last.get("journey_stage") == "decision"
             or last.get("dialogue_act") == "reaction"
         ):
@@ -259,7 +279,66 @@ def guidance(store, record, body, identity):
                 recommendation_requested=True,
                 changes=[Change(field="attribute." + field, value=value, evidence=body.message)],
             )
-        if why := WHY_PICK.fullmatch(text):
+        if context := CONTEXT_CHOICE.fullmatch(text):
+            topic = "comparison"
+            use = context["use"]
+            pair = options
+            if "first " in text:
+                pair = [(i, r) for i, r in options if i <= 2]
+            elif len(task.comparison_ids) == 2:
+                pair = [(i, r) for i, r in options if r["product_id"] in task.comparison_ids]
+            if len(pair) != 2:
+                reply = "Which two available options should I compare? Give me the option numbers."
+                topic = "reference"
+            else:
+                task.comparison_ids = [row["product_id"] for _, row in pair]
+                heat = bool(re.search(r"hot|summer|warm|humid", use))
+                terms = (
+                    r"\b(?:short[ -]sleeve(?:d|s)?|lightweight|breathable|sleeveless)\b"
+                    if heat
+                    else (
+                        r"\b(?:non[ -]iron|tailored|dress shirt|button[ -]down|oxford)\b"
+                        if use in {"office", "interview", "work"}
+                        else r"\b(?:machine washable|lightweight|stretch|adjustable)\b"
+                    )
+                )
+                facts = []
+                for i, row in pair:
+                    title = row["title"]
+                    detail = re.search(terms, title, re.I)
+                    if detail and not re.search(
+                        r"\b(?:no|not|non|without)[ -]+$", title[: detail.start()], re.I
+                    ):
+                        facts.append((i, row, detail[0]))
+                if facts:
+                    i, winner, detail = min(
+                        facts, key=lambda item: price_in_usd(item[1]) or Decimal("Infinity")
+                    )
+                    reply = f"For {use}, I’d start with option {i}. Its listing says “{detail}”."
+                else:
+                    reply = f"I can’t tell which would work better for {use} from those listings."
+                if heat and facts:
+                    reply += " I can’t confirm which will feel cooler."
+                priced = sorted(
+                    (price_in_usd(r), i) for i, r in pair if price_in_usd(r) is not None
+                )
+                if len(priced) == 2 and priced[0][0] != priced[1][0]:
+                    reply += f" Option {priced[0][1]} saves ${priced[1][0] - priced[0][0]:.2f} over option {priced[1][1]} at historical prices."
+                if not facts:
+                    reply += " Would you like to narrow the search by a specific feature?"
+        elif QUALITY.fullmatch(text):
+            topic = "quality"
+            rated = [
+                (listing_rating(row), row["rating"]["count"], i, row)
+                for i, row in options
+                if listing_rating(row) and (row["rating"].get("count") or 0) >= 10
+            ]
+            if rated:
+                stars, count, i, _ = max(rated)
+                reply = f"Option {i} has {stars}/5 from {count} ratings. Ratings alone can’t confirm durability. Which feature would make a higher price worthwhile for you?"
+            else:
+                reply = "I don’t have enough review evidence to judge quality. Is there a material or feature you want me to check?"
+        elif why := WHY_PICK.fullmatch(text):
             if last.get("sales_focus_result") != result_id:
                 return None
             positions = {

@@ -38,9 +38,10 @@ class SecurityStore(PortalStore):
         if len(label) > 120 or not name.strip() or len(name) > 120:
             raise ValueError("Token label and user name must fit within 120 characters")
         if scopes != "*" and (
-            not scopes or not set(scopes.split(",")) <= {"shopping", "rerank", "ops", "portal"}
+            not scopes
+            or not set(scopes.split(",")) <= {"shopping", "rerank", "ops", "portal", "merchant"}
         ):
-            raise ValueError("Scopes must be shopping, rerank, ops, portal or *")
+            raise ValueError("Scopes must be shopping, rerank, ops, portal, merchant or *")
         token = secrets.token_urlsafe(32)
         stamp = time.time()
         with self.connect() as db:

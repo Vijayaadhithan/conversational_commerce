@@ -41,6 +41,15 @@ def intent_clarification(saved, message):
                 )
         else:
             reply = "I’m not sure what you’re looking for yet. Which item should we start with?"
+        if active and len(displayed) <= 1 and active.shown:
+            if re.search(r"\b(?:cheaper|similar|less expensive|like that)\b", message, re.I):
+                reply = "Which option should I use as the starting point? Give me its number and I’ll keep your other requirements."
+            elif re.search(r"\b(?:which|compare|pick|better|difference)\b", message, re.I):
+                reply = "Which two option numbers should I compare, and what matters most to you?"
+            elif re.search(r"\b(?:size|us|uk|eu)\b", message, re.I):
+                reply = f"Which size should I use for {active.query}? Include the sizing system for shoes."
+            elif state.pending_kind == "intent_repair" and reply == state.pending_question:
+                reply = f"Let’s change one detail at a time for {active.query}. What’s the most important requirement?"
         if state.pending_kind == "intent_repair" and not displayed:
             reply = "Let’s start with one detail. What would you like to see instead?"
         result = question(state, reply, "intent_repair")

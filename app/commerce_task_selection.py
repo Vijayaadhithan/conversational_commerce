@@ -36,6 +36,18 @@ def normalize_plan(state, plan, message):
         # Product questions inspect evidence; concern recovery must not turn
         # "does it help with dry skin?" into a new preference or search.
         return None
+    # Only repair an inconsistent relative-price proposal when both operations
+    # have literal evidence. The normal reference checks still choose the item.
+    if (
+        plan.cheaper_than_reference
+        and plan.intent in {"refine", "cheaper", "search"}
+        and not plan.changes
+        and not plan.feedback
+        and re.search(r"\b(?:similar to|like) (?:that|it|this|option \d+)\b", message, re.I)
+        and re.search(r"\b(?:cheaper|less expensive|lower price)\b", message, re.I)
+        and not re.search(r"\b(?:not|no|don.t|without|instead of)\b", message, re.I)
+    ):
+        plan.intent = "similar"
     recover_reaction(state, plan, message)
     continue_browsing(state, plan, message)
     if (

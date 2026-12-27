@@ -441,7 +441,10 @@ class ProductSearch:
                     "rerank_path": os.getenv("RERANK_MODEL_PATH", "default"),
                 }
                 if request.filters.storefront_id:
-                    runtime["demo_inventory_version"] = DEMO_INVENTORY_VERSION
+                    runtime["demo_inventory_version"] = (
+                        DEMO_INVENTORY_VERSION,
+                        "fixed-title-size-v1",
+                    )
                 key = self.cache.key(request, pinned, runtime)
                 cached, cache_status = self.cache.get(key)
                 phases["setup_cache_seconds"] = time.perf_counter() - started

@@ -5,6 +5,8 @@ import re
 
 from psycopg.types.json import Jsonb
 
+from app.clothing_sizes import WAIST_BY_INSEAM, WAIST_SIZE, waist_size
+
 SOURCE = "simulated_demo"
 VERSION = 1
 LOW_STOCK = 4
@@ -59,7 +61,31 @@ def _options(record, axis, selected):
     return list(unique.values())[:6]
 
 
-def _variant_options(record):
+def fixed_size(record):
+    """A single explicit title measurement outranks generated sizes."""
+    title = record["title"]
+    if record["category"]["family"] == "apparel" and re.search(
+        r"\b(?:jeans|trousers|pants|shorts|chinos)\b", title, re.I
+    ):
+        match = WAIST_SIZE.search(title) or WAIST_BY_INSEAM.search(title)
+        if match:
+            width, length = waist_size(match[0])
+            return "W" + width + (" L" + length if length else "")
+    if record["category"]["family"] == "footwear":
+        matches = list(
+            re.finditer(
+                r"\b(?:(US|UK|EU)\s+(\d{1,2}(?:\.5)?)|(\d{1,2}(?:\.5)?)\s+(?:[MWN] )?(US|UK|EU))(?!\w|[./-]\d)",
+                title,
+                re.I,
+            )
+        )
+        if len(matches) == 1 and not re.search(r"\d\s*[-/]\s*\d", title):
+            m = matches[0]
+            return (m[1] or m[4]).upper() + " " + (m[2] or m[3])
+    return None
+
+
+def _variant_options(record, *, legacy=False):
     title = record["title"]
     family = record["category"]["family"]
     size = normalize_demo_size(_claim(record, "size"))
@@ -69,6 +95,8 @@ def _variant_options(record):
         match = VOLUME.search(title)
         volume = match.group() if match else ""
     selected = {k: v for k, v in (("size", size), ("color", color), ("volume", volume)) if v}
+    if not legacy and (fixed := fixed_size(record)):
+        return [dict(selected, size=fixed)]
     for axis in ("size", "color"):
         choices = _options(record, axis, selected.get(axis))
         if len(choices) > 1:
@@ -120,12 +148,12 @@ def _variant_options(record):
     return [selected]
 
 
-def seeded_inventory(record):
+def seeded_inventory(record, *, legacy=False):
     product_id = record["product_id"]
     seed = _number(f"demo-{VERSION}/{product_id}")
     bucket = seed % 100
     quantity = 0 if bucket < 9 else 1 + seed % LOW_STOCK if bucket < 24 else 8 + seed % 43
-    options = _variant_options(record)
+    options = _variant_options(record, legacy=legacy)
     # A product with several options can have an unavailable variant while other
     # options remain in stock. Sum the actual variant quantities for every surface.
     slots = list(range(len(options)))

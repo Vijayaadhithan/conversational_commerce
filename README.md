@@ -50,3 +50,9 @@ Local interactive schema: `http://127.0.0.1:8000/docs`. Protected routes require
 bearer token; conversation creation and messages also require an idempotency key.
 The terminal client, `.venv/bin/python scripts/chat.py --commerce`, handles both.
 See [access control](docs/operations.md#access-control) before exposing the service.
+
+## Merchant integration
+
+See the [opt-in merchant feed and cart API](docs/merchant.md) for importing
+a retailer's variant feed, searching it and handing off a reviewed cart.
+The demo stays on simulated stock until a merchant integration is explicitly used.

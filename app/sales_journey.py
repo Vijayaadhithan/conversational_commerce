@@ -176,9 +176,51 @@ def matching_tasks(state, name, scope):
     return [task for task in state.tasks if keys & product_keys(task.query)]
 
 
+def work_outfit(text):
+    """Read an occasion, goal and one optional total, irrespective of clause order."""
+    if not re.search(r"\b(?:first day|start(?:ing)? (?:a |my )?new (?:job|role))\b", text):
+        return None
+    if not re.search(r"\b(?:work|office|job|role)\b", text):
+        return None
+    if not re.search(
+        r"\b(?:outfit|what to wear|clothes|something to wear|everything|look)\b", text
+    ):
+        return None
+    price = list(
+        re.finditer(
+            r"(?:(under|below|less than|up to|at most|within) )?\$(\d{1,6}(?:\.\d\d?)?)(?![\d.,]\d)",
+            text,
+        )
+    )
+    if len(price) > 1 or (price and not 0 < Decimal(price[0][2]) <= 999999):
+        return None
+    # Decline incomplete parsing rather than losing a size, a recipient or other conditions.
+    remainder = text if not price else text[: price[0].start()] + " " + text[price[0].end() :]
+    if re.search(r"\b(?:not|don't want|without|except|no|avoid|each|per)\b", remainder):
+        return None
+    filler = set(
+        "i i'm im i’ve i've my me a the an at for to of on is in and with it can could you help please need want have got starting start new job role work office first day tomorrow next week outfit everything full something wear what clothes look pick choose find put together get dress suggest recommend spend budget total altogether overall max maximum only just keep around today don't know should do some".split()
+    )
+    if set(re.findall(r"[\w'$]+", remainder)) - filler:
+        return None
+    if not price:
+        return (text, None, None, None)
+    return (
+        text,
+        None,
+        "under" if price[0][1] in {"under", "below", "less than"} else "up to",
+        price[0][2],
+    )
+
+
 def shopping_bundle(store, search, record, body, identity):
     text = body.message.lower().replace("’", "'").strip(" !?.")
-    swap = SWAP.fullmatch(text)
+    swap_text = re.sub(
+        rf"^i (?:like|love|want to keep) (?:the )?(?P<keep>{SUPPORTED}(?: and (?:the )?{SUPPORTED})*)[.,! ]+(?=(?:can |could |please )?(?:we |you )?(?:swap|change|replace|switch) )(.+)$",
+        r"\2. keep \g<keep>",
+        text,
+    )
+    swap = SWAP.fullmatch(swap_text)
     spec = parse_combination(text)
     saving = SAVE.fullmatch(text)
     changing = re.fullmatch(
@@ -191,7 +233,7 @@ def shopping_bundle(store, search, record, body, identity):
     if not (spec or changing or saving or remaining or swap):
         if record.get("storefront_id") != "clothing" or len(text) > 180:
             return None
-        first_day = re.fullmatch(
+        first_day = work_outfit(text) or re.fullmatch(
             r"(?:(?:i have|i've got|my budget is) \$?(\d{1,6}(?:\.\d{1,2})?)(?: dollars)?[,. ]+)?(?:i need |i want |help me (?:find|pick) )?(?:everything|an outfit|a full outfit|something to wear) for (?:my |the )?first day (?:at work|in the office|at my new job)(?: (under|up to) \$?(\d{1,6}(?:\.\d{1,2})?)(?: total)?)?",
             text,
         )
@@ -207,9 +249,15 @@ def shopping_bundle(store, search, record, body, identity):
             r"(?:what should i wear (?:to|for)|i need (?:an? )?outfit for|help me dress for) (?:my |a |an )?(?:job )?(wedding|date|interview|party|dinner)(?: tomorrow| this weekend| tonight)?",
             text,
         )
+        pieces_text_input = re.sub(
+            r"^(?:i(?:'d like| want| need)|let's do|maybe|please) ", "", text
+        )
+        pieces_text_input = re.sub(
+            r", *(?:and )?", " and ", pieces_text_input.removesuffix(" please")
+        )
         pieces = re.fullmatch(
             r"(?:a )?(?:shirt and (?:pants|trousers)|dress and (?:a )?jacket)(?: (?:with|and|plus) shoes)?",
-            text,
+            pieces_text_input,
         )
         budget = re.fullmatch(
             r"(?:around |about |under |up to )?\$?\d{1,6}(?:\.\d{1,2})?(?: dollars)?", text
@@ -247,7 +295,7 @@ def shopping_bundle(store, search, record, body, identity):
             and pieces
         ):
             brief = {**last["work_brief"], "step": "budget"}
-            pieces_text = text.replace(" with shoes", " and shoes")
+            pieces_text = pieces_text_input.replace(" with shoes", " and shoes")
             if not brief["limit"]:
                 reply = "What’s your total budget for those items?"
         elif event == "first day at work" and last.get("pieces") and budget:
@@ -261,7 +309,7 @@ def shopping_bundle(store, search, record, body, identity):
             event = occasion[1]
             reply = f"For your {event}, would you like a shirt and trousers, a dress and jacket, or a different combination?"
         elif event and event != "first day at work" and not last.get("pieces") and pieces:
-            pieces_text = text.replace(" with shoes", " and shoes")
+            pieces_text = pieces_text_input.replace(" with shoes", " and shoes")
             reply = f"What would you like to spend in total for your {event}?"
         elif event and last.get("pieces") and budget:
             amount = re.search(r"\d+(?:\.\d{1,2})?", text)[0]

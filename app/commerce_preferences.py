@@ -5,6 +5,7 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 
 from app.clothing_sizes import WAIST_BY_INSEAM, WAIST_SIZE, waist_size
+from app.commerce_brief import KIN, SIZE, size_value
 from app.commerce_errors import IntentError, PreferenceConflict
 from app.commerce_goals import semantic_product_family, semantic_product_scope
 from app.commerce_models import (
@@ -277,6 +278,50 @@ def _apply_literal_filters(task, fields, plan, message, scope):
                     "value": department,
                     "evidence": literal,
                     "source": "explicit_recipient_mapping",
+                }
+    if plan.recommendation_requested is not False and plan.intent in {
+        "search",
+        "refine",
+        "new_task",
+    }:
+        if scope == "fashion" and not any(c.field == "recipient" for c in plan.changes):
+            people = list(KIN.finditer(message))
+            if (
+                len(people) == 1
+                and not re.search(
+                    r"\b(?:not|except|instead of|no longer|remove|forget|rather than|isn't)\b",
+                    message,
+                    re.I,
+                )
+                and re.search(r"\b(?:for|gift|present)\b", message, re.I)
+            ):
+                task.recipient = people[0][0]
+                task.sources["recipient"] = {
+                    "value": task.recipient,
+                    "evidence": task.recipient,
+                    "source": "user",
+                }
+        if scope == "footwear" and not re.search(
+            r"\b(?:remove|forget|clear|except|avoid|without|not|no longer|rather than|don't|do not|any size)\b",
+            message,
+            re.I,
+        ):
+            sizes = list(SIZE.finditer(message))
+            if len(sizes) > 1 or (sizes and re.search(r"\d\s*(?:or|and|[-/])\s*\d", message, re.I)):
+                raise PreferenceConflict(
+                    "Which single shoe size and sizing system should I use first?"
+                )
+            if (
+                sizes
+                and not negated(sizes[0][0], message)
+                and not re.search(r"\b(?:no|exclude)\s+(?:size\s+)?(?:us|uk|eu)\b", message, re.I)
+            ):
+                value = size_value(sizes[0])
+                fields["attributes"]["size"] = value
+                task.sources["attribute.size"] = {
+                    "value": value,
+                    "evidence": sizes[0][0],
+                    "source": "user",
                 }
     if "department" not in fields["attributes"]:
         fields["department_exclusive"] = None

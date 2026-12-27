@@ -255,3 +255,16 @@ def test_five_hundred_combination_budgets():
                 assert selection is None
             else:
                 assert selection and selection[1] < limit
+
+
+def test_free_form_outfit_discovery(retail):
+    send, *_ = retail
+    assert (
+        "dress code"
+        in send(
+            "I'm starting a new job and need an outfit for my first day. I can spend $150 in total."
+        )["reply"]
+    )
+    assert "trousers" in send("smart casual")["reply"]
+    bundle = send("a shirt, trousers and shoes")["outfit"]
+    assert bundle["total"] == "113.00" and bundle["spec"]["budget"] == "150"

@@ -67,7 +67,8 @@ def test_continuous_dialogue(shop):
         "there is no images in any of it .. why?",
         result_context={"turn_id": first["turn"], "failed_images": ids},
     )
-    assert "4 failed" in issue["reply"]
+    assert len(ids) == 3
+    assert "3 failed" in issue["reply"]
     assert send("I mean the recently shown socks")["dialogue_act"] == "photo_problem"
     assert len(calls) == 1
     assert not send("do you have blanket ?")["products"]
@@ -135,7 +136,8 @@ def test_profile_isolation_overrides_and_removal(shop):
 def test_marked_comparison_and_cart(shop):
     new, _, _, _, portal = shop
     send = new()
-    batch = send("show me shirts")
+    batch = send("show me 4 shirts")
+    assert len(batch["products"]) == 4
     ids = [p["product_id"] for p in batch["products"]]
     ask = "compare the products that i marked to compare.."
     for marked in [[], ids[:1], ids[:1] * 2, [*ids[:1], "amazon:B000000009"]]:

@@ -247,6 +247,8 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
                 )
         else:
             opening += f" For {recipient}."
+    if task.recipient.lower().startswith("my ") and task.filters.storefront_id == "fashion":
+        opening += " I kept your " + task.recipient[3:] + " in mind."
     office = cards_in_ui and re.search(OFFICE_USE, f"{task.query} {task.need}", re.I)
     if office:
         formal = next(
@@ -297,13 +299,18 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             opening += " The available listings don’t confirm warmth."
         if "size" not in task.filters.attributes:
             opening += " What shoe size should I look for?"
-    elif highlight is None:
+    elif highlight is None and products and not products[0].get("selection"):
         highlight = recommendation_highlight(products)
     if highlight and not snow_match and not office:
         opening += " " + highlight
         if cards_in_ui:
             opening += price_alternative(products, highlight)
-    if cards_in_ui and not (highlight or snow_match or office) and count > 1:
+    if (
+        cards_in_ui
+        and not (highlight or snow_match or office)
+        and count > 1
+        and not products[0].get("selection")
+    ):
         priced = [
             (price_in_usd(p), i) for i, p in enumerate(products, 1) if price_in_usd(p) is not None
         ]

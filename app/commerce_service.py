@@ -15,6 +15,7 @@ from app.catalog import CatalogError
 from app.chat_service import ChatService
 from app.choice_memory import learn_feedback, personalize, prepare_choices
 from app.commerce_answer import natural_answer, select_listing_highlight
+from app.commerce_brief import literal_brief
 from app.commerce_dialogue import clean_concerns, dialogue_decision, dialogue_turn, prepare_dialogue
 from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
@@ -78,14 +79,20 @@ class CommerceTurnService:
         command = direct_reply = resolved = None
         if state.storefront_id and not (validated_plan or policy_reply or prepare_commit):
             command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
+            if not (direct_reply or validated_plan) and self.settings.commerce_fast_path:
+                validated_plan = literal_brief(state, message)
             if not direct_reply and scoped_attributes(state, message):
                 validated_plan = shared_refinement_plan(state, message)
-            elif not direct_reply and (
-                not state.browsing_paused
-                or re.search(
-                    r"\b(?:show|find|give|want|need|looking for|recommend|browse|search|do you have)\b",
-                    message,
-                    re.I,
+            elif (
+                not direct_reply
+                and not validated_plan
+                and (
+                    not state.browsing_paused
+                    or re.search(
+                        r"\b(?:show|find|give|want|need|looking for|recommend|browse|search|do you have)\b",
+                        message,
+                        re.I,
+                    )
                 )
             ):
                 resolved = resolve_request(state, message)
@@ -277,6 +284,16 @@ class CommerceTurnService:
                     if state.active() and state.active().query == request.product_goal
                     else None,
                 )
+                if (
+                    "size" in request.filters.attributes
+                    and "size" not in original_attributes
+                    and request.filters.storefront_id
+                ):
+                    request = request.model_copy(
+                        update={
+                            "filters": request.filters.model_copy(update={"demo_in_stock": True})
+                        }
+                    )
                 search_calls += 1
                 if progress:
                     progress("Finding products that match your preferences…")
@@ -311,7 +328,14 @@ class CommerceTurnService:
                     if searched.get("available_relaxation") in applied:
                         searched.pop("available_relaxation")
                 accumulate_search_stages(search_stages, searched)
-                return personalize(searched, choices, anchor=record.get("anchor"))
+                result = personalize(searched, choices, anchor=record.get("anchor"))
+                if (
+                    self.settings.commerce_sales_shortlists
+                    and state.storefront_id
+                    and not (prepare_commit or policy_reply or plan.requests or service_topics)
+                ):
+                    result = {**result, "guided_selection": True}
+                return result
 
             remaining = planner_budget - timings.seconds.get("intent_seconds", 0.0)
             deadline = asyncio.timeout(remaining if planner_budget else None)
@@ -447,6 +471,8 @@ class CommerceTurnService:
             commerce.pop("offered_filter_removal", None)
         if commerce.get("dialogue_act") or commerce["action"] == "handoff":
             route = {"mode": "fast", "reason": commerce.get("dialogue_act", "storefront_handoff")}
+        elif commerce.get("selection_summary") and not (policy_reply or prepare_commit):
+            route = {"mode": "fast", "reason": "ranked_shortlist"}
         elif commerce.get("offered_filter_removal"):
             route = {"mode": "fast", "reason": "verified_alternative"}
         elif commerce.get("planner_outcome") == "deadline":

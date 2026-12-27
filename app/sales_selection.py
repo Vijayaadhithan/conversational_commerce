@@ -1,0 +1,145 @@
+"""A shortlist is drawn only from the already eligible, personalized result set."""
+
+import re
+from decimal import Decimal
+
+from app.commerce_brief import KIN, SUBTLE
+from app.portal_shop import price_in_usd
+from app.sales_decision import listing_rating
+
+LOUD = re.compile(
+    r"\b(?:iced|bling|hip[- ]hop|rhinestones?|glitter|oversized|flashy|large face|chunky)\b", re.I
+)
+SIMPLE = re.compile(
+    r"\b(?:slim|minimal(?:ist)?|simple|classic|thin|small|petite|plain|understated)\b", re.I
+)
+OFFICE = re.compile(r"\b(?:office|interview|professional)\b", re.I)
+OFFICE_CONFLICT = re.compile(
+    r"\b(?:tactical|uniform|military|aloha|hawaiian|costume|beach|pajamas?|gym|sportswear)\b", re.I
+)
+
+
+def rating_evidence(row):
+    count = (row.get("rating") or {}).get("count") or 0
+    rating = listing_rating(row)
+    return rating if rating and count >= 10 else Decimal(0)
+
+
+def recommendable(row):
+    quality = row.get("listing_quality") or {}
+    return (
+        (row.get("demo_inventory") or {}).get("quantity", 1) > 0
+        and price_in_usd(row) is not None
+        and not any(
+            quality.get(k) for k in ("cautions", "feedback_conflicts", "contradicted_concerns")
+        )
+    )
+
+
+def recipient_conflict(title, recipient):
+    match = KIN.fullmatch(recipient)
+    if not match:
+        return False
+    target = match[1].casefold()
+    women = bool(re.search(r"\b(?:women(?:['’]?s)?|ladies|female)\b", title, re.I))
+    men = bool(re.search(r"\b(?:men(?:['’]?s)?|male)\b", title, re.I))
+    return (target in {"mom", "mother", "wife", "sister", "mum"} and men and not women) or (
+        target in {"dad", "father", "husband", "brother"} and women and not men
+    )
+
+
+def matches_context(row, task):
+    title = row["title"]
+    return not (
+        (SUBTLE.search(task.need) and LOUD.search(title))
+        or (OFFICE.search(task.query + " " + task.need) and OFFICE_CONFLICT.search(title))
+        or (
+            not task.filters.attributes.get("department")
+            and recipient_conflict(title, task.recipient)
+        )
+    )
+
+
+def shortlist(rows, task):
+    subtle = bool(SUBTLE.search(task.need))
+    office = bool(OFFICE.search(task.query + " " + task.need))
+    eligible = [r for r in rows if recommendable(r) and matches_context(r, task)]
+
+    def order(row):
+        title = row["title"]
+        quality = row.get("listing_quality") or {}
+        return (
+            -quality.get("supported_concerns", 0),
+            subtle and not SIMPLE.search(title),
+            office
+            and not re.search(r"\b(?:dress shirt|tailored|button[- ]down|oxford)\b", title, re.I),
+        )
+
+    eligible.sort(key=order)
+    if not eligible:
+        return []
+    first = eligible[0]
+    cheapest = min(eligible, key=price_in_usd)
+    # Keep the first two personalized matches in rank order. Reserve the
+    # remaining slot for price diversity, then score value on the visible set.
+    result = eligible[:2]
+    if cheapest not in result:
+        result.append(cheapest)
+    else:
+        result = eligible[:3]
+    rated = [r for r in result if rating_evidence(r) >= 4]
+    value = min(rated, key=price_in_usd) if rated else None
+    output = []
+    for row in result:
+        roles = []
+        reasons = []
+        if row is first:
+            roles.append("My pick")
+            title = row["title"]
+            detail = (
+                SIMPLE.search(title)
+                if subtle
+                else re.search(
+                    r"\b(?:non[- ]iron|button[- ]down|tailored|oxford|walking|cotton|short sleeves?)\b",
+                    title,
+                    re.I,
+                )
+            )
+            if detail:
+                reasons.append(f"listed as {detail[0].lower()}")
+            elif task.filters.attributes.get("fragrance_free"):
+                reasons.append("labelled fragrance-free")
+            elif task.filters.attributes.get("size") and task.filters.demo_in_stock:
+                reasons.append("matches your size in demo stock")
+            else:
+                reasons.append("top ranked for your request")
+        if row is value:
+            roles.append("Best value")
+            reasons.append(
+                f"lowest price here with at least 4 stars and 10 ratings ({rating_evidence(row)}/5 from {row['rating']['count']})"
+            )
+        if row is cheapest:
+            roles.append("Budget pick")
+            saving = price_in_usd(first) - price_in_usd(row)
+            reasons.append(
+                f"saves ${saving:.2f} vs my pick" if saving else "lowest listed price here"
+            )
+        if not roles:
+            roles.append("Alternative")
+            reasons.append(
+                f"{rating_evidence(row)}/5 from {row['rating']['count']} ratings"
+                if rating_evidence(row)
+                else "another match for your filters"
+            )
+        output.append({**row, "selection": {"roles": roles, "reasons": reasons}})
+    return output
+
+
+def summary(rows):
+    return (
+        " · ".join(
+            f"{' / '.join(row['selection']['roles'])} #{i} (${price_in_usd(row):.2f}, {', '.join(row['selection']['reasons'])})"
+            for i, row in enumerate(rows, 1)
+        )
+        + "."
+    )

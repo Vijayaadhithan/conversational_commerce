@@ -14,7 +14,13 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app import routes_conversations, routes_operations, routes_portal, routes_search
+from app import (
+    routes_conversations,
+    routes_merchant,
+    routes_operations,
+    routes_portal,
+    routes_search,
+)
 from app.api_access import RequestAccess
 from app.api_schema import configure_schema
 from app.chat_service import ChatService
@@ -168,6 +174,7 @@ def create_app(
                 app.state.metrics.increment("monitor_failures_total")
             await asyncio.sleep(operations.monitor_interval)
 
+    routes_merchant.register_routes(app, access, transport)
     routes_portal.register_routes(app, access)
     routes_conversations.register_routes(app, access, service)
     routes_search.register_routes(app, access)

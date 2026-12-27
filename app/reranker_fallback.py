@@ -150,6 +150,7 @@ class RerankerWithFallback:
         self._reasons = Counter()
         self._lock = threading.Lock()
         self.last_backend = None
+        self._resume_at = 0.0
 
     def close(self):
         self.primary.close()
@@ -164,6 +165,11 @@ class RerankerWithFallback:
             return self._reasons.total()
 
     def rank(self, query, documents, top_k, *, preserve_query=False):
+        check_deadline()
+        with self._lock:
+            cooling = time.monotonic() < self._resume_at
+        if cooling:
+            return self._local("rate_limit_cooldown", query, documents, top_k, preserve_query)
         try:
             result = self.primary.rank(query, documents, top_k, preserve_query=preserve_query)
         except HTTPException as exc:
@@ -173,11 +179,23 @@ class RerankerWithFallback:
             reason = "circuit_open"
         except VoyageFailure as exc:
             reason = exc.reason
+            if reason == "rate_limit":
+                retry = exc.retry_after or ""
+                delay = (
+                    int(retry) if retry.isascii() and retry.isdigit() and len(retry) <= 8 else 60
+                )
+                with self._lock:
+                    self._resume_at = max(
+                        self._resume_at, time.monotonic() + min(600, max(1, delay))
+                    )
         except RuntimeError:
             reason = "unavailable"
         else:
             self.last_backend = "voyage"
             return result
+        return self._local(reason, query, documents, top_k, preserve_query)
+
+    def _local(self, reason, query, documents, top_k, preserve_query):
         check_deadline()
         started = time.perf_counter()
         try:

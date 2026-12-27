@@ -368,8 +368,11 @@ def direct_plan(message):
     if simple_budget_requests(message):
         return IntentPlan(intent="search", evidence=message, recommendation_requested=True)
     if re.fullmatch(
-        r"(?:please )?(?:(?:the )?same (?:style|vibe|look)|(?:(?:show|find|give) me )?(?:more|something|others) like (?:that(?: one)?|it|this one))"
-        r",? (?:but )?(?:cheaper|less expensive)(?: please)?",
+        r"(?:(?:please|can you|could you|do you have|have you got|got|any chance of) )*"
+        r"(?:(?:the )?same (?:style|vibe|look)|(?:(?:show|find|give)(?: me)? )?"
+        r"(?:more|something|anything|others|options|any(?:thing)? else|any others?) "
+        r"(?:like|similar to) (?:that(?: one)?|it|this(?: one)?|option \d+))"
+        r"[, ]+(?:(?:but|only|a bit|a little|that's|that is) )*(?:cheaper|less expensive|lower[ -]priced|at a lower price)(?: please)?",
         text,
     ):
         return IntentPlan(

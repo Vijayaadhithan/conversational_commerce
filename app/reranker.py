@@ -117,8 +117,9 @@ class LocalReranker:
 
 
 class VoyageFailure(RuntimeError):
-    def __init__(self, reason):
+    def __init__(self, reason, retry_after=None):
         self.reason = reason
+        self.retry_after = retry_after
         super().__init__(f"Voyage reranking failed ({reason})")
 
 
@@ -221,7 +222,7 @@ class VoyageReranker:
             reason = {401: "auth", 403: "auth", 429: "rate_limit"}.get(
                 status, "upstream_5xx" if status >= 500 else "upstream_rejected"
             )
-            raise VoyageFailure(reason) from None
+            raise VoyageFailure(reason, exc.response.headers.get("retry-after")) from None
         except (httpx.TimeoutException, TimeoutError):
             raise VoyageFailure("timeout") from None
         except httpx.HTTPError:

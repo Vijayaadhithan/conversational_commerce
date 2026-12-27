@@ -173,7 +173,7 @@ class OperationalMiddleware:
                     (b"x-content-type-options", b"nosniff"),
                 ]
                 if scope["path"].startswith(
-                    ("/conversations", "/products", "/rerank", "/ops/", "/portal/")
+                    ("/conversations", "/products", "/merchant/", "/rerank", "/ops/", "/portal/")
                 ):
                     if not any(key.lower() == b"cache-control" for key, _ in message["headers"]):
                         message["headers"].append((b"cache-control", b"no-store"))
@@ -239,6 +239,8 @@ class OperationalMiddleware:
                         else ("rerank" if scope["path"] == "/rerank" else "shopping")
                     )
                 )
+                if scope["path"].startswith("/merchant/"):
+                    needed = "merchant"
                 if needed not in principal["scopes"].split(","):
                     return await respond(403, "Token does not permit this operation")
             if scope["path"].startswith("/ops/") and principal["role"] != "admin":
