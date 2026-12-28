@@ -245,7 +245,7 @@ def test_named_similarity_searches_immediately_and_omits_the_reference_on_each_p
     assert search.calls[0].filters.family == "skin_care"
     assert search.calls[0].filters.brand is None
     assert search.calls[0].query == search.calls[1].query
-    for result, expected in ((first, 19), (next_page, 10)):
+    for result, expected in ((first, 15), (next_page, 14)):
         assert result["action"] == "recommend"
         assert f"similar to {title}" in result["reply"]
         assert len(result["products"]) == expected

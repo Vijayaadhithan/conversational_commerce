@@ -189,6 +189,15 @@ def budget_text(message):
     )
 
 
+_US_PRICE = r"(?:usd\s*|\$\s*)?(\d{1,7}(?:\.\d{1,2})?)(?:\s*(?:usd|dollars?))?"
+PRICE_RANGE = re.compile(rf"\bfrom\s+{_US_PRICE}\s+to\s+{_US_PRICE}(?!\w|\.\d)", re.I)
+NO_PRICE = re.compile(
+    r"\b(?:(?:i\s+)?(?:don['’]?t|do not)\s+have\s+(?:any |a )?|no |without (?:any |a )?)"
+    r"(?:price (?:constraints?|restrictions?|limits?|caps?)|budget(?: (?:constraints?|restrictions?|limits?))?)\b",
+    re.I,
+)
+
+
 def budget_overrides(message):
     text = budget_text(message)
     number = r"\$?\s*(\d+(?:\.\d{1,2})?)(?!\d|\.\d|,\d)"
@@ -210,6 +219,9 @@ def budget_overrides(message):
     match = re.search(r"between\s*" + number + r"\s*and\s*" + number, text)
     if match:
         result.update(min_price=match.group(1), max_price=match.group(2))
+    if span := PRICE_RANGE.search(text):
+        if re.search(r"\$|usd|dollars?", span[0]) and not re.search(FOREIGN_CURRENCY, text, re.I):
+            result.update(min_price=span[1], max_price=span[2])
     return result
 
 
@@ -247,6 +259,8 @@ def can_clear(field, quote):
         quote,
     ):
         return False
+    if field in {"min_price", "max_price"} and NO_PRICE.fullmatch(quote):
+        return True
     aliases = {
         "query": r"search|product|start over",
         "need": r"need|skin|hair|concern",

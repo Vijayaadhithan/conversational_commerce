@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from app.commerce_brief import literal_brief
+from app.commerce_brief import browse_plan, literal_brief
 from app.commerce_dialogue import prepare_dialogue
 from app.commerce_goals import DROP_MOISTURIZING, TOP_RATED_CLOTHING
 from app.commerce_intent_rules import filter_edit_plan, fresh_search_request
@@ -39,10 +39,29 @@ def prepare_turn(
 ):
     """Preserve the original utterance for storage when a command expands into a search."""
     command = direct_reply = resolved = None
+    # Reset before resolving references, defaults or refinements against an old task.
+    restart = (
+        fresh_search_request(message)
+        if state.storefront_id and not (validated_plan or service_turn)
+        else None
+    )
+    if restart:
+        original_message = original_message or message
+        message = restart
+        state = ShoppingState(storefront_id=state.storefront_id, turns=state.turns)
+        dialogue = []
     if state.storefront_id and not (validated_plan or service_turn):
         command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
         if not (direct_reply or validated_plan) and fast_path:
-            validated_plan = literal_brief(state, message)
+            validated_plan = browse_plan(state, message)
+            if validated_plan and state.storefront_id == "clothing":
+                corrected = re.sub(r"^\s*not (?:the )?shoes?\b[\s,!.]+", "", message, flags=re.I)
+                if corrected != message:
+                    original_message = original_message or message
+                    message = corrected
+                    validated_plan.evidence = message
+            elif not validated_plan:
+                validated_plan = literal_brief(state, message)
         if not direct_reply and scoped_attributes(state, message):
             validated_plan = shared_refinement_plan(state, message)
         elif (
@@ -160,13 +179,7 @@ def prepare_turn(
             recommendation_requested=True,
             changes=[Change(field="query", value="clothing", evidence="clothing")],
         )
-    restart = fresh_search_request(message) if state.storefront_id else None
-    if restart:
-        original_message = original_message or message
-        message = restart
-        state = ShoppingState(storefront_id=state.storefront_id, turns=state.turns)
-        dialogue = []
-    elif not validated_plan and (focused := focused_catalog_request(state, message)):
+    if not validated_plan and (focused := focused_catalog_request(state, message)):
         original_message = original_message or message
         message = focused
     return PreparedTurn(

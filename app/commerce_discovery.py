@@ -47,7 +47,11 @@ def intent_clarification(saved, message):
             elif re.search(r"\b(?:which|compare|pick|better|difference)\b", message, re.I):
                 reply = "Which two option numbers should I compare, and what matters most to you?"
             elif re.search(r"\b(?:size|us|uk|eu)\b", message, re.I):
-                reply = f"Which size should I use for {active.query}? Include the sizing system for shoes."
+                reply = (
+                    f"Which shoe size should I use for {active.query} (US, UK or EU)?"
+                    if state.storefront_id == "footwear"
+                    else "Which item and size would you like?"
+                )
             elif state.pending_kind == "intent_repair" and reply == state.pending_question:
                 reply = f"Let’s change one detail at a time for {active.query}. What’s the most important requirement?"
         if state.pending_kind == "intent_repair" and not displayed:

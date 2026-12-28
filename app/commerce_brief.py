@@ -5,10 +5,13 @@ import re
 from app.commerce_models import Change, IntentPlan
 from app.commerce_text import (
     CLOTHING_COLOR,
+    NO_PRICE,
+    PRICE_RANGE,
     PURE_FABRIC,
     budget_overrides,
     normalized,
     product_mentions,
+    requested_product_count,
 )
 from app.storefronts import FAMILY_STOREFRONT
 
@@ -126,4 +129,159 @@ def literal_brief(state, message):
         evidence=message,
         recommendation_requested=True,
         changes=changes,
+    )
+
+
+APPAREL_SIZE = r"xxs|xs|s|m|l|xl|xxl|[23]xl|small|medium|large|extra (?:large|small)"
+GARMENT_SIZE = re.compile(rf"""\bsize\s*["'“]?({APPAREL_SIZE})\b|\b({APPAREL_SIZE})\s+size\b""")
+STYLE_LINK = re.compile(r"\b(?:same|similar)\s+(?:pattern|style|design|look)s?\b", re.I)
+
+
+def browse_plan(state, message):
+    """Recognize a single ordinary browse request only when every qualifier is understood."""
+    if not state.storefront_id or len(message) > 450 or len(state.displayed_task_ids) > 1:
+        return None
+    active = state.active()
+    text = normalized(message).strip(" .!?")
+    if not text or re.search(
+        r"\b(?:don['’]?t|do not|never)\s+(?:show|remove|ignore|drop|clear|forget)\b", text
+    ):
+        return None
+    changes = []
+    clear = NO_PRICE.search(text)
+    span = PRICE_RANGE.search(text)
+    ceiling = PRICE.search(text)
+    if sum(bool(m) for m in (clear, span, ceiling)) > 1:
+        return None
+    if clear:
+        changes.extend(
+            Change(field=k, value=None, evidence=clear[0]) for k in ("min_price", "max_price")
+        )
+        text = text.replace(clear[0], " ", 1)
+    elif price := span or ceiling:
+        bounds = budget_overrides(message)
+        if not bounds or (span and len(bounds) != 2):
+            return None
+        text = text.replace(price[0], " ", 1)
+    if (
+        active
+        and active.query
+        and (clear or span or ceiling or re.search(r"\b(?:all|everything)\b", text))
+        and re.fullmatch(
+            r"[\s,.!]*(?:(?:please )?(?:show|give|list)(?: me)? (?:all|everything)(?: (?:options|products))?)?[\s,.!]*",
+            text,
+        )
+    ):
+        return IntentPlan(
+            intent="refine",
+            scope="shopping",
+            evidence=message,
+            changes=changes,
+            recommendation_requested=True,
+        )
+    if state.storefront_id != "clothing":
+        return None
+    if (
+        active
+        and active.filters.family == "apparel"
+        and (
+            fabric := re.fullmatch(
+                r"(?:only )?(cotton|linen|silk|wool|denim)(?: preferred| only)?", text
+            )
+        )
+    ):
+        return IntentPlan(
+            intent="refine",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[Change(field="attribute.material", value=fabric[1], evidence=fabric[1])],
+        )
+    text = re.sub(r"^not (?:the )?shoes?\b[\s,!.]+", "", text)
+    text = re.sub(r"^(?:hey|hi|hello)[\s,.!]+", "", text)
+    text = re.sub(r"^just (?:thinking|thought) of buying\b", "", text)
+    if re.search(r"\bbaby\s+dress(?:es)?\b", text):
+        text = re.sub(r"\bbaby\b", "", text, count=1)
+    mentions = product_mentions(text)
+    linked_style = STYLE_LINK.search(text)
+    if linked_style:
+        if not active or not active.shown or active.filters.family != "apparel":
+            return None
+        text = text.replace(linked_style[0], " ", 1)
+    if mentions:
+        if len(mentions) != 1 or mentions[0][2] != "apparel":
+            return None
+        goal = mentions[0][3]
+        if not re.fullmatch(
+            r"shirts?|shorts|pants|trousers|jeans|jackets?|tops?|dresses|dress|skirts?|socks|sweaters?",
+            goal,
+        ):
+            return None
+        changes.append(Change(field="query", value=goal, evidence=goal))
+        start, end = mentions[0][:2]
+        text = text[:start] + " " + text[end:]
+    elif not active or active.filters.family != "apparel":
+        return None
+    if size := GARMENT_SIZE.search(text):
+        value = size[1] or size[2]
+        changes.append(
+            Change(
+                field="attribute.size",
+                value=value.upper() if len(value) <= 3 else value,
+                evidence=size[0],
+            )
+        )
+        text = text.replace(size[0], " ", 1)
+    if office := re.search(r"\boffice (?:wear|purpose|meeting)\b", text):
+        changes.append(Change(field="need", value=office[0], evidence=office[0]))
+        text = text.replace(office[0], " ", 1)
+    if audience := re.search(r"\b(?:men|women|boy|girl)(?:['’]?s)?\b", text):
+        text = text[: audience.start()] + " " + text[audience.end() :]
+    if count := requested_product_count(message):
+        text = re.sub(rf"\b{count}\b", " ", text, count=1)
+    if not (mentions or size or office or clear or span or ceiling):
+        return None
+    if (
+        active
+        and active.filters.audience
+        and not (
+            audience
+            or linked_style
+            or size
+            or office
+            or clear
+            or span
+            or ceiling
+            or re.search(r"\bbaby\b", message, re.I)
+        )
+    ):
+        return None
+    if not mentions and state.browsing_paused:
+        return None
+    words = re.sub(r"""[.,!?"“”]+""", " ", text).split()
+    if set(words) - (
+        FILLER
+        | {
+            "all",
+            "plan",
+            "planning",
+            "buy",
+            "fro",
+            "shwo",
+            "can",
+            "could",
+            "would",
+            "you",
+            "of",
+            "items",
+            "options",
+        }
+    ):
+        return None
+    return IntentPlan(
+        intent="search" if mentions else "refine",
+        scope="shopping",
+        evidence=message,
+        changes=changes,
+        recommendation_requested=True,
     )

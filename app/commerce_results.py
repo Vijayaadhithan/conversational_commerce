@@ -17,7 +17,7 @@ from app.commerce_goals import (
     TOP_RATED_CLOTHING,
 )
 from app.commerce_models import RECENT_PRODUCT_LIMIT
-from app.commerce_query import RecommendationQuery
+from app.commerce_query import RecommendationQuery, wants_shortlist
 from app.commerce_replies import recommendation_reply
 from app.commerce_text import normalized
 from app.demo_inventory import available
@@ -41,6 +41,7 @@ def _select_rows(state, task, plan, message, response, spec, correction, named_r
     if (
         state.storefront_id == "clothing"
         and re.search(OFFICE_USE, product_goal, re.I)
+        and wants_shortlist(message)
         and not requested
     ):
         rows = office_shortlist(rows)
@@ -49,6 +50,7 @@ def _select_rows(state, task, plan, message, response, spec, correction, named_r
         rows = [row for row in rows if normalized(row["title"]) != title][:limit]
     guided = (
         response.get("guided_selection")
+        and wants_shortlist(message)
         and not requested
         and not correction
         and plan.intent
@@ -60,6 +62,10 @@ def _select_rows(state, task, plan, message, response, spec, correction, named_r
         and task.sources.get("demo_in_stock", {}).get("value", True) is not None
     )
     context_miss = False
+    if response.get("guided_selection") and not guided and rows:
+        compatible = [row for row in rows if matches_context(row, task)]
+        context_miss = not compatible
+        rows = compatible[:limit]
     if guided and rows:
         picks = shortlist(rows, task)
         if picks:
@@ -120,6 +126,27 @@ def finish_recommendations(
     task.seen_ids.extend(new_ids)
     search_metadata = {key: value for key, value in response.items() if key != "results"}
     search_metadata["page_size"] = page_size
+    if state.storefront_id:
+        search_metadata["returned_by_search"] = len(response["results"])
+        eligible = response.get("eligible_products")
+        if isinstance(eligible, int):
+            search_metadata["has_more"] = len(task.seen_ids) < 100 and eligible > len(products)
+        if (
+            plan.intent == "cheaper"
+            or plan.cheaper_than_reference
+            or (plan.intent == "more" and task.last_search.get("relative_price"))
+        ):
+            search_metadata["relative_price"] = str(filters.max_price)
+        if not products and plan.intent == "more":
+            reply = (
+                f"You’ve seen all the matching {task.query} I could find. Want to change a filter?"
+            )
+            return state, {
+                "action": "recommend",
+                "products": [],
+                "search": search_metadata,
+                "reply": reply,
+            }
     if plan.intent == "similar":
         search_metadata["similarity_reference"] = {
             "product_id": selected[0]["product_id"],
@@ -213,6 +240,13 @@ def finish_recommendations(
             filters.listing_terms or moisturizing_use or snow_use
         ):
             reply = f"I couldn’t find {task.query} in this section, even before applying your preferences. Would you like to look at something similar?"
+    if (
+        state.storefront_id
+        and plan.intent == "cheaper"
+        and not products
+        and filters.max_price is not None
+    ):
+        reply = f"I couldn’t find any new {task.query} at USD {filters.max_price:.2f} or less. Want to try a different price?"
     if response.get("shopping_defaults"):
         reply += (
             "\nI used your saved preferences for " + describe(response["shopping_defaults"]) + "."

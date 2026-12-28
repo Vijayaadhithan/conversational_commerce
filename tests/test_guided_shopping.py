@@ -137,7 +137,7 @@ def test_price_composition_and_choice(shop):
     start, calls = shop
     send = start("clothing")
     first = send("Show me men's office shirts under $40")
-    assert len(first["products"]) == 3 and "Budget pick" in first["reply"]
+    assert len(first["products"]) == 5 and "Budget pick" not in first["reply"]
     assert calls[-1].filters.max_price == Decimal("39.99")
     answer = send("Which of the first two would you pick for a hot commute and why?")
     assert "short sleeve" in answer["reply"].lower() and "cooler" in answer["reply"]

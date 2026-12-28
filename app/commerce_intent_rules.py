@@ -322,7 +322,7 @@ def fresh_search_request(message):
     match = re.search(
         r"(?:^\s*(?:please\s+)?|\bi told you to\s+)"
         r"(?:start over|reset all|forget all(?:\s+(?:of\s+)?(?:that|my preferences))?|"
-        r"forget everything|ignore all (?:past|previous)(?: requests| searches| preferences)?)"
+        r"forget everything|ignore (?:all|everything)(?: (?:past|previous)(?: requests| searches| preferences)?)?)"
         r"(?:[\s,.!;:—-]+(?:and\s+)?)(?P<request>.+)",
         message,
         re.I | re.S,

@@ -179,8 +179,8 @@ def test_normalization_changes_search_only_and_leaky_results_fail_closed():
     assert search.calls[0].filters.storefront_id == "beauty"
     assert result["search"]["original_query"] == "shampoo dandruf"
     assert state.active().filters.max_price == Decimal("29.99")
-    assert search.calls[0].limit == 20
-    assert len(result["products"]) == 20
+    assert search.calls[0].limit == 15
+    assert len(result["products"]) == 15
     assert all(Decimal(row["price"]["amount"]) < 30 for row in result["products"])
 
     def leaking(request):

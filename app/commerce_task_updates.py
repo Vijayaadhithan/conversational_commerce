@@ -54,6 +54,14 @@ def update_task(state, plan, message, old_pending):
                 Change(field="need", value=profile.group(), evidence=profile.group())
             )
     proposed = task.model_copy(deep=True)
+    # Older conversations persisted calculated price comparisons as hard limits.
+    if (
+        state.storefront_id
+        and proposed.sources.get("max_price", {}).get("source") == "computed_from_displayed_price"
+        and plan.intent in {"refine", "search", "cheaper", "new_task"}
+    ):
+        proposed.filters.max_price = None
+        proposed.sources.pop("max_price")
     try:
         apply_changes(proposed, plan, message, storefront_id=state.storefront_id)
     except PreferenceConflict as exc:

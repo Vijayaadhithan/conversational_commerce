@@ -20,6 +20,39 @@ from app.portal_shop import price_in_usd
 from app.search_normalization import display_goal
 
 
+def _apparel_summary(task, count, intent, office):
+    garment = (
+        "office shirts"
+        if office
+        else "shirts"
+        if task.query.lower() in {"shirt", "shirts"}
+        else "shorts"
+    )
+    if count == 1 and garment.endswith("shirts"):
+        garment = garment[:-1]
+    department = task.filters.attributes.get("department")
+    who = {"mens": "men’s ", "womens": "women’s ", "boys": "boys’ ", "girls": "girls’ "}.get(
+        department, ""
+    )
+    more = "more " if intent == "more" else ""
+    label = f"{who}{garment}"
+    if garment == "shorts":
+        label = ("pair of " if count == 1 else "pairs of ") + label
+    size = task.filters.attributes.get("size")
+    if size:
+        label += f" in size {str(size).upper() if len(str(size)) <= 3 else str(size).title()}"
+    lo, hi = task.filters.min_price, task.filters.max_price
+    if (relative := task.last_search.get("relative_price")) and intent in {"more", "cheaper"}:
+        label += f" at ${relative} or less"
+    elif lo is not None and hi is not None:
+        label += f" from ${lo:.2f} to ${hi:.2f}"
+    elif hi is not None:
+        label += f" up to ${hi:.2f}"
+    elif lo is not None:
+        label += f" from ${lo:.2f}"
+    return f"I found {count} {more}{label}."
+
+
 def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="", highlight=None):
     """Useful grounded wording remains available even when model writing fails."""
     count = len(products)
@@ -209,6 +242,26 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         ):
             amount, position = min(priced)
             opening += f" For the lowest price here, I'd pick option {position} at ${amount:.2f}."
+    if (
+        cards_in_ui
+        and not plan.feedback
+        and not named_reference
+        and not products[0].get("selection")
+        and plan.intent in {"search", "refine", "new_task", "more", "cheaper"}
+        and re.fullmatch(r"shirts?|shorts", task.query, re.I)
+        and (not task.need or office)
+        and not (
+            task.filters.min_rating
+            or task.filters.min_rating_count
+            or task.filters.designs_any
+            or task.filters.audience
+        )
+    ):
+        opening = _apparel_summary(task, count, plan.intent, office)
+        if re.search(
+            r"\b(?:similar|same) (?:style|pattern|design|look)", message, re.I
+        ) and not task.sources.get("style_reference"):
+            opening += " I couldn’t verify a shared pattern. Which option should I match?"
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):
         opening += " Some listings still mention properties related to your feedback; check their cautions."
     if task.need and not snow_match:

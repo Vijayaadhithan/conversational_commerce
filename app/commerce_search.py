@@ -52,7 +52,11 @@ class TurnSearch:
             filters = ProductFilters.model_validate(fields)
             request = request.model_copy(update={"filters": filters})
         choices = None
-        if record.get("memory") and (record.get("anchor") or self.first_search):
+        if (
+            not self.turn.restart
+            and record.get("memory")
+            and (record.get("anchor") or self.first_search)
+        ):
             choices = prepare_choices(
                 record, request, message, self.runtime.product_search.database_url
             )
@@ -71,7 +75,7 @@ class TurnSearch:
         original_attributes = request.filters.attributes
         request = apply_defaults(
             request,
-            record.get("defaults", {}),
+            {} if self.turn.restart else record.get("defaults", {}),
             message,
             state.active()
             if state.active() and state.active().query == request.product_goal

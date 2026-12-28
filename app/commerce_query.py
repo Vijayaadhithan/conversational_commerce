@@ -88,23 +88,24 @@ def _product_goal(state, task, plan, query, keep_similarity):
     return query, product_goal, snow_use, bool(moisturizing_use)
 
 
+def wants_shortlist(message):
+    return bool(
+        re.search(
+            r"\b(?:recommend|suggest|pick|shortlist|help me choose|which (?:one|would)|best options?)\b",
+            message,
+            re.I,
+        )
+        and not re.search(r"\b(?:all|everything|entire|full list)\b", message, re.I)
+    )
+
+
 def _page_limits(state, task, plan, message):
     requested = requested_product_count(message)
-    default_limit = MAX_SEARCH_RESULTS if state.storefront_id else 5
-    if (
-        state.storefront_id
-        and not requested
-        and not re.search(r"\b(?:all|everything|entire|full list)\b", message, re.I)
-    ):
-        if (
-            re.search(r"\b(?:recommend|suggest|pick|shortlist|help me choose)\b", message, re.I)
-            or plan.intent == "similar"
-        ):
-            default_limit = 3
-        elif re.search(r"\b(?:show|find|give) me\b", message, re.I):
-            default_limit = 6
-    previous_limit = task.last_search.get("page_size") if plan.intent == "more" else None
-    page_size = min(requested or previous_limit or default_limit, MAX_SEARCH_RESULTS)
+    if state.storefront_id:
+        default_limit = 3 if wants_shortlist(message) else 15
+    else:
+        default_limit = (task.last_search.get("page_size") if plan.intent == "more" else None) or 5
+    page_size = min(requested or default_limit, MAX_SEARCH_RESULTS)
     limit = min(page_size, 100 - len(task.seen_ids)) if plan.intent == "more" else page_size
     return requested, page_size, limit
 

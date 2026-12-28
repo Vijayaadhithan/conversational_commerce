@@ -206,7 +206,16 @@ def select_task(state, plan, message):
             r"don.t|do not|never", normalized(message)
         ):
             raise IntentError("A full reset was not requested")
-        state = ShoppingState(turns=state.turns)
+        scope = state.storefront_id
+        state = ShoppingState(turns=state.turns, storefront_id=scope)
+        if scope:
+            return state, {
+                "action": "reset",
+                "shopping_reset": True,
+                "products": [],
+                "search": None,
+                "reply": "Let’s start fresh. What would you like to see?",
+            }
         result = question(
             state,
             "What beauty or fashion product are you looking for, and what should it help with?",

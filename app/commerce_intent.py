@@ -86,7 +86,7 @@ def direct_plan(message):
             return proposal
     action = None
     if re.fullmatch(
-        r"(?:please )?(?:start over|reset|forget (?:all|everything|my preferences)|new search)",
+        r"(?:please )?(?:start over|reset(?: all)?|ignore (?:all|everything)|forget (?:all|everything|my preferences)|new search)",
         text,
     ):
         action = "reset"

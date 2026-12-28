@@ -67,8 +67,8 @@ def test_continuous_dialogue(shop):
         "there is no images in any of it .. why?",
         result_context={"turn_id": first["turn"], "failed_images": ids},
     )
-    assert len(ids) == 3
-    assert "3 failed" in issue["reply"]
+    assert len(ids) == 4
+    assert "4 failed" in issue["reply"]
     assert send("I mean the recently shown socks")["dialogue_act"] == "photo_problem"
     assert len(calls) == 1
     assert not send("do you have blanket ?")["products"]

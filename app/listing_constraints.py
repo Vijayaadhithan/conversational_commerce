@@ -95,6 +95,8 @@ def quoted_features(text):
         # "in the store", "in red", "in my 40s" and recipient phrases have other meanings.
         if m["op"] == "in" and (len(tail.split()) < 2 or product_mentions(tail)):
             continue
+        if re.fullmatch(r"(?:same|similar) (?:pattern|style|look|design)s?", tail):
+            continue
         if not excluded and product_mentions(tail):
             continue
         if excluded and m["op"] in {"not", "no"} and tail.startswith(("more ", "the ", "i ")):

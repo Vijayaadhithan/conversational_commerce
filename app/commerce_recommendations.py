@@ -44,6 +44,11 @@ from app.search_models import (
 
 def _inspection_reply(state, task, plan, message, selected, evaluation):
     previous = ProductFilters.model_validate(task.last_search.get("filters_applied", {}))
+    if (
+        task.last_search.get("relative_price")
+        and str(previous.max_price) == task.last_search["relative_price"]
+    ):
+        previous.max_price = task.filters.max_price
     changed = previous.model_dump(exclude={"exclude_product_ids"}) != task.filters.model_dump(
         exclude={"exclude_product_ids"}
     ) or any(row not in task.shown for row in selected)
@@ -193,6 +198,9 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
         )
     if plan.intent != "similar":
         query = retrieval_query(task, plan, message, state.storefront_id)
+        if style := task.sources.get("style_reference", {}).get("value"):
+            if not task.filters.attributes.get("style"):
+                query += f" {style}"
     named_reference = named_similarity_target(message)
     if named_reference and normalized(task.query) == normalized(named_reference):
         task.sources.setdefault("query", {})["similar_to"] = named_reference
@@ -246,7 +254,14 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
                     "Which displayed option should I use as the price reference?",
                     "reference",
                 )
-        reference = min(reference_rows, key=lambda row: Decimal(row["price"]["amount"]))
+        # A generic browse action looks below the middle of the visible range.
+        # An explicit comparison always uses the selected listing.
+        ordered = sorted(reference_rows, key=lambda row: Decimal(row["price"]["amount"]))
+        reference = (
+            ordered[len(ordered) // 2]
+            if state.storefront_id and plan.intent == "cheaper"
+            else ordered[0]
+        )
         maximum = Decimal(reference["price"]["amount"]) - Decimal("0.01")
         if filters.max_price is not None:
             maximum = min(maximum, filters.max_price)
@@ -255,14 +270,19 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
                 state,
                 "A cheaper maximum would conflict with your saved minimum price. Which price requirement should change?",
             )
-        task.filters.max_price = maximum
         filters.max_price = maximum
-        task.sources["max_price"] = {
-            "value": str(maximum),
-            "source": "computed_from_displayed_price",
-            "product_id": reference["product_id"],
-            "evidence": message,
-        }
+        if state.storefront_id and plan.intent == "cheaper":
+            filters.exclude_product_ids = list(
+                dict.fromkeys([*filters.exclude_product_ids, *task.seen_ids])
+            )
+        if not state.storefront_id:
+            task.filters.max_price = maximum
+            task.sources["max_price"] = {
+                "value": str(maximum),
+                "source": "computed_from_displayed_price",
+                "product_id": reference["product_id"],
+                "evidence": message,
+            }
     if plan.intent == "different_brand":
         if not re.search(r"another brand|different brand|other brand", normalized(message)):
             raise IntentError("Brand exclusion was not requested")
@@ -293,6 +313,11 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
             "evidence": message,
         }
     if plan.intent == "more":
+        if state.storefront_id and task.last_search.get("relative_price"):
+            cap = Decimal(task.last_search["relative_price"])
+            filters.max_price = (
+                min(cap, filters.max_price) if filters.max_price is not None else cap
+            )
         if len(task.seen_ids) >= 100:
             return state, question(
                 state,

@@ -265,13 +265,15 @@ class CommerceTurnService:
                 state, turn, plan, commerce, timings, emit=emit, progress=progress
             )
         )
-        self._explain_memory(record, commerce)
+        if not turn.restart:
+            self._explain_memory(record, commerce)
         commerce["timings"] = {
             "stages_seconds": timings.snapshot(),
             "search_stages_seconds": {
                 name: round(value, 6) for name, value in search.stages.items()
             },
             "search_calls": search.calls,
+            "language_model_results": sum(bool(item) for item in inference),
             "products_ready_seconds": round(products_ready, 6)
             if products_ready is not None
             else None,
