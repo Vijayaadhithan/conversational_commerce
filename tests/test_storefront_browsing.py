@@ -87,10 +87,12 @@ def test_price_is_temporary_reset_and_remove_bounds(session):
     assert "office" in request.product_goal
     task, _, request = session("show all from 10usd to 100usd shirts..")
     assert (request.filters.min_price, request.filters.max_price) == (10, 100)
+    assert not request.rerank
     task, _, request = session("i dont have any price constraints.. show me all…")
     assert request.filters.min_price is request.filters.max_price is None
     assert "office" in request.product_goal
     task, _, request = session("shirt...")
+    assert not request.rerank
     task, page, request = session("up to $40.99")
     assert request.filters.max_price == Decimal("40.99")
     assert len(page["products"]) == 15 and "office" in request.product_goal

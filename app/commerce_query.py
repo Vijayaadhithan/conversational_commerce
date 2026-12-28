@@ -149,6 +149,15 @@ def _needs_reranking(
             re.I,
         )
     )
+    # Both "office shirts" and "shirts for office wear" use the same
+    # listing checks. Keep reranking for additional preferences.
+    office_shirts = (
+        storefront_id == "clothing"
+        and not keep_similarity
+        and re.fullmatch(r"shirts?", task.query, re.I)
+        and re.fullmatch(OFFICE_USE, task.need, re.I)
+        and re.search(OFFICE_USE, product_goal, re.I)
+    )
     # Typed edits and identity-specific requests have already passed the SQL
     # gates. Keep hybrid ranking for these, including on an external outage.
     structured = bool(
@@ -156,7 +165,8 @@ def _needs_reranking(
         and plan.intent in {"search", "new_task", "refine"}
         and not (plan.interpretation or named_reference or avoid_terms)
         and (
-            not task.need
+            office_shirts
+            or not task.need
             and (
                 re.fullmatch(r"(?:office shirts?|walking shoes?)", task.query, re.I)
                 or filters.attributes.get("size")
