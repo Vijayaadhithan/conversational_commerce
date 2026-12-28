@@ -140,3 +140,24 @@ def test_pre_update_language(session):
     task, _, request = session("shwo me some baby dress items..")
     assert request.filters.audience == "baby" and not task.need
     assert session("i dont have any price restriction.. show me all")[2].filters.audience == "baby"
+
+
+def test_recipient_change_does_not_carry_a_childs_age_to_an_infant(session):
+    task, page, request = session("ignore all.. show me girls tops.. for 10 year old girl…")
+    assert request.filters.attributes == {"department": "girls"}
+    assert request.product_goal == "tops" and "10-year-old" in page["reply"]
+    task, page, request = session("shwo me some baby dress items..")
+    assert request.product_goal == "dress" and request.filters.audience == "baby"
+    assert not request.filters.attributes and not task.need
+
+
+def test_formal_trousers_keep_color_and_material(session):
+    session("just thought of buying some pants for me..")
+    _, _, request = session(
+        "just show me only the formal pants.. and all should be in blue or black.."
+    )
+    assert request.product_goal == "formal pants"
+    task, _, request = session("only cotton preferred…")
+    assert request.product_goal == "formal pants"
+    assert request.filters.attributes == {"color": "blue or black", "material": "cotton"}
+    assert not task.need and not request.filters.listing_terms

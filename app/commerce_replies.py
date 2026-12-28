@@ -264,7 +264,13 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             opening += " I couldn’t verify a shared pattern. Which option should I match?"
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):
         opening += " Some listings still mention properties related to your feedback; check their cautions."
-    if task.need and not snow_match:
+    if (
+        cards_in_ui
+        and re.fullmatch(r"\d+[ -]years?[ -]old", task.need, re.I)
+        and department in {"girls", "boys"}
+    ):
+        opening = f"I found {count} options for {department}’ {goal}. I couldn’t confirm the fit for a {task.need.replace(' ', '-')}. Check the size chart before choosing."
+    elif task.need and not snow_match:
         incomplete = [
             concern
             for concern in task_concerns(task)

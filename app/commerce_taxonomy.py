@@ -79,6 +79,7 @@ FAMILIES = {
             "pants",
             "t-shirt",
             "t shirt",
+            "tops",
             "tube top",
             "tubetop",
             "costume",

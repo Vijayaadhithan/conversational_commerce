@@ -52,7 +52,11 @@ def recipient_conflict(title, recipient):
 def matches_context(row, task):
     title = row["title"]
     return not (
-        (SUBTLE.search(task.need) and LOUD.search(title))
+        (
+            re.fullmatch(r"\d+[ -]years?[ -]old", task.need, re.I)
+            and re.search(r"\b(?:toddlers?|baby|infant|newborn)\b", title, re.I)
+        )
+        or (SUBTLE.search(task.need) and LOUD.search(title))
         or (
             re.search(r"\bmoisturi[sz]ers?\b", task.query, re.I)
             and not re.search(

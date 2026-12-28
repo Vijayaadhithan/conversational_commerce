@@ -47,6 +47,7 @@ def _identity_filters(goal, clauses, values, snow_use):
         (r"\btube[ -]?tops?\b", r"\m(tube[ -]?tops?|strapless (?:tops?|blouses?))\M"),
         (r"\bt[ -]?shirts?\b|\btees?\b", r"\m(t[ -]?shirts?|tees?)\M"),
         (r"\bdress(?:es)?\b(?!\s+(?:shirts?|pants?|shoes?)\b)", r"\m(dress(es)?|gowns?)\M"),
+        (r"\btops\b", r"\m(tops?|shirts?|tshirts?|tees?|blouses?)\M"),
         (r"\bshirts?\b", r"\mshirts?\M"),
         (r"\bjeans\b", r"\mjeans\M"),
         (r"\b(?:pants|trousers)\b", r"\m(pants|trousers|jeans|chinos)\M"),
@@ -65,6 +66,14 @@ def _identity_filters(goal, clauses, values, snow_use):
         (r"\b(?:face|facial) scrubs?\b", r"\m(face|facial) scrubs?\M"),
         (r"\b(?:perfume|cologne)\b", r"\m(perfumes?|cologne|eau de parfum|eau de toilette)\M"),
     ]
+    if re.search(r"\bformal (?:pants|trousers)\b", goal, re.I):
+        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                r"\m(formal|dress|business|office|suit|tailored|slacks)\M",
+                r"\m(yoga|sleep|pajama|workout|athletic|casual|sweatpants|jeans|toddler|baby)\M",
+            ]
+        )
     if re.fullmatch("clothing", goal, re.I):
         clauses.append("p.title ~* %s")
         values.append(

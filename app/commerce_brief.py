@@ -200,6 +200,24 @@ def browse_plan(state, message):
     text = re.sub(r"^not (?:the )?shoes?\b[\s,!.]+", "", text)
     text = re.sub(r"^(?:hey|hi|hello)[\s,.!]+", "", text)
     text = re.sub(r"^just (?:thinking|thought) of buying\b", "", text)
+    # A recipient's age is guidance, not an exact size or catalog string.
+    kids = re.fullmatch(
+        r"(?:(?:please |show |me |some |just |only )+)?(?:(girls|boys)['’]? )?"
+        r"(tops|shirts|dresses|shorts)[.,! ]+for (?:a )?((?:[4-9]|1[0-7])[ -]years?[ -]old) (girl|boy)",
+        text,
+    )
+    if kids and not (clear or span or ceiling) and (not kids[1] or kids[1] == kids[4] + "s"):
+        return IntentPlan(
+            intent="search",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[
+                Change(field="query", value=kids[2], evidence=kids[2]),
+                Change(field="attribute.department", value=kids[4] + "s", evidence=kids[4]),
+                Change(field="need", value=kids[3], evidence=kids[3]),
+            ],
+        )
     if re.search(r"\bbaby\s+dress(?:es)?\b", text):
         text = re.sub(r"\bbaby\b", "", text, count=1)
     mentions = product_mentions(text)
@@ -217,8 +235,18 @@ def browse_plan(state, message):
             goal,
         ):
             return None
-        changes.append(Change(field="query", value=goal, evidence=goal))
         start, end = mentions[0][:2]
+        if goal in {"pants", "trousers"} and text[:start].endswith("formal "):
+            start -= len("formal ")
+            goal = text[start:end]
+            if shades := re.search(
+                rf"\b(?:{CLOTHING_COLOR})(?: or (?:{CLOTHING_COLOR}))?\b", text[end:]
+            ):
+                changes.append(Change(field="attribute.color", value=shades[0], evidence=shades[0]))
+                text = text[:end] + re.sub(
+                    r"\band all should be\b", " ", text[end:].replace(shades[0], " ", 1)
+                )
+        changes.append(Change(field="query", value=goal, evidence=goal))
         text = text[:start] + " " + text[end:]
     elif not active or active.filters.family != "apparel":
         return None

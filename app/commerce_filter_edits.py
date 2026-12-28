@@ -235,6 +235,8 @@ def _apply_literal_filters(task, fields, plan, message, scope):
         if infant and not negated(infant[0], message) and not recipient:
             age = "newborn" if "born" in infant[0].lower() else "baby"
             fields["audience"] = age
+            fields["attributes"].pop("age_range", None)
+            task.sources.pop("attribute.age_range", None)
             fields["attributes"].pop("department", None)
             task.sources.pop("attribute.department", None)
             task.recipient = age
