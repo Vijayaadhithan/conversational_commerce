@@ -126,3 +126,7 @@ def test_lowercase_brand_and_kids_collection():
     assert request.product_goal == "kids dresses" and not request.rerank
     _, _, request = send("other collection")
     assert request.product_goal == "kids dresses" and request.filters.exclude_product_ids
+    _, _, request = send("blue dresses")
+    assert request.product_goal == "kids dresses" and request.filters.attributes["color"] == "blue"
+    _, _, request = send("ignore all, show me blue dresses")
+    assert "kids" not in request.product_goal

@@ -206,6 +206,25 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         ):
             # These words do not select a product type. Keep the concern and clarify.
             continue
+        # A colour or size edit can repeat the garment without restating the
+        # recipient. Keep that part of the established goal unless replaced.
+        if (
+            key == "query"
+            and plan.intent == "refine"
+            and scope == "clothing"
+            and re.fullmatch(r"(?:kids?|children)(?:['’]s?)? dress(?:es)?", task.query, re.I)
+            and re.fullmatch(r"dress(?:es)?", str(value), re.I)
+            and not re.search(
+                r"\b(?:men|women|ladies|adults?|girls?|boys?|baby|toddler|instead|reset)\b",
+                message,
+                re.I,
+            )
+            and any(
+                c.field in {"attribute.color", "attribute.size", "min_price", "max_price"}
+                for c in plan.changes
+            )
+        ):
+            continue
         if key in {"query", "need", "recipient"}:
             _apply_text_preference(task, fields, change, message, scope, semantic_scope)
         elif key == "unsupported":
