@@ -123,6 +123,16 @@ def filter_sql(filters):
         if value is not None:
             clauses.append("lower(p.brand)=lower(%s)" if field == "brand" else f"p.{field}=%s")
             values.append(value)
+    if filters.spf is not None:
+        # Numeric token boundaries reject e.g. SPF 150, 15.5 and 15+.
+        # A multi-strength pack does not qualify for a single exact strength.
+        clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+        values.extend(
+            [
+                rf"\mspf[ -]*{filters.spf}\M(?![+]|[.][0-9])",
+                rf"\mspf[ -]*(?!{filters.spf}\M)[0-9]|\mspf[ -]*[0-9]+[ ]*(and|or|/|&|-)[ ]*(spf[ -]*)?[0-9]+\M",
+            ]
+        )
     for field, op in (("min_price", ">="), ("max_price", "<=")):
         value = getattr(filters, field)
         if value is not None:

@@ -113,7 +113,10 @@ def guided_plan(state, message, *, defaults=None):
     skin = re.search(SKIN_PROFILE, message, re.I)
     if (
         skin
-        and REQUEST.search(text)
+        and (
+            REQUEST.search(text)
+            or re.search(r"\bwhat (?:can|should|could) i (?:use|try|buy)\b", text)
+        )
         and not product_mentions(message)
         and not re.search(
             r"\b(?:without|not|except|avoid|ignore|for clothing|these|those|only|must|under|below|over|less|and|also|instead|or|safe|allerg\w*|treat|stop)\b|\$",

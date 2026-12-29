@@ -5,7 +5,7 @@ from functools import partial
 
 from app.commerce_models import shopping_state_for
 from app.commerce_text import garment_mismatch, product_keys
-from app.portal_shop import allowed_sections, owned_shop_chat, price_in_usd
+from app.portal_shop import allowed_sections, get_shop, owned_shop_chat, price_in_usd
 from app.portal_shop_chat import MAX_TURN_ITEMS
 from app.sales_batches import batch_turn, find_and_compare, make_shortlist
 from app.sales_cart import (
@@ -14,6 +14,7 @@ from app.sales_cart import (
     update_saved_products,
     variant_choices,
 )
+from app.sales_decision import listing_rating
 from app.sales_requests import CHEAPER, NUMBER, NUMBERS, PLURAL, SalesAction, sales_action
 from app.sales_results import (
     GARMENT_REFERENCE,
@@ -21,6 +22,7 @@ from app.sales_results import (
     compare_candidates,
     comparison_winners,
     decision_reply,
+    displayed_products,
     evidence_comparison,
     latest_saved,
     product_groups,
@@ -110,6 +112,42 @@ def _explain_color(record, body, batch, respond):
     )
 
 
+def _ranked_option(rows, criterion, respond):
+    # The catalog records star averages and rating counts, not written-review counts.
+    ranked = []
+    for position, row in enumerate(rows, 1):
+        count = (row.get("rating") or {}).get("count")
+        score = (
+            listing_rating(row)
+            if criterion == "average"
+            else count
+            if type(count) is int and count > 0
+            else None
+        )
+        if score is not None:
+            ranked.append((score, position, row))
+    if not ranked:
+        return respond("These listings don’t include that rating information.", action="answer")
+    best = max(entry[0] for entry in ranked)
+    winners = [(pos, row) for score, pos, row in ranked if score == best]
+    numbers = ", ".join(str(pos) for pos, _ in winners)
+    label = f"Option {numbers} has" if len(winners) == 1 else f"Options {numbers} tie for"
+    fact = (
+        f"the highest rating at {best:g}/5"
+        if criterion == "average"
+        else f"the most ratings ({best:,})"
+    )
+    reply = f"{label} {fact} among the options with rating data."
+    if criterion == "count":
+        reply += " Written review counts aren’t available separately."
+    return respond(
+        reply,
+        action="answer",
+        products=[dict(row, display_position=pos) for pos, row in winners],
+        sales_metric=criterion,
+    )
+
+
 def sales_turn(store, database_url, owner, record, body, identity, search, handler):
     action = sales_action(body.message, body.cart_variants is not None)
     if action is None:
@@ -118,6 +156,7 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
         return find_and_compare(store, record, body, identity, action, search, handler)
     if action.kind == "remove_priciest":
         return remove_priciest(store, database_url, owner, record, body, identity)
+    shop = get_shop(store, database_url, owner) if action.kind == "cart_total" else None
     cid = record["id"]
     operation = "save" if action.kind in {"compare_and_save", "save_compared"} else "add"
     with store.connect() as db:
@@ -138,7 +177,28 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                         return None
         record = owned_shop_chat(db, owner, cid, allowed_sections(store, db, owner))
         respond = partial(shopping_response, store, db, record, body, identity)
+        if shop is not None:
+            count = shop["cart_count"]
+            total = shop["subtotal"]
+            reply = (
+                f"Your cart subtotal is ${total} for {count} {'item' if count == 1 else 'items'}."
+                if count
+                else "Your cart is empty. Subtotal $0.00."
+            )
+            if any(line["line_total"] is None for line in shop["cart"]):
+                reply = f"The available items total ${total}. Unavailable or unpriced items are excluded."
+            return respond(reply, action="answer")
         reset_id, _ = latest_saved(db, cid, "reset")
+        if action.kind == "ranked_option":
+            batch_id, batch = latest_saved(db, cid, "batch", reset_id or 0)
+            if len(batch.get("groups", [])) > 1:
+                return respond("Which group of products should I compare?")
+            if not batch.get("products") or (
+                body.result_context and batch_id != body.result_context.turn_id
+            ):
+                return respond("Which products would you like to see first?")
+            rows = displayed_products(batch["products"], body.sales_result_sort)
+            return _ranked_option(rows, action.criterion, respond)
         latest_id, latest = latest_saved(db, cid, "catalog", reset_id or 0)
         shortlist_id, shortlist = latest_saved(db, cid, "shortlist", reset_id or 0)
         if action.kind in {"compare_marked", "explain_filter"}:

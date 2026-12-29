@@ -287,3 +287,21 @@ def test_quick_decisions_use_the_visible_results(monkeypatch, request):
     cheapest = turn("which one is cheapest?")
     assert [p["product_id"] for p in cheapest["products"]] == [rows[3]["product_id"]]
     assert "$12.00" in cheapest["reply"]
+
+
+def test_aggregate_questions_and_cart_do_not_search(monkeypatch, request):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    rows = [tee(1, 20, 4.1), tee(2, 18, 4.9), tee(3, 17, 4.9)]
+    rows[0]["rating"]["count"] = 320
+    seed(store, cid, rows)
+    best = turn("which one has the best rating?")
+    assert "4.9" in best["reply"] and [p["display_position"] for p in best["products"]] == [2, 3]
+    most = turn("which one has the most reviews?")
+    assert "320" in most["reply"] and most["products"][0]["product_id"] == rows[0]["product_id"]
+    assert "empty" in turn("My cart total")["reply"]
+    monkeypatch.setattr(
+        "app.sales_assistant.get_shop",
+        lambda *_: {"cart_count": 2, "subtotal": "40.00", "cart": [{"line_total": "40.00"}]},
+    )
+    assert "$40.00" in turn("what is my cart total?")["reply"]
+    assert len(store.get(cid)["shopping_state"]["tasks"][0]["shown"]) == 3

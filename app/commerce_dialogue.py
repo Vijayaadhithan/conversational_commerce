@@ -10,6 +10,7 @@ from app.commerce_text import (
     normalized,
     product_mentions,
 )
+from app.shopper_language import conversation_answer
 from app.shopper_profile import profile_command, profile_reply
 
 REPLIES = {
@@ -130,10 +131,24 @@ def classify(state, message):
     return None
 
 
+def _conversation_fragment(text):
+    text = normalized(text).strip(" ?.!")
+    if re.fullmatch(
+        r"any materials?|(?:explain )?(?:how many|what) .{1,70} (?:do you|you|u) have", text
+    ):
+        return True
+    match = re.fullmatch(r"(?:just )?(?:buying|need) some (?:baby )?(.+?)(?: for me)?", text)
+    return bool(match and any(term == match[1] for *_, term in product_mentions(match[1])))
+
+
 def clean_concerns(state):
     """Remove old conversational sentences that were accidentally saved as requirements."""
     for task in [*state.tasks, *state.archived_tasks]:
-        if not task.need or not (META.search(task.need) or LEAVE.search(normalized(task.need))):
+        if not task.need or not (
+            META.search(task.need)
+            or LEAVE.search(normalized(task.need))
+            or any(_conversation_fragment(x) for x in task.need.split(";"))
+        ):
             continue
         needs = task.needs or [
             Concern(value=phrase.strip(), evidence=phrase)
@@ -141,7 +156,11 @@ def clean_concerns(state):
             if phrase.strip()
         ]
         task.needs = [
-            n for n in needs if not META.search(n.value) and not LEAVE.search(normalized(n.value))
+            n
+            for n in needs
+            if not META.search(n.value)
+            and not LEAVE.search(normalized(n.value))
+            and not _conversation_fragment(n.value)
         ]
         task.need = "; ".join(n.value for n in task.needs)
         task.sources.pop("retrieval_interpretation", None)
@@ -206,6 +225,21 @@ def dialogue_turn(state, act, *, profile=None, command=None, failed=()):
 
 
 def prepare_dialogue(state, message, record):
+    if len(message) <= 500 and (reply := conversation_answer(state, message)):
+        state.turns += 1
+        return (
+            None,
+            {
+                "action": "answer",
+                "reply": reply,
+                "products": [],
+                "search": None,
+                "dialogue_act": "shopper_question",
+            },
+            IntentPlan(
+                intent="answer", scope="shopping", evidence=message, recommendation_requested=False
+            ),
+        )
     context = record.get("result_context")
     defaults = record.get("defaults", {})
     command = profile_command(message) if "defaults" in record else None

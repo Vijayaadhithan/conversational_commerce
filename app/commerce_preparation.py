@@ -15,6 +15,7 @@ from app.commerce_models import (
 )
 from app.commerce_shared_refinement import scoped_attributes, shared_refinement_plan
 from app.commerce_text import unseen_products_requested
+from app.shopper_language import browse_words, catalog_plan
 from app.shopping_context import resolve_request
 from app.shopping_requests import Request
 
@@ -64,11 +65,8 @@ def prepare_turn(
     if state.storefront_id and not (validated_plan or service_turn):
         command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
         if not (direct_reply or validated_plan) and fast_path:
-            corrected = message
-            if state.storefront_id == "clothing":
-                corrected = re.sub(r"^\s*not (?:the )?shoes?\b[\s,!.]+", "", message, flags=re.I)
-                corrected = re.sub(r"\bshrit(s?)\b", r"shirt\1", corrected, flags=re.I)
-            validated_plan = browse_plan(state, corrected)
+            corrected = browse_words(state.storefront_id, message)
+            validated_plan = catalog_plan(state, corrected) or browse_plan(state, corrected)
             if validated_plan and corrected != message:
                 original_message = original_message or message
                 message = corrected

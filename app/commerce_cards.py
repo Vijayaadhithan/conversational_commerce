@@ -157,7 +157,7 @@ def card_reply(products, compare=False, compact=False):
             if compact
             else row.get("why_recommended", [])
         )
-        for reason in reasons:
+        for reason in dict.fromkeys(reasons):
             lines.append("   " + reason)
     if compare and len(products) > 1:
         cheapest = min(products, key=lambda row: Decimal(row["price"]["amount"]))

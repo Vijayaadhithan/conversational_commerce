@@ -113,6 +113,24 @@ def _page_limits(state, task, plan, message):
 def _needs_reranking(
     storefront_id, task, plan, filters, product_goal, named_reference, keep_similarity, avoid_terms
 ):
+    if (
+        storefront_id == "beauty"
+        and plan.intent in {"search", "refine", "new_task", "more"}
+        and not (named_reference or keep_similarity or avoid_terms or plan.interpretation)
+    ):
+        # The category and literal listing constraints have already been applied.
+        if filters.spf or (filters.brand and not task.need):
+            return False
+        if re.fullmatch(r"skin care|sunscreens?", task.query, re.I) and re.fullmatch(
+            r"(?:skin (?:is )?(?:very )?(?:dry|oily|normal|combination|sensitive)|(?:dry|oily|normal|combination|sensitive) skin)",
+            task.need,
+            re.I,
+        ):
+            return False
+        if re.fullmatch(r"shampoos? for dandruff", product_goal, re.I) and re.fullmatch(
+            r"(?:anti[- ]?)?dandruff", task.need, re.I
+        ):
+            return False
     # Explicit identity, age and design gates run before retrieval. For these
     # narrow, verified requests RRF can rank without an external cross-encoder.
     exact_context = bool(

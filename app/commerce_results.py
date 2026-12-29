@@ -247,6 +247,40 @@ def finish_recommendations(
         and filters.max_price is not None
     ):
         reply = f"I couldn’t find any new {task.query} at USD {filters.max_price:.2f} or less. Want to try a different price?"
+    if (
+        state.storefront_id
+        and plan.intent in {"search", "new_task", "refine"}
+        and (filters.brand or filters.spf)
+        and not (alternative or selection or context_miss)
+    ):
+        label = " ".join(
+            str(x)
+            for x in (filters.brand, f"SPF {filters.spf}" if filters.spf else "", task.query)
+            if x
+        )
+        if not products:
+            reply = (
+                f"I couldn’t find a matching {label} listing with these filters. Would you like to try another brand?"
+                if filters.brand
+                else f"I couldn’t find a matching {label} listing. Would you like a different SPF?"
+            )
+            if filters.brand and plan.intent == "refine" and not filters.spf:
+                brands = list(
+                    dict.fromkeys(
+                        name
+                        for row in task.shown
+                        if (name := (row.get("brand") or {}).get("value"))
+                        and name.casefold() != filters.brand.casefold()
+                        and len(name) <= 35
+                    )
+                )
+                if brands:
+                    options = " or ".join(brands[:2])
+                    reply = f"I couldn’t find a matching {label} listing. Would you like to compare the earlier options from {options}?"
+        elif filters.spf:
+            reply = f"I found {len(products)} matching {label} {'listing' if len(products) == 1 else 'listings'}."
+            if task.need:
+                reply += " I can’t confirm suitability from the SPF alone."
     if response.get("shopping_defaults"):
         reply += (
             "\nI used your saved preferences for " + describe(response["shopping_defaults"]) + "."

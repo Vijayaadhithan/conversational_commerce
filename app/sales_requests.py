@@ -61,6 +61,8 @@ class SalesAction:
         "sort_rating",
         "cheapest",
         "best_three",
+        "ranked_option",
+        "cart_total",
         "current_offer",
         "explain_filter",
         "accept_offer",
@@ -135,6 +137,20 @@ def sales_action(message, has_variant_selection):
         text,
     ):
         return SalesAction("sort_rating")
+    if re.fullmatch(
+        r"(?:(?:what(?:'s| is)|show(?: me)?|tell me|calculate) )?(?:(?:my|the) )?(?:shopping )?(?:basket|cart) (?:sub)?total(?: now)?"
+        r"|(?:what(?:'s| is) )?(?:the )?(?:total|subtotal)(?: price| cost)? (?:of|for|in) (?:my|the) (?:cart|basket)"
+        r"|how much (?:is|does) (?:my|the) (?:cart|basket)(?: cost)?",
+        text,
+    ):
+        return SalesAction("cart_total")
+    if ranked := re.fullmatch(
+        r"(?:(?:which|what)(?: one| option| product| item| of these)? (?:is|has|has got|gets)|(?:show me|pick|find)(?: the one with)?) (?:the )?"
+        r"(?:(?P<reviews>(?:most|highest number of) (?:customer )?(?:reviews|ratings))|(?:best|highest|top)[ -](?:star |customer )?(?:ratings?|rated|stars?))"
+        r"(?: one| item| option| product)?(?: here| among these| of these)?",
+        text,
+    ):
+        return SalesAction("ranked_option", criterion="count" if ranked["reviews"] else "average")
     if re.fullmatch(
         r"(?:which|what)(?: one| option| item| product)? (?:is|costs) (?:the )?(?:cheapest|least|lowest[- ]priced)"
         r"|(?:which|what)(?: one| option| item| product)? has the lowest price"

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from decimal import InvalidOperation
 from functools import partial
@@ -212,6 +213,14 @@ class CommerceTurnService:
                 ) from exc
             state = next_state
             break
+        if (
+            original_message
+            and state.storefront_id == "clothing"
+            and re.search(r"\bocean colou?r", original_message, re.I)
+            and re.search(r"\bblue\b", message, re.I)
+            and commerce.get("action") == "recommend"
+        ):
+            commerce["reply"] = "I interpreted ocean as blue. " + commerce["reply"]
         if not commerce.get("dialogue_act"):
             state.last_dialogue_act = ""
             if commerce["action"] in {"recommend", "multi"}:

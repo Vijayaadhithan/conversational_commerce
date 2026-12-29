@@ -89,7 +89,9 @@ def _inspection_reply(state, task, plan, message, selected, evaluation):
         else single_product_evaluation(selected[0])
         if plan.intent == "answer" and evaluation
         else card_reply(
-            selected, compare=plan.intent == "compare", compact=plan.intent == "compare"
+            selected,
+            compare=plan.intent == "compare",
+            compact=plan.intent == "compare" or bool(state.storefront_id and len(selected) > 1),
         )
     )
     if not changed and not direct_answer and plan.intent in {"compare", "answer"}:

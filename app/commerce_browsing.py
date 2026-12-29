@@ -24,6 +24,17 @@ def reconcile_concerns(task, plan, message):
         return re.findall(r"\w+", text.casefold())
 
     def covered(old, new):
+        # An explicit replacement profile supersedes the previous one. Keep
+        # independent concerns (including sensitivity) and combined profiles.
+        profile = r"(?:skin (?:is )?(?:very )?)?(?:dry|oily|combination|normal)(?: skin)?"
+        if (
+            re.fullmatch(profile, old, re.I)
+            and re.fullmatch(profile, new, re.I)
+            and "skin" in new.lower()
+            and "skin" in old.lower()
+            and not re.search(r"\b(?:also|and|both|or)\b", message, re.I)
+        ):
+            return True
         if len(words(old)) != 1:
             return False
         return all(

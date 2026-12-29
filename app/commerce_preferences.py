@@ -36,6 +36,7 @@ from app.listing_constraints import (
     quoted_features,
 )
 from app.search_models import ProductFilters
+from app.shopper_language import SPF
 
 
 def apply_changes(task, plan, message, *, storefront_id=None):
@@ -300,6 +301,23 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         effective.append(change)
     plan.changes = effective
     _apply_literal_filters(task, fields, plan, message, scope)
+    if (
+        scope == "beauty"
+        and plan.intent in {"search", "new_task", "refine"}
+        and plan.recommendation_requested is not False
+    ):
+        if re.fullmatch(r"(?:remove|drop|clear) (?:the )?spf(?: filter)?[.! ]*", message, re.I):
+            fields.pop("spf", None)
+            task.sources.pop("spf", None)
+        elif spf := SPF.search(message):
+            if len(SPF.findall(message)) != 1 or re.search(
+                r"\b(?:no|not|without|except|avoid|over|under|above|below|between|at least|at most|minimum|maximum|or|instead of|more than|less than)\s+(?:an? )?spf|\bspf[ -]*[0-9]+\s*(?:or|and|to|[-/])\s*[0-9]",
+                message,
+                re.I,
+            ):
+                raise PreferenceConflict("Which single SPF value should I use?")
+            fields["spf"] = int(spf[1])
+            task.sources["spf"] = {"value": int(spf[1]), "evidence": spf[0], "source": "user"}
     apply_features(task, fields, features, message, removal)
     if scope:
         check_coverage(task, fields, plan, message)

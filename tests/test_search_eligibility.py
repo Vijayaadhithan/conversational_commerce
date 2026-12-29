@@ -448,3 +448,26 @@ def test_product_only_search(scratch_database, goal, title, valid):
             [title, *params],
         ).fetchone()[0]
     assert bool(value) == valid
+
+
+def test_spf_strength_matches_only_a_single_labelled_value(pg):
+    from app.search_filters import filter_sql
+
+    clause, values = filter_sql(ProductFilters(spf=15))
+    titles = [
+        "SPF 15",
+        "spf-15 spray",
+        "SPF15",
+        "SPF 150",
+        "SPF 15.5",
+        "SPF 15+",
+        "SPF 15/30",
+        "SPF 15 - 50",
+        "SPF 15 and SPF 30",
+        "15 oz",
+        "SPF 30",
+    ]
+    rows = pg.execute(
+        "SELECT title FROM unnest(%s::text[]) AS p(title) WHERE true " + clause, [titles, *values]
+    )
+    assert [row[0] for row in rows] == titles[:3]

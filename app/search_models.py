@@ -77,6 +77,7 @@ class ProductFilters(BaseModel):
     domain: Literal["beauty", "fashion"] | None = None
     family: str | None = Field(default=None, pattern=r"^[a-z][a-z_]{1,40}$")
     brand: str | None = Field(default=None, min_length=1, max_length=160)
+    spf: int | None = Field(default=None, strict=True, ge=1, le=999, exclude_if=lambda v: v is None)
     min_price: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=2)
     max_price: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=2)
     min_rating: Decimal | None = Field(

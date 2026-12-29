@@ -262,6 +262,23 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             r"\b(?:similar|same) (?:style|pattern|design|look)", message, re.I
         ) and not task.sources.get("style_reference"):
             opening += " I couldn’t verify a shared pattern. Which option should I match?"
+    if (
+        cards_in_ui
+        and re.fullmatch(r"dress(?:es)?", task.query, re.I)
+        and not (
+            task.need
+            or task.filters.audience
+            or task.filters.designs_any
+            or plan.feedback
+            or named_reference
+            or department
+        )
+        and plan.intent in {"search", "new_task", "more"}
+        and not task.filters.attributes.keys() - {"color"}
+        and not (task.filters.min_price or task.filters.max_price or task.filters.min_rating)
+    ):
+        shade = task.filters.attributes.get("color")
+        opening = f"Here {'is' if count == 1 else 'are'} {count} {'more ' if plan.intent == 'more' else ''}{str(shade) + ' ' if shade else ''}{'dress' if count == 1 else 'dresses'} to browse."
     if any(row.get("listing_quality", {}).get("feedback_conflicts") for row in products):
         opening += " Some listings still mention properties related to your feedback; check their cautions."
     if (

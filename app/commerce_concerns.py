@@ -166,4 +166,4 @@ SKIN_CONCERN = (
 )
 
 
-SKIN_PROFILE = r"\b(?:oily|dry|combination|sensitive|normal)\s+skin\b|\bskin\s+(?:is\s+)?(?:oily|dry|combination|sensitive|normal)\b"
+SKIN_PROFILE = r"\b(?:oily|dry|combination|sensitive|normal)\s+skin\b|\bskin\s+(?:is\s+)?(?:very\s+)?(?:oily|dry|combination|sensitive|normal)\b"
