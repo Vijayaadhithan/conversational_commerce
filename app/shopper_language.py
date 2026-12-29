@@ -155,7 +155,7 @@ def catalog_plan(state, message):
             rest = re.sub(r"\b(?:with|only)\b", " ", rest, flags=re.I)
             rest = " ".join(rest.split())
             if match := re.fullmatch(
-                r"(?:(?P<brand>[A-Z][\w&'’-]*(?: [A-Z][\w&'’-]*){0,2}?) )?(?:(?P<line>(?i:Original)) )?(?P<goal>(?i:sunscreens?|moisturi[sz]ers?|lotions?))",
+                r"(?:(?P<brand>[a-zA-Z][\w&'’-]*(?: [a-zA-Z][\w&'’-]*){0,2}?) )?(?:(?P<line>(?i:Original)) )?(?P<goal>(?i:sunscreens?|moisturi[sz]ers?|lotions?))",
                 rest,
             ):
                 changes = [fact("query", match["goal"])]
@@ -163,7 +163,7 @@ def catalog_plan(state, message):
                 if brand:
                     if (
                         not re.search(
-                            r"\b(?:only|or|and|no|not|the|a|any|for|from|with|under|over|face|body|mineral|tinted|kids|children|baby|sport|waterproof|water|resistant|best|cheap|sensitive|skin|sunblock|oily|dry)\b",
+                            r"\b(?:only|or|and|no|not|the|a|any|for|from|with|under|over|face|body|mineral|tinted|kids|children|baby|sport|waterproof|water|resistant|best|cheap|sensitive|please|want|looking|need|recommend|an?|new|original|broad|spectrum|organic|natural|vegan|spray|gel|cream|daily|facial|lightweight|matte|free|oil|high|protection|clear|skin|sunblock|oily|dry)\b",
                             brand,
                             re.I,
                         )
@@ -175,6 +175,12 @@ def catalog_plan(state, message):
                 if match["line"]:
                     changes.append(fact("require_listing", match["line"]))
                 return plan("search", *changes)
+    if state.storefront_id == "clothing" and (
+        kids := re.fullmatch(
+            r"(?:(?:show|find|list)(?: me)? )?((?:kids?|children)(?:['’]s?)? dress(?:es)?)", text
+        )
+    ):
+        return plan("search", fact("query", kids[1]))
     if (
         text.startswith("show me ")
         and (mentions := product_mentions(text))

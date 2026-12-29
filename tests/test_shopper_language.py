@@ -114,3 +114,15 @@ def test_old_conversation_questions_are_not_requirements():
 )
 def test_ambiguous_spf_is_not_a_direct_filter(text):
     assert catalog_plan(ShoppingState(storefront_id="beauty"), text) is None
+
+
+def test_lowercase_brand_and_kids_collection():
+    send = shopper("beauty")
+    _, _, request = send("list sun bum original spf 15 sunscreen")
+    assert request.filters.brand.lower() == "sun bum" and request.filters.spf == 15
+    assert ["original"] in request.filters.listing_terms
+    send = shopper("clothing")
+    _, _, request = send("show me kids dresses")
+    assert request.product_goal == "kids dresses" and not request.rerank
+    _, _, request = send("other collection")
+    assert request.product_goal == "kids dresses" and request.filters.exclude_product_ids

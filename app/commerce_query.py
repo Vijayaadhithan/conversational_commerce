@@ -160,7 +160,7 @@ def _needs_reranking(
             "|".join(
                 [
                     *IDENTITIES,
-                    r"shirts?|t[ -]?shirts?|handkerchiefs?|socks?|jeans|trousers|pants|shampoos?|conditioners?|necklaces?|sneakers?|boots?|lipsticks?|moisturi[sz]ers?",
+                    r"(?:(?:kids?|children)(?:['’]s?)? )?dress(?:es)?|shirts?|t[ -]?shirts?|handkerchiefs?|socks?|jeans|trousers|pants|shampoos?|conditioners?|necklaces?|sneakers?|boots?|lipsticks?|moisturi[sz]ers?",
                 ]
             ),
             normalize_search(product_goal),

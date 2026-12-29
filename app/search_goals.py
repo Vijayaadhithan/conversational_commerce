@@ -46,7 +46,10 @@ def _identity_filters(goal, clauses, values, snow_use):
         (r"\bcleanser\b", r"\mcleansers?\M"),
         (r"\btube[ -]?tops?\b", r"\m(tube[ -]?tops?|strapless (?:tops?|blouses?))\M"),
         (r"\bt[ -]?shirts?\b|\btees?\b", r"\m(t[ -]?shirts?|tees?)\M"),
-        (r"\bdress(?:es)?\b(?!\s+(?:shirts?|pants?|shoes?)\b)", r"\m(dress(es)?|gowns?)\M"),
+        (
+            r"\bdress(?:es)?\b(?!\s+(?:shirts?|pants?|shoes?)\b)",
+            r"\m(dress(es)?|sundress(es)?|gowns?)\M",
+        ),
         (r"\btops\b", r"\m(tops?|shirts?|tshirts?|tees?|blouses?)\M"),
         (r"\bshirts?\b", r"\mshirts?\M"),
         (r"\bjeans\b", r"\mjeans\M"),
@@ -61,7 +64,7 @@ def _identity_filters(goal, clauses, values, snow_use):
         ),
         (r"\bnecklaces?\b", r"\mnecklaces?\M"),
         (r"\bserum\b", r"\mserums?\M"),
-        (r"\bsunscreen\b", r"\msunscreens?\M"),
+        (r"\bsunscreens?\b", r"\msunscreens?\M"),
         (r"\b(?:face|facial) masks?\b", r"\m(face|facial|skin|sheet|clay) (masks?|masques?)\M"),
         (r"\b(?:face|facial) scrubs?\b", r"\m(face|facial) scrubs?\M"),
         (r"\b(?:perfume|cologne)\b", r"\m(perfumes?|cologne|eau de parfum|eau de toilette)\M"),
@@ -221,8 +224,16 @@ def _apparel_and_occasion(goal, clauses, values, clothing_benefit, snow_use):
     ):
         clauses.append("p.title !~* %s")
         values.append(
-            r"\m(dress shirts?|dress pants?|dress shoes?|dress clips?|dress belts?|dress forms?|pleated skirts?)\M"
+            r"\m(dress shirts?|dress pants?|dress shoes?|dress clips?|dress belts?|dress forms?|pleated skirts?|dressing gowns?|bathrobes?|night gowns?|hospital gowns?|graduation gowns?)\M"
         )
+        if re.search(r"\b(?:kids?|children)\b", goal, re.I):
+            clauses.extend(["p.title ~* %s", "p.title !~* %s"])
+            values.extend(
+                [
+                    r"\m(girls?|boys?|child(ren)?|kids?|baby|infants?|toddlers?|youth)\M",
+                    r"\m(men|mens|women|womens|ladies|adults?)\M",
+                ]
+            )
     if re.search(PARTY_USE, goal, re.I) and re.search(
         r"\b(?:clothing|clothes|apparel|attire)\b", goal, re.I
     ):

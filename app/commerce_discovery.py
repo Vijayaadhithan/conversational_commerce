@@ -153,6 +153,9 @@ def no_results_reply(task, more=False, *, message=""):
     named_reference = task.sources.get("query", {}).get("similar_to")
     if task.filters.storefront_id == "clothing" and not more and not named_reference:
         goal = display_goal(task)
+        material = task.filters.attributes.get("material")
+        if material and len(task.filters.attributes) > 1 and not task.filters.max_price:
+            return f"I couldn’t find {task.query} in {material} with your other filters. Would you like to try another fabric?"
         if re.fullmatch(
             r"(?:blankets?|handkerchiefs?|(?:cotton )?towels?|(?:girls’ )?sarees?|saris?)",
             goal,
