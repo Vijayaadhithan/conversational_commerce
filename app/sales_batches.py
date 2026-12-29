@@ -26,6 +26,7 @@ from app.sales_results import (
     product_groups,
     subject_key,
 )
+from app.sales_selection import shortlist, summary
 from app.search_models import MAX_SEARCH_RESULTS
 
 
@@ -73,12 +74,26 @@ def batch_turn(store, db, record, body, identity, action, latest):
         return respond(
             "Which results should I use? Name the product group or ask me to find options first.",
         )
+    state = shopping_state_for(record)
+    source = product_groups(latest)
+    task_id = source[0]["task_id"] if source else state.active_task_id
+    task = next((task for task in state.tasks if task.id == task_id), None)
     if action.kind == "repeat_batch_operation":
         if not latest.get("batch_operation"):
             return respond(
                 "What would you like me to do with those results?",
             )
         reply = latest["reply"]
+    elif action.kind == "best_three":
+        if not task or task.id != state.active_task_id:
+            return respond("Which results should I choose from?")
+        products = shortlist(products, task)
+        if not products:
+            return respond(
+                "I couldn’t verify a suitable pick from these results. Would you like more options?",
+                action="answer",
+            )
+        reply = summary(products)
     elif action.kind == "sort_rating":
         products = sorted(products, key=lambda row: listing_rating(row) or 0, reverse=True)
         reply = "I’ve sorted these options by highest customer rating."
@@ -107,10 +122,6 @@ def batch_turn(store, db, record, body, identity, action, latest):
         if len(products) < action.position:
             reply += f" Only {len(products)} had a recorded USD price."
     products = [{**row, "display_position": index} for index, row in enumerate(products, 1)]
-    state = shopping_state_for(record)
-    source = product_groups(latest)
-    task_id = source[0]["task_id"] if source else state.active_task_id
-    task = next((task for task in state.tasks if task.id == task_id), None)
     if task:
         shown = {row["product_id"] for row in products}
         previous = {
@@ -126,12 +137,17 @@ def batch_turn(store, db, record, body, identity, action, latest):
         state.active_task_id = task.id
         state.displayed_task_ids = [task.id]
         state.turns += 1
+    operation = (
+        latest.get("batch_operation") if action.kind == "repeat_batch_operation" else action.kind
+    )
     return respond(
         reply,
         action="recommend",
-        batch_operation=latest.get("batch_operation")
-        if action.kind == "repeat_batch_operation"
-        else action.kind,
+        **(
+            {"sales_shortlist": True}
+            if action.kind == "best_three"
+            else {"batch_operation": operation}
+        ),
         products=products,
         shopping_state=state if task else None,
     )

@@ -269,3 +269,21 @@ def test_flower_pattern_restatement_preserves_additional_instructions():
     )
     assert [(c.field, c.value) for c in plan.changes] == [("attribute.style", "floral")]
     assert clothing_refinement_plan(state, "Show me red dresses with only floral designs") is None
+
+
+def test_quick_decisions_use_the_visible_results(monkeypatch, request):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    rows = [tee(1, 20, 4.1), tee(2, 18, 4.9), tee(3, 17, 4.5), tee(4, 12, 4.8)]
+    seed(store, cid, rows)
+
+    def unexpected_search(*_args):
+        raise AssertionError("Choosing among shown items should not re-run the search")
+
+    monkeypatch.setattr(ProductSearch, "search", unexpected_search)
+    picks = turn("pick the best three")
+    assert picks["sales_shortlist"] and len(picks["products"]) == 3
+    assert all(p["selection"]["roles"] for p in picks["products"])
+    assert rows[3]["product_id"] in [p["product_id"] for p in picks["products"]]
+    cheapest = turn("which one is cheapest?")
+    assert [p["product_id"] for p in cheapest["products"]] == [rows[3]["product_id"]]
+    assert "$12.00" in cheapest["reply"]

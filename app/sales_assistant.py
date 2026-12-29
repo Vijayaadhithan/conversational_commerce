@@ -153,8 +153,18 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                 "Yes. You asked for options you haven’t seen in this chat. I left out the earlier products.",
                 action="answer",
             )
-        if action.kind in {"sort_rating", "cheapest", "current_offer", "repeat_batch_operation"}:
-            _, batch = latest_saved(db, cid, "batch", reset_id or 0)
+        if action.kind in {
+            "sort_rating",
+            "cheapest",
+            "best_three",
+            "current_offer",
+            "repeat_batch_operation",
+        }:
+            batch_id, batch = latest_saved(db, cid, "batch", reset_id or 0)
+            if action.subject == "current" and batch_id != last_id:
+                # A recent comparison, cart or detail view may have changed
+                # the subject. Never silently pick from an older result set.
+                return None
             if (
                 action.kind == "repeat_batch_operation"
                 and not batch.get("products")

@@ -60,6 +60,7 @@ class SalesAction:
         "cancel",
         "sort_rating",
         "cheapest",
+        "best_three",
         "current_offer",
         "explain_filter",
         "accept_offer",
@@ -134,6 +135,18 @@ def sales_action(message, has_variant_selection):
         text,
     ):
         return SalesAction("sort_rating")
+    if re.fullmatch(
+        r"(?:which|what)(?: one| option| item| product)? (?:is|costs) (?:the )?(?:cheapest|least|lowest[- ]priced)"
+        r"|(?:which|what)(?: one| option| item| product)? has the lowest price"
+        r"|(?:show me|pick) (?:the )?cheapest (?:one|option|item|product)",
+        text,
+    ):
+        return SalesAction("cheapest", subject="current", position=1)
+    if re.fullmatch(
+        r"(?:pick|show me|recommend|shortlist) (?:the )?(?:best|top) (?:three|3)(?: options| items| products)?(?: from (?:these|this list))?",
+        text,
+    ):
+        return SalesAction("best_three", subject="current", position=3)
     if match := re.fullmatch(
         rf"(?:show(?: me)?|give me|pick) (?:the )?({NUMBER}) (?:cheapest|lowest[- ]priced) "
         r"(?:options?|choices?|products?|items?)(?: from (?:these|this list|the last batch))?",
