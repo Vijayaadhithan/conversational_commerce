@@ -191,6 +191,10 @@ def budget_text(message):
 
 _US_PRICE = r"(?:usd\s*|\$\s*)?(\d{1,7}(?:\.\d{1,2})?)(?:\s*(?:usd|dollars?))?"
 PRICE_RANGE = re.compile(rf"\bfrom\s+{_US_PRICE}\s+to\s+{_US_PRICE}(?!\w|\.\d)", re.I)
+DOLLAR_RANGE = re.compile(
+    r"(?:\bbetween\s+|\bfrom\s+)?\$\s*(\d{1,7}(?:\.\d{1,2})?)\s+(?:to|and)\s+\$\s*(\d{1,7}(?:\.\d{1,2})?)(?!\w|\.\d)",
+    re.I,
+)
 NO_PRICE = re.compile(
     r"\b(?:(?:i\s+)?(?:don['’]?t|do not)\s+have\s+(?:any |a )?|no |without (?:any |a )?)"
     r"(?:price (?:constraints?|restrictions?|limits?|caps?)|budget(?: (?:constraints?|restrictions?|limits?))?)\b",
@@ -221,6 +225,9 @@ def budget_overrides(message):
         result.update(min_price=match.group(1), max_price=match.group(2))
     if span := PRICE_RANGE.search(text):
         if re.search(r"\$|usd|dollars?", span[0]) and not re.search(FOREIGN_CURRENCY, text, re.I):
+            result.update(min_price=span[1], max_price=span[2])
+    if span := DOLLAR_RANGE.fullmatch(text.strip(" .?!")):
+        if " to " in span[0]:
             result.update(min_price=span[1], max_price=span[2])
     return result
 
@@ -272,6 +279,8 @@ def can_clear(field, quote):
         "max_price": r"budget|price|maximum",
         "unsupported": r"requirement|constraint|that|stock|delivery|allergy|safe|currency",
     }
+    if field == "attribute.color" and re.fullmatch(r"any colour(?: is (?:fine|ok|okay))?", quote):
+        return True
     target = aliases.get(field, re.escape(field.removeprefix("attribute.").replace("_", " ")))
     return bool(
         re.search(target, quote)
@@ -372,7 +381,7 @@ def requested_product_count(message):
             after,
         )
         explicit_request = re.search(
-            r"(?:^|\b)(?:(?:show|find|give|send|recommend|suggest)(?: me)?|list|want|need|top|next|another|just|only)\s+(?:(?:just|only|the|top|best|at least|up to)\s+)*$",
+            r"(?:^|\b)(?:(?:show|find|give|send|recommend|suggest)(?: me)?|(?:can|could|may) i (?:get|see|have)|list|want|need|top|next|another|just|only)\s+(?:(?:just|only|the|top|best|at least|up to)\s+)*$",
             before,
         )
         if quantity_suffix or (

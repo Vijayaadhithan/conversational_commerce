@@ -74,6 +74,9 @@ def _identity_filters(goal, clauses, values, snow_use):
                 r"\m(yoga|sleep|pajama|workout|athletic|casual|sweatpants|jeans|toddler|baby)\M",
             ]
         )
+    if re.fullmatch(r"shirts?", goal, re.I):
+        clauses.append("p.title !~* %s")
+        values.append(r"\m(hoodies?|sweatshirts?|tank tops?)\M")
     if re.fullmatch("clothing", goal, re.I):
         clauses.append("p.title ~* %s")
         values.append(

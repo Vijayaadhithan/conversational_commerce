@@ -5,6 +5,7 @@ import re
 from app.commerce_models import Change, IntentPlan
 from app.commerce_text import (
     CLOTHING_COLOR,
+    DOLLAR_RANGE,
     NO_PRICE,
     PRICE_RANGE,
     PURE_FABRIC,
@@ -27,7 +28,8 @@ SIZE = re.compile(
     re.I,
 )
 PRICE = re.compile(
-    r"\b(?:under|below|less than|up to|at most)\s*\$\s*\d{1,6}(?:\.\d{1,2})?(?!\d|\.\d)", re.I
+    r"\b(?:under|below|less than|up to|at most)\s*(?:\$\s*\d{1,6}(?:\.\d{1,2})?|\d{1,6}(?:\.\d{1,2})?\s*(?:bucks|dollars|usd)\b)(?!\d|\.\d)",
+    re.I,
 )
 COLOR = re.compile(rf"\b(?:{CLOTHING_COLOR})\b", re.I)
 LETTER = re.compile(r"\bsize (xxs|xs|s|m|l|xl|xxl|[23]xl)\b", re.I)
@@ -149,7 +151,7 @@ def browse_plan(state, message):
         return None
     changes = []
     clear = NO_PRICE.search(text)
-    span = PRICE_RANGE.search(text)
+    span = PRICE_RANGE.search(text) or DOLLAR_RANGE.search(text)
     ceiling = PRICE.search(text)
     if sum(bool(m) for m in (clear, span, ceiling)) > 1:
         return None
@@ -250,7 +252,10 @@ def browse_plan(state, message):
         text = text[:start] + " " + text[end:]
     elif not active or active.filters.family != "apparel":
         return None
-    if size := GARMENT_SIZE.search(text):
+    # Accept a plain size only for apparel, with all surrounding words
+    # accounted for below. A bare "s" can also be a possessive suffix.
+    size = GARMENT_SIZE.search(text) or re.search(rf"(?<![\w'’])({APPAREL_SIZE})\b", text)
+    if size:
         value = size[1] or size[2]
         changes.append(
             Change(
@@ -259,7 +264,20 @@ def browse_plan(state, message):
                 evidence=size[0],
             )
         )
-        text = text.replace(size[0], " ", 1)
+        text = text[: size.start()] + " " + text[size.end() :]
+    if active and not mentions:
+        text = re.sub(r"^(?:the )?same in ", "", text)
+    if color := re.search(rf"\b(?:{CLOTHING_COLOR})(?: or (?:{CLOTHING_COLOR}))?\b", text):
+        changes.append(Change(field="attribute.color", value=color[0], evidence=color[0]))
+        text = text[: color.start()] + " " + text[color.end() :]
+    elif active and not changes and re.fullmatch(r"any colou?r(?: is (?:fine|ok|okay))?", text):
+        return IntentPlan(
+            intent="refine",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[Change(field="attribute.color", value=None, evidence=text)],
+        )
     if office := re.search(r"\boffice (?:wear|purpose|meeting)\b", text):
         changes.append(Change(field="need", value=office[0], evidence=office[0]))
         text = text.replace(office[0], " ", 1)
@@ -267,7 +285,7 @@ def browse_plan(state, message):
         text = text[: audience.start()] + " " + text[audience.end() :]
     if count := requested_product_count(message):
         text = re.sub(rf"\b{count}\b", " ", text, count=1)
-    if not (mentions or size or office or clear or span or ceiling):
+    if not (mentions or size or color or office or clear or span or ceiling):
         return None
     if (
         active
@@ -299,6 +317,9 @@ def browse_plan(state, message):
             "can",
             "could",
             "would",
+            "may",
+            "see",
+            "have",
             "you",
             "of",
             "items",

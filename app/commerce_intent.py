@@ -113,7 +113,7 @@ def direct_plan(message):
         text,
     ) or re.fullmatch(
         rf"(?:please )?(?:show (?:me )?)?(?:\d{{1,4}} )?"
-        rf"(?:cheaper(?: (?:options|ones|products))?|less expensive options)(?: than (?:the )?(?:{PRODUCT_REFERENCE}))?",
+        rf"(?:cheaper(?: (?:options|ones|products))?|less expensive options)(?: than (?:the )?(?:{PRODUCT_REFERENCE}))?(?: please)?",
         number_text(text),
     ):
         action = "cheaper"

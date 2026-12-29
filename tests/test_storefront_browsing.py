@@ -163,3 +163,62 @@ def test_formal_trousers_keep_color_and_material(session):
     assert request.product_goal == "formal pants"
     assert request.filters.attributes == {"color": "blue or black", "material": "cotton"}
     assert not task.need and not request.filters.listing_terms
+
+
+def test_plain_size_color_count_and_change_of_mind(session):
+    _, page, request = session("Can I get 6 men's shirts in medium below $35?")
+    assert len(page["products"]) == 6
+    assert request.filters.attributes == {"department": "mens", "size": "medium"}
+    _, _, request = session("Actually make that XL")
+    assert request.filters.attributes["size"] == "XL"
+    assert request.filters.max_price == Decimal("34.99")
+    _, _, request = session("only blue or white")
+    assert request.filters.attributes["color"] == "blue or white"
+    _, _, request = session("any color is fine")
+    assert request.filters.attributes == {"department": "mens", "size": "XL"}
+    assert session("cheaper please")[2].filters.max_price == Decimal("29.98")
+    assert session("never mind, start over")[0] is None
+
+
+def test_color_is_separate_from_product_and_size(session):
+    _, _, request = session("show me 5 black jeans for women")
+    assert request.product_goal == "jeans"
+    assert request.filters.attributes == {"color": "black", "department": "womens"}
+    _, _, request = session("same in blue")
+    assert request.product_goal == "jeans" and request.filters.attributes["color"] == "blue"
+    _, _, request = session("start over, girls dresses")
+    assert request.filters.attributes == {"department": "girls"}
+
+
+def test_misspelling_and_shorthand(session):
+    task, _, request = session("need a shrit for men")
+    assert task.query == "shirt" and request.filters.attributes == {"department": "mens"}
+    assert session("under 30 bucks")[2].filters.max_price == Decimal("29.99")
+
+
+def test_reversed_range_keeps_the_new_subject_for_a_correction(session):
+    session("show me shorts")
+    task, page, _ = session("men's shirts, between $60 and $20")
+    assert page["action"] == "clarify" and task.query == "shirts"
+    assert task.filters.max_price is task.filters.min_price is None
+    task, page, request = session("$20 to $60")
+    assert request.product_goal == "shirts"
+    assert request.filters.attributes == {"department": "mens"}
+    assert (request.filters.min_price, request.filters.max_price) == (20, 60)
+
+
+def test_bare_size_does_not_consume_part_of_another_word(session):
+    session("men's shirts")
+    _, _, request = session("actually make that L")
+    assert request.filters.attributes == {"size": "L", "department": "mens"}
+    assert session("women's shirts instead")[2].filters.attributes["size"] == "L"
+    assert session("only blue")[2].filters.attributes["color"] == "blue"
+    assert "color" not in session("any colour is fine")[2].filters.attributes
+
+
+def test_invalid_range_does_not_change_an_existing_budget(session):
+    session("shirts under $35")
+    task, page, _ = session("from $80 to $40")
+    assert page["action"] == "clarify"
+    assert task.filters.min_price is None
+    assert task.filters.max_price == Decimal("34.99")

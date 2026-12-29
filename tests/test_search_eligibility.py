@@ -264,6 +264,8 @@ def test_product_identity_gates_both_retrieval_paths_and_department_aliases(
         ("blazers", "Plain cotton shirts", "", False),
         ("shirt", "Classic woven cufflinks for a French cuff shirt", "", False),
         ("shirt", "Collar stays for your dress shirt", "", False),
+        ("shirts", "Men's Hoodies Workout Tank Tops Sweatshirt Loose T-Shirt", "", False),
+        ("shirt", "Men's Hawaiian Cotton Shirt", "", True),
         ("blazers", "Navy business blazer", "", True),
         ("socks", "Heel cup inserts for socks", "", False),
         ("socks", "Cotton ankle socks", "", True),

@@ -23,7 +23,11 @@ class Collection(NamedTuple):
 # Order matches the collection tabs. Some imported categories include accessories or books.
 COLLECTIONS = {
     "clothing": (
-        Collection("apparel", r"\m(shirts?|tees?|blouses?)\M"),
+        Collection(
+            "apparel",
+            r"\m(shirts?|tees?|blouses?)\M",
+            r"\m(cuff[ -]?links?|tie (bars?|clips?)|collar stays?|shirt (stays?|clips?|extenders?|hangers?)|hoodies?|sweatshirts?|tank tops?)\M",
+        ),
         Collection(
             "apparel",
             r"\m(dress(es)?|sundress(es)?|gowns?)\M",

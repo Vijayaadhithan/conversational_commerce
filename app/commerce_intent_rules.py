@@ -336,6 +336,12 @@ def fresh_search_request(message):
         re.I,
     ):
         return request
+    if (
+        re.match(r"^\s*(?:please )?start over\b", message, re.I)
+        and short_product_goal(request)
+        and not re.search(r"\b(?:except|keep|but|unless|same|previous)\b", request, re.I)
+    ):
+        return "Show me " + request
     if restated := re.match(
         r"i asked (?:you )?(?:to )?(?:(?:show|give) )?me\s+(.+)", request, re.I | re.S
     ):

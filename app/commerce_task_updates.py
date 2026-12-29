@@ -1,6 +1,7 @@
 """Task updates for a single shopping task."""
 
 import re
+from decimal import Decimal
 
 from app.commerce_browsing import reconcile_concerns
 from app.commerce_concerns import SKIN_CONCERN, SKIN_PROFILE, vague_preference
@@ -11,7 +12,10 @@ from app.commerce_models import Change
 from app.commerce_preferences import apply_changes
 from app.commerce_ratings import rating_requirements
 from app.commerce_text import (
+    DOLLAR_RANGE,
     FOREIGN_CURRENCY,
+    PRICE_RANGE,
+    budget_overrides,
     bundle_request,
     evidence_ok,
     matching_families,
@@ -62,6 +66,38 @@ def update_task(state, plan, message, old_pending):
     ):
         proposed.filters.max_price = None
         proposed.sources.pop("max_price")
+    # A reversed range needs a correction, but the other parts of a new
+    # request (such as the product and department) remain usable.
+    span = PRICE_RANGE.search(message) or DOLLAR_RANGE.search(message)
+    bounds = budget_overrides(message) if span else {}
+    if (
+        state.storefront_id
+        and span
+        and len(bounds) == 2
+        and Decimal(bounds["min_price"]) > Decimal(bounds["max_price"])
+        and not re.search(FOREIGN_CURRENCY, message, re.I)
+    ):
+        if not task.query:
+            brief = message[: span.start()] + message[span.end() :]
+            nonprice = plan.model_copy(deep=True)
+            nonprice.changes = [
+                c for c in nonprice.changes if c.field not in {"min_price", "max_price"}
+            ]
+            if (
+                any(c.field == "query" for c in nonprice.changes)
+                and all(evidence_ok(c.evidence, brief) for c in nonprice.changes)
+                and not budget_overrides(brief)
+            ):
+                try:
+                    apply_changes(proposed, nonprice, brief, storefront_id=state.storefront_id)
+                except PreferenceConflict as exc:
+                    return state, question(state, str(exc), "budget_conflict")
+                state.tasks[state.tasks.index(task)] = proposed
+        return state, question(
+            state,
+            f"The minimum (${span[1]}) is higher than the maximum (${span[2]}). What price range should I use?",
+            "budget_conflict",
+        )
     try:
         apply_changes(proposed, plan, message, storefront_id=state.storefront_id)
     except PreferenceConflict as exc:

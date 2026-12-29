@@ -39,6 +39,17 @@ def prepare_turn(
 ):
     """Preserve the original utterance for storage when a command expands into a search."""
     command = direct_reply = resolved = None
+    if state.storefront_id and not (validated_plan or service_turn):
+        # Treat the discourse marker separately from a negated reset.
+        clean = re.sub(
+            r"^\s*never\s*mind[.,!\s]+(?=(?:please )?(?:start over|reset|new search)\b)",
+            "",
+            message,
+            flags=re.I,
+        )
+        if clean != message:
+            original_message = original_message or message
+            message = clean
     # Reset before resolving references, defaults or refinements against an old task.
     restart = (
         fresh_search_request(message)
@@ -53,13 +64,14 @@ def prepare_turn(
     if state.storefront_id and not (validated_plan or service_turn):
         command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
         if not (direct_reply or validated_plan) and fast_path:
-            validated_plan = browse_plan(state, message)
-            if validated_plan and state.storefront_id == "clothing":
+            corrected = message
+            if state.storefront_id == "clothing":
                 corrected = re.sub(r"^\s*not (?:the )?shoes?\b[\s,!.]+", "", message, flags=re.I)
-                if corrected != message:
-                    original_message = original_message or message
-                    message = corrected
-                    validated_plan.evidence = message
+                corrected = re.sub(r"\bshrit(s?)\b", r"shirt\1", corrected, flags=re.I)
+            validated_plan = browse_plan(state, corrected)
+            if validated_plan and corrected != message:
+                original_message = original_message or message
+                message = corrected
             elif not validated_plan:
                 validated_plan = literal_brief(state, message)
         if not direct_reply and scoped_attributes(state, message):
