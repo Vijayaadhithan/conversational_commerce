@@ -305,3 +305,16 @@ def test_aggregate_questions_and_cart_do_not_search(monkeypatch, request):
     )
     assert "$40.00" in turn("what is my cart total?")["reply"]
     assert len(store.get(cid)["shopping_state"]["tasks"][0]["shown"]) == 3
+
+
+def test_comparison_does_not_treat_unreported_counts_as_ratings(monkeypatch, request):
+    store, cid, turn = portal_clothing(monkeypatch, request)
+    rows = [tee(1, 20, 4.1), tee(2, 18, 4.9)]
+    rows[0]["rating"] = None
+    rows[1]["rating"]["count"] = None
+    seed(store, cid, rows)
+    most = turn("which one has the most reviews?")
+    assert not most["products"] and "don’t include" in most["reply"]
+    best = turn("which one has the best rating?")
+    assert "among the options with rating data" in best["reply"]
+    assert [p["display_position"] for p in best["products"]] == [2]

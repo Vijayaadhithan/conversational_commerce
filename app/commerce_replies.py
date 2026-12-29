@@ -13,6 +13,7 @@ from app.commerce_cards import concise_reasons as concise_reasons
 from app.commerce_cards import explain_products as explain_products
 from app.commerce_cards import fragrance_reply as fragrance_reply
 from app.commerce_cards import single_product_evaluation as single_product_evaluation
+from app.commerce_concerns import SKIN_PROFILE
 from app.commerce_goals import OFFICE_USE, TOP_RATED_CLOTHING
 from app.commerce_text import budget_overrides
 from app.demo_inventory import available
@@ -318,7 +319,10 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
                 if not re.fullmatch(r"(?:nothing|not) (?:too )?flashy", c, re.I)
             ]
             opening += " I looked for understated designs. Check the photos to see if they suit your taste."
-        if incomplete:
+        if cards_in_ui and len(incomplete) == 1 and re.fullmatch(SKIN_PROFILE, incomplete[0], re.I):
+            profile = re.sub(r"^skin (?:is )?", "", incomplete[0].lower()).removesuffix(" skin")
+            opening += f" Some listings don’t say whether they’re suitable for {profile} skin."
+        elif incomplete:
             opening += (
                 " These are partial matches. Some listings don’t confirm "
                 + (

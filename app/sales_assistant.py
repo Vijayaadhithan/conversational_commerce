@@ -130,14 +130,20 @@ def _ranked_option(rows, criterion, respond):
         return respond("These listings don’t include that rating information.", action="answer")
     best = max(entry[0] for entry in ranked)
     winners = [(pos, row) for score, pos, row in ranked if score == best]
-    numbers = ", ".join(str(pos) for pos, _ in winners)
+    positions = [str(pos) for pos, _ in winners]
+    numbers = (
+        " and ".join(positions)
+        if len(positions) <= 2
+        else ", ".join(positions[:-1]) + ", and " + positions[-1]
+    )
     label = f"Option {numbers} has" if len(winners) == 1 else f"Options {numbers} tie for"
     fact = (
         f"the highest rating at {best:g}/5"
         if criterion == "average"
         else f"the most ratings ({best:,})"
     )
-    reply = f"{label} {fact} among the options with rating data."
+    qualifier = " among the options with rating data" if len(ranked) < len(rows) else ""
+    reply = f"{label} {fact}{qualifier}."
     if criterion == "count":
         reply += " Written review counts aren’t available separately."
     return respond(

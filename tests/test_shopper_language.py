@@ -75,7 +75,8 @@ def test_browse_followup_and_questions_do_not_pollute_search():
 
 def test_beauty_context_brand_and_exact_spf():
     send = shopper("beauty")
-    task, _, request = send("Hi,my skin is very dry,what can i use?")
+    task, first, request = send("Hi,my skin is very dry,what can i use?")
+    assert "suitable for very dry skin" in first["reply"]
     assert task.query == "skin care" and not request.rerank
     task, _, request = send("suncreen for oily skin?")
     assert task.query == "sunscreen" and "oily" in task.need and "dry" not in task.need
