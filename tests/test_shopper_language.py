@@ -930,3 +930,51 @@ def test_natural_guards_advice_pairings_spellings_and_zero_outfit_budget():
     assert parse_combination("shirt and trousers under $0 total") is None
     assert parse_combination("shirt and trousers up to $0 total") is None
     assert parse_combination("shirt and trousers under $150 total") is not None
+
+
+@pytest.mark.parametrize(
+    "query", ["4-star sunscreen", "4.5+ stars sunscreen", "sunscreen with at least 4 stars"]
+)
+def test_remove_rating_also_cleans_planner_query(query):
+    from app.search_models import ProductFilters
+
+    state = ShoppingState(
+        storefront_id="beauty",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query=query,
+                filters=ProductFilters(
+                    storefront_id="beauty",
+                    domain="beauty",
+                    family="skin_care",
+                    min_rating=Decimal("4.5" if "4.5" in query else "4"),
+                    max_price=Decimal("24.99"),
+                ),
+            )
+        ],
+    )
+    turn = prepare_turn(
+        {},
+        state,
+        [],
+        "remove rating",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    searches = []
+
+    def search(request):
+        searches.append(request)
+        return {"results": [], "filters_applied": request.filters.model_dump(mode="json")}
+
+    updated, _ = handle_storefront_turn(
+        turn.state.model_dump(mode="json"), turn.plan, turn.message, search, handle_turn
+    )
+    assert updated.active().query == "sunscreen"
+    assert searches[-1].filters.min_rating is None
+    assert searches[-1].filters.max_price == Decimal("24.99")

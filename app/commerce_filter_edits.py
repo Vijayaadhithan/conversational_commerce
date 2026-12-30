@@ -63,6 +63,28 @@ def strip_obsolete_query_modifier(task, field, previous, new_value, message):
         }
 
 
+def strip_rating_modifier(task, message):
+    """A planner can include a rating in the product name as well as the filter."""
+    if not task.query:
+        return
+    stripped = task.query
+    ratings, quotes, _ = rating_requirements(stripped)
+    if "min_rating" in ratings:
+        # The minimum's evidence comes first. Keep counts and unrelated numbers.
+        stripped = re.sub(
+            r"\b(?:with\s+)?(?:at least\s+)?" + re.escape(quotes[0]), "", stripped, flags=re.I
+        )
+    stripped = re.sub(r"\b(?:top|highest|best)[ -]rated\b", "", stripped, flags=re.I)
+    stripped = " ".join(stripped.split())
+    if stripped != task.query and product_mentions(stripped):
+        task.query = stripped
+        task.sources["query"] = {
+            "source": "preference_edit",
+            "value": stripped,
+            "evidence": message,
+        }
+
+
 def explicit_size(value, evidence):
     """Match the same numeric size and system on either side of the word 'size'."""
     if waist := waist_size(value):

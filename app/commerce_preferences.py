@@ -11,6 +11,7 @@ from app.commerce_filter_edits import (
     _apply_text_preference,
     explicit_size,
     strip_obsolete_query_modifier,
+    strip_rating_modifier,
 )
 from app.commerce_goals import semantic_product_scope
 from app.commerce_models import Concern
@@ -292,6 +293,7 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         elif key == "min_rating":
             if value is None:
                 fields["min_rating"] = None
+                strip_rating_modifier(task, message)
             else:
                 # Free text is parsed separately by rating_requirements. A planner
                 # cannot invent a rating or clear one using a generic change.
