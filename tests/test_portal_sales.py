@@ -693,3 +693,151 @@ def test_short_cart_requests_resolve_visible_positions(command):
     for order, expected in [(None, "y"), ("price-desc", "x")]:
         selected = select_from_results({"products": items}, action.subject, order)
         assert [product["product_id"] for product in selected] == [expected]
+
+
+def test_stale_batch_guard_preserves_comparison_saves_and_non_product_phrases(request, monkeypatch):
+    from app.commerce import handle_turn
+    from app.commerce_models import ShoppingState, ShoppingTask
+    from app.portal_shop_chat import store_reply
+    from app.sales_assistant import sales_turn
+    from app.sales_requests import ResultContext, SalesMessage
+    from app.search_models import ProductFilters
+
+    monkeypatch.setenv("COMMERCE_SALES_SHORTLISTS", "1")
+    portal = request.getfixturevalue("portal")
+    client, store, _, _ = portal
+    uid, shopper = make_tester(portal, name="stale_guard", grants=["clothing"])
+
+    p1 = {
+        "product_id": "amazon:B000000021",
+        "title": "Men's Classic Shirt",
+        "category": {"domain": "fashion", "family": "apparel"},
+        "price": {"amount": "24.99", "currency": "USD", "status": "historical"},
+        "attributes": {},
+        "demo_inventory": {"quantity": 3, "variants": []},
+        "display_position": 1,
+    }
+    p2 = {
+        "product_id": "amazon:B000000022",
+        "title": "Men's Linen Shirt",
+        "category": {"domain": "fashion", "family": "apparel"},
+        "price": {"amount": "34.99", "currency": "USD", "status": "historical"},
+        "attributes": {},
+        "demo_inventory": {"quantity": 3, "variants": []},
+        "display_position": 2,
+    }
+    catalog = {p["product_id"]: ("clothing", p) for p in (p1, p2)}
+    monkeypatch.setattr(
+        "app.sales_cart.load_shop_products",
+        lambda _, ids: {k: v for k, v in catalog.items() if k in ids},
+    )
+
+    # 1. After an empty search, non-product "save money" passes through while "save option 1" asks.
+    cid = conversation(client, shopper, storefront="clothing").json()["id"]
+    st = ShoppingState(
+        storefront_id="clothing",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="shirts",
+                shown=[p1, p2],
+                filters=ProductFilters(
+                    storefront_id="clothing", domain="fashion", family="apparel"
+                ),
+            )
+        ],
+    )
+    store.commit_commerce_turn(
+        cid,
+        "show me shirts",
+        st,
+        {"action": "recommend", "reply": "2 shirts", "products": [p1, p2]},
+        0,
+    )
+    store.commit_commerce_turn(
+        cid, "under $5", st, {"action": "recommend", "reply": "none", "products": []}, 1
+    )
+    rec = store.check_owner(cid, uid)
+    ident, _ = store.claim_request(uid, "msg", str(uuid4()), {"m": "save money"})
+    assert (
+        sales_turn(
+            store, "", uid, rec, SalesMessage(message="save money"), ident, None, handle_turn
+        )
+        is None
+    )
+    store.release_request(ident)
+    ident2, _ = store.claim_request(uid, "msg", str(uuid4()), {"m": "save option 1"})
+    stale = sales_turn(
+        store, "", uid, rec, SalesMessage(message="save option 1"), ident2, None, handle_turn
+    )
+    store.release_request(ident2)
+    assert "current results" in stale["reply"]
+
+    # 2. After comparison selection, result_context pointing to the comparison turn still saves,
+    # while a mismatched turn_id is rejected.
+    cid2 = conversation(client, shopper, storefront="clothing").json()["id"]
+    store.commit_commerce_turn(
+        cid2,
+        "show me shirts",
+        st,
+        {"action": "recommend", "reply": "2 shirts", "products": [p1, p2]},
+        0,
+    )
+    with store.connect() as db:
+        rec2 = store.check_owner(cid2, uid)
+        ic, _ = store.claim_request(uid, "msg", str(uuid4()), {"m": "compare"})
+        store_reply(
+            store,
+            db,
+            rec2,
+            SalesMessage(message="compare"),
+            ic,
+            "Compared",
+            {"action": "compare", "products": [p1, p2], "sales_comparison_selection": True},
+        )
+    rec2 = store.check_owner(cid2, uid)
+    i_bad, _ = store.claim_request(uid, "msg", str(uuid4()), {"m": "bad"})
+    bad = sales_turn(
+        store,
+        "",
+        uid,
+        rec2,
+        SalesMessage(message="save option 1", result_context=ResultContext(turn_id=99999)),
+        i_bad,
+        None,
+        handle_turn,
+    )
+    store.release_request(i_bad)
+    assert "current results" in bad["reply"]
+
+    # Restore comparison as latest turn and save with result_context.turn_id == comp_id
+    with store.connect() as db:
+        rec2 = store.check_owner(cid2, uid)
+        ic2, _ = store.claim_request(uid, "msg", str(uuid4()), {"m": "compare2"})
+        comp2 = store_reply(
+            store,
+            db,
+            rec2,
+            SalesMessage(message="compare"),
+            ic2,
+            "Compared",
+            {"action": "compare", "products": [p1, p2], "sales_comparison_selection": True},
+        )
+        comp2_id = comp2["message_id"]
+    rec2 = store.check_owner(cid2, uid)
+    i_ok, _ = store.claim_request(uid, "msg", str(uuid4()), {"m": "ok"})
+    saved = sales_turn(
+        store,
+        "",
+        uid,
+        rec2,
+        SalesMessage(message="save option 1", result_context=ResultContext(turn_id=comp2_id)),
+        i_ok,
+        None,
+        handle_turn,
+    )
+    store.release_request(i_ok)
+    assert saved["commerce"]["action"] == "basket"
+    assert "Saved to your wishlist" in saved["reply"]

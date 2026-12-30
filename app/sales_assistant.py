@@ -314,10 +314,37 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             if not explicit and action.kind in {"add", "save_compared"} and result_id:
                 # The latest nonempty catalog may predate an empty search or the
                 # shopper's tab may still be showing a different batch.
+                comparison_selection = action.kind == "save_compared" and bool(
+                    last.get("sales_comparison_selection")
+                )
+                comparison_turn = comparison_selection or (
+                    action.kind == "save_compared"
+                    and last.get("sales_comparison_result") == latest_id
+                    and bool(last.get("products"))
+                )
                 batch_id, _ = latest_saved(db, cid, "batch", reset_id or 0)
-                if batch_id != result_id or (
-                    body.result_context and body.result_context.turn_id != result_id
-                ):
+                valid_turns = {last_id, result_id} if comparison_turn else {result_id}
+                stale_batch = not comparison_selection and batch_id != result_id
+                stale_context = bool(
+                    body.result_context and body.result_context.turn_id not in valid_turns
+                )
+                if stale_batch or stale_context:
+                    if action.kind == "save_compared":
+                        explicit_wishlist = bool(re.search(r"\bwishlist\b", body.message, re.I))
+                        ordinal = bool(
+                            re.fullmatch(
+                                rf"{ORDINAL_REFERENCE}(?: (?:one|option|item|pair|{GARMENT_REFERENCE}))?",
+                                action.subject,
+                            )
+                        )
+                        if not (
+                            explicit_wishlist
+                            or ordinal
+                            or select_from_results(
+                                snapshot, action.subject, body.sales_result_sort, focus=focus
+                            )
+                        ):
+                            return None
                     return respond(
                         "Which product do you mean? Please choose from the current results."
                     )
