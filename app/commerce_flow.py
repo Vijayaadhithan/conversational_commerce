@@ -5,6 +5,7 @@ import re
 from app.commerce_discovery import question
 from app.commerce_errors import IntentError, PreferenceConflict
 from app.commerce_feedback import named_product_ids, products_by_id
+from app.commerce_filter_edits import strip_obsolete_query_modifier
 from app.commerce_goals import snow_results_correction
 from app.commerce_intent_rules import archive_task_number, filter_edit_plan, return_task_name
 from app.commerce_models import ACTIVE_TASK_LIMIT, IntentPlan, PendingSearch, ShoppingState
@@ -184,24 +185,7 @@ def handle_turn(saved, plan, message, search):
             previous = filters["attributes"].pop(field, None)
             if change.value is not None:
                 filters["attributes"][field] = change.value
-            # A copied modifier in the saved product name would otherwise keep
-            # enforcing the old color or material during catalog eligibility.
-            if (
-                field in {"color", "material"}
-                and isinstance(previous, str)
-                and previous != change.value
-            ):
-                stripped = re.sub(
-                    r"(?<!\w)" + re.escape(previous) + r"(?!\w)", "", task.query, flags=re.I
-                )
-                stripped = " ".join(stripped.split())
-                if stripped != task.query and product_mentions(stripped):
-                    task.query = stripped
-                    task.sources["query"] = {
-                        "source": "preference_edit",
-                        "value": stripped,
-                        "evidence": message,
-                    }
+            strip_obsolete_query_modifier(task, field, previous, change.value, message)
         elif field == "demo_in_stock":
             if not state.storefront_id:
                 return state, question(

@@ -3,7 +3,7 @@
 import re
 
 from app.clothing_sizes import WAIST_SIZE, waist_size
-from app.commerce_goals import OFFICE_USE, PARTY_USE
+from app.commerce_goals import OFFICE_GARMENT, OFFICE_USE, PARTY_USE
 from app.commerce_models import Change, IntentPlan, TaskRequest
 from app.commerce_ratings import rating_requirements
 from app.commerce_recipients import recipient_evidence
@@ -228,6 +228,11 @@ def office_clothing_plan(state, message):
         )
         if not garment:
             return None
+    if not garment:
+        garments = list(re.finditer(OFFICE_GARMENT, message, re.I))
+        if len(garments) > 1:
+            return None
+        garment = garments[0] if garments else None
     goal = (garment or occasion).group()
     active = state.active()
     fresh = bool(active and not re.search(OFFICE_USE, f"{active.query} {active.need}", re.I))

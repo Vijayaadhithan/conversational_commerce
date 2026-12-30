@@ -43,8 +43,9 @@ POLICIES = {
     "refunds": re.compile(r"\b(?:refund(?:s|ed|able)?|money back)\b", re.I),
     "orders": re.compile(
         r"\b(?:my orders?|my package|order (?:status|tracking|history|number|confirmation)"
-        r"|track(?:ing)? (?:it|this|order|(?:my |the |a )?(?:package|shipment))|checkout|check out|place an order"
-        r"|place (?:my|the|this) order|buy (?:this|it))\b",
+        r"|track(?:ing)? (?:it|this|order|(?:my |the |a )?(?:package|shipment))|checkout"
+        r"|check out(?=\s+(?:my|the)\s+(?:cart|basket|order)\b|\s+(?:now|here|please)\b|\s*(?:[?!.,]|$))"
+        r"|place an order|place (?:my|the|this) order|buy (?:this|it))\b",
         re.I,
     ),
 }
@@ -68,10 +69,28 @@ FRAGRANCE_DEFINITION = re.compile(
 )
 
 
+def _request_body(text):
+    return re.sub(
+        r"^(?:(?:please|hey|hi)[, ]+)*(?:(?:can|could|would|will) (?:you|i) )?(?:please )?",
+        "",
+        text.strip(),
+        flags=re.I,
+    )
+
+
 def is_stock_search(text):
+    stripped = _request_body(text)
     return (
-        re.match(r"^(?:show|find|suggest|recommend|what|which|do you have)\b", text, re.I)
-        and not re.match(r"^(?:what|which)\s+(?:sizes?|colou?rs?|variants?|stock)\b", text, re.I)
+        bool(
+            re.match(
+                r"^(?:show|find|suggest|recommend|see|get|give|what|which|do you have|are there)\b",
+                stripped,
+                re.I,
+            )
+        )
+        and not re.match(
+            r"^(?:what|which)\s+(?:sizes?|colou?rs?|variants?|stock)\b", stripped, re.I
+        )
         and bool(product_mentions(text))
     )
 
@@ -83,6 +102,26 @@ def store_question(message):
     if FRAGRANCE_DEFINITION.fullmatch(text):
         return ("fragrance_definition",)
     topics = [topic for topic, pattern in POLICIES.items() if pattern.search(text)]
+    if (
+        topics
+        and re.match(
+            r"^(?:show|find|suggest|recommend|see|get|give|do you have|are there)\b",
+            _request_body(text),
+            re.I,
+        )
+        and (mentions := product_mentions(text))
+        and not re.search(
+            r"\b(?:policy|policies|rates?|fees?|costs?|window|status|tracking)\b", text, re.I
+        )
+    ):
+        # Shipping and money-back qualifiers can describe a product search.
+        # Keep explicit service questions such as "show my orders for shirts".
+        topics = [
+            topic
+            for topic in topics
+            if topic not in {"shipping", "refunds"}
+            or POLICIES[topic].search(text).start() < mentions[0][0]
+        ]
     if re.search(r"\b(?:stock|sold out|demo inventory)\b", text, re.I):
         if (
             LIVE_STOCK.search(text)

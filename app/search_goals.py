@@ -5,6 +5,7 @@ import re
 from app.commerce_goals import (
     CLOSED_FOOTWEAR,
     OFFICE_CONFLICTS,
+    OFFICE_GARMENT,
     OFFICE_USE,
     PARTY_USE,
     snow_footwear,
@@ -53,7 +54,7 @@ def _identity_filters(goal, clauses, values, snow_use):
         (r"\btops\b", r"\m(tops?|shirts?|tshirts?|tees?|blouses?)\M"),
         (r"\bshirts?\b", r"\mshirts?\M"),
         (r"\bjeans\b", r"\mjeans\M"),
-        (r"\b(?:pants|trousers)\b", r"\m(pants|trousers|jeans|chinos)\M"),
+        (r"\b(?:pants|trousers)\b", r"\m(pants|trousers|jeans|chinos|slacks)\M"),
         (r"\bjackets?\b", r"\m(jackets?|coats?|outerwear)\M"),
         (r"\bboots?\b", r"\mboots?\M"),
         (r"\bsneakers?\b", r"\msneakers?\M"),
@@ -266,6 +267,43 @@ def _apparel_and_occasion(goal, clauses, values, clothing_benefit, snow_use):
     if re.search(OFFICE_USE, goal, re.I) or re.search(r"\boffice shirts?\b", goal, re.I):
         # "Collar support for dress shirts" describes the garment an accessory
         # fits. The item being sold must itself have a garment name.
+        garment_pattern = (
+            r"\m(shirts?|blouses?|blazers?|jackets?|suits?|pants|trousers|skirts?|dresses|tops?)\M"
+        )
+        garment = re.search(OFFICE_GARMENT, goal, re.I)
+        if garment and not re.search(r"\b(?:shirts?|blouses?|tops?)\b", goal, re.I):
+            kind = garment[0].lower()
+            # Require a workwear cue for the garment, so "dress" in a
+            # belt title cannot qualify it as a pair of dress pants.
+            if kind in {"dress", "dresses"}:
+                garment_pattern = r"\m(dress(es)?|sundress(es)?|gowns?)\M"
+                style_pattern = r"\m(business|office|work|career|sheath|pencil|tailored|suit)\M"
+            elif kind in {"pants", "trousers", "slacks", "chinos"}:
+                garment_pattern = (
+                    r"\mchinos?\M" if kind == "chinos" else r"\m(pants|trousers|slacks|chinos)\M"
+                )
+                style_pattern = (
+                    r"\m(formal|business|office|tailored|slacks|chinos|khaki|trousers?|"
+                    r"(dress|suit) (pants|trousers)|flat[ -]front|pleat(ed|[ -]front)|ponte)\M"
+                )
+            else:
+                garment_pattern = rf"\m{kind.removesuffix('s')}s?\M"
+                style_pattern = r"\m(formal|business|office|career|suits?|tailored|blazers?|pencil|work skirts?)\M"
+            conflict_pattern = (
+                rf"\m(t[ -]?shirts?|tees?|polos?|compression|jerseys?|merchandise|"
+                rf"collar (stays?|supports?|extenders?)|shirt stays?|cufflinks?|"
+                rf"yoga|sleep|pajamas?|workout|athletic|sweatpants|joggers?|leggings|"
+                rf"hoodies?|sweatshirts?|renaissance|gothic|steampunk|medieval|flower girl|pageant|"
+                rf"bab(y|ies)|kids?|boys?|girls?|toddlers?|infants?|child(ren)?|youth|"
+                rf"ski(ing)?|cycling|hiking|cargo|industrial|painters?|utility|distressed|ripped|"
+                rf"wedding|bridesmaids?|prom|evening|cocktail|party|club|tuxedos?|flapper|"
+                rf"bags?|hangers?|epaulets?|dress belts?|pants belts?|belt accessories|"
+                rf"swim(suits?)?|shell (pants|trousers)|(dress|suit)( [a-z]+)? vests?|"
+                rf"visibility|fire retardant|{OFFICE_CONFLICTS})\M"
+            )
+        else:
+            style_pattern = r"\m(dress shirts?|button[ -](down|up)|business casual|formal shirts?|office (shirts?|blouses?)|work blouses?)\M"
+            conflict_pattern = rf"\m(t[ -]?shirts?|tees?|polos?|compression|jerseys?|merchandise|collar (stays?|supports?|extenders?)|shirt stays?|cufflinks?|{OFFICE_CONFLICTS})\M"
         clauses.extend(
             [
                 "regexp_replace(p.title, '\\s+for\\s+.*$', '', 'i') ~* %s",
@@ -275,9 +313,9 @@ def _apparel_and_occasion(goal, clauses, values, clothing_benefit, snow_use):
         )
         values.extend(
             [
-                r"\m(shirts?|blouses?|blazers?|jackets?|suits?|pants|trousers|skirts?|dresses|tops?)\M",
-                r"\m(dress shirts?|button[ -](down|up)|business casual|formal shirts?|office (shirts?|blouses?)|work blouses?)\M",
-                rf"\m(t[ -]?shirts?|tees?|polos?|compression|jerseys?|merchandise|collar (stays?|supports?|extenders?)|shirt stays?|cufflinks?|{OFFICE_CONFLICTS})\M",
+                garment_pattern,
+                style_pattern,
+                conflict_pattern,
             ]
         )
     if snow_use:

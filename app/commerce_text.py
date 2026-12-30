@@ -215,11 +215,19 @@ def budget_overrides(message):
             Decimal(0),
         ),
         (r"(?:at least|minimum(?: is)?)\s*" + number, "min_price", Decimal(0)),
-        (r"(?:over|more than)\s*" + number, "min_price", Decimal("0.01")),
+        (r"(?:over|above|more than)\s*" + number, "min_price", Decimal("0.01")),
     ]:
-        matches = list(re.finditer(r"\b" + pattern, text))
+        matches = [
+            match
+            for match in re.finditer(r"\b" + pattern, text)
+            if not re.search(
+                r"\b(?:not|never|don['’]?t|do not|no longer)\s+$", text[: match.start()]
+            )
+        ]
         if matches:
-            result[key] = str(Decimal(matches[-1].group(1)) + step)
+            computed = Decimal(matches[-1].group(1)) + step
+            if computed >= 0:
+                result[key] = str(computed)
     match = re.search(r"between\s*" + number + r"\s*and\s*" + number, text)
     if match:
         result.update(min_price=match.group(1), max_price=match.group(2))

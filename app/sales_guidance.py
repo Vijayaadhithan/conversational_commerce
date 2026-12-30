@@ -21,6 +21,11 @@ EXPENSIVE = re.compile(
 LIMIT = re.compile(
     r"(?:(?:my budget is|keep it|maybe|try) )?(?P<bound>under|below|up to|at most)? *\$? *(?P<price>\d{1,6}(?:\.\d{1,2})?)(?: dollars| max)?(?: please)?"
 )
+PRICE_SPAN = re.compile(
+    r"(?:(?:my budget is|keep it|maybe|try|between|from) )?"
+    r"\$? *(?P<low>\d{1,6}(?:\.\d{1,2})?)\s*(?:[-–—]|to|and)\s*\$? *(?P<high>\d{1,6}(?:\.\d{1,2})?)"
+    r"(?: dollars)?(?: please)?"
+)
 VALUE = re.compile(
     r"(?:which(?: one)? (?:is|offers|gives me|has) (?:the )?best value(?: for money)?|what(?:'s| is) (?:the )?best value|best value(?: for money)?)"
 )
@@ -68,6 +73,7 @@ GUIDED = (
     FIT,
     STYLE_QUESTION,
     PRICE_ANSWER,
+    PRICE_SPAN,
     LIMIT,
     SIZE_REPLY,
     STYLE_REPLY,
@@ -258,6 +264,18 @@ def guidance(store, record, body, identity):
                         " Prices are historical USD."
                     )
                 reply += " Prices are historical USD."
+        elif span := PRICE_SPAN.fullmatch(text):
+            if source != "price":
+                return None
+            low, high = Decimal(span["low"]), Decimal(span["high"])
+            if high <= 0:
+                topic = "price"
+                reply = "What positive price limit should I use?"
+            elif low > high:
+                topic = "price"
+                reply = f"The minimum (${low:.2f}) is higher than the maximum (${high:.2f}). What price range should I use?"
+            else:
+                return f"${low:.2f} to ${high:.2f}"
         elif limit := LIMIT.fullmatch(text):
             if source != "price":
                 return None

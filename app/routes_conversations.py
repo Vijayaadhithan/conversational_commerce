@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from app.api_models import NewConversation
 from app.commerce_models import preference_view, shopping_state_for
 from app.commerce_stream import ProgressQueue, StreamObservation, stream_turn
-from app.demo_orders import CHECKOUT, OFFERS, ORDER, SUPPORT
+from app.demo_orders import CHECKOUT, CONFIRM, OFFERS, ORDER, SUPPORT
 from app.operations import finish_on_disconnect
 from app.request_runtime import check_deadline
 from app.sales_requests import SalesMessage
@@ -22,9 +22,9 @@ def is_lightweight(request, body):
     # per-owner limits, per-conversation lock, deadline and retry contract.
     if request.state.principal.get("kind") != "portal" or body.cart_variants is not None:
         return False
-    text = body.message.casefold().strip(" .?!\n")
-    return text in {"hi", "hey", "hello", "thanks", "thank you", "confirm demo order"} or any(
-        pattern.fullmatch(text) for pattern in (CHECKOUT, ORDER, OFFERS, SUPPORT)
+    text = body.message.replace("’", "'").casefold().strip(" .?!\n")
+    return text in {"hi", "hey", "hello", "thanks", "thank you"} or any(
+        pattern.fullmatch(text) for pattern in (CHECKOUT, CONFIRM, ORDER, OFFERS, SUPPORT)
     )
 
 

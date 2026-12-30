@@ -77,6 +77,8 @@ FAMILIES = {
             "winterwear",
             "apparel",
             "pants",
+            "slacks",
+            "chinos",
             "t-shirt",
             "t shirt",
             "tops",

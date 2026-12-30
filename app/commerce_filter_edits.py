@@ -10,15 +10,57 @@ from app.commerce_ratings import rating_requirements
 from app.commerce_recipients import recipient_evidence
 from app.commerce_taxonomy import FAMILIES
 from app.commerce_text import (
+    CLOTHING_COLOR,
     FOREIGN_CURRENCY,
     MATERIAL_FREE_TERM,
     PURE_FABRIC,
     budget_overrides,
+    budget_text,
     evidence_ok,
     matching_families,
     negated,
     normalized,
+    product_mentions,
 )
+
+_QUERY_MATERIAL = re.compile(
+    rf"(?<!\w)(?:{PURE_FABRIC}|(?:cotton|linen|wool|silk|polyester|denim)(?:\s+made)?)(?!\w)",
+    re.I,
+)
+_QUERY_COLOR = re.compile(rf"(?<!\w)(?:{CLOTHING_COLOR})(?!\w)", re.I)
+
+
+def strip_obsolete_query_modifier(task, field, previous, new_value, message):
+    """Remove an outdated color or fabric from task.query so SQL goal gates don't contradict filters."""
+    if field not in {"color", "material"} or not task.query:
+        return
+    current = normalized(new_value) if isinstance(new_value, str) else None
+    stripped = task.query
+    if isinstance(previous, str) and normalized(previous) != current:
+        stripped = re.sub(
+            r"(?<!\w)" + re.escape(previous) + r"(?:\s+made)?(?!\w)", "", stripped, flags=re.I
+        )
+    pattern = _QUERY_COLOR if field == "color" else _QUERY_MATERIAL
+    for match in list(pattern.finditer(stripped)):
+        token = match.group()
+        if current is None or (
+            normalized(token) != current
+            and (
+                field != "material"
+                or normalized(token).removeprefix("100% ") != current.removeprefix("100% ")
+            )
+        ):
+            stripped = re.sub(
+                r"(?<!\w)" + re.escape(token) + r"(?!\w)", "", stripped, count=1, flags=re.I
+            )
+    stripped = " ".join(stripped.split())
+    if stripped != task.query and product_mentions(stripped):
+        task.query = stripped
+        task.sources["query"] = {
+            "source": "preference_edit",
+            "value": stripped,
+            "evidence": message,
+        }
 
 
 def explicit_size(value, evidence):
@@ -145,6 +187,20 @@ def _apply_attribute_preference(fields, change, message, quote, size_evidence):
 
 def _apply_literal_filters(task, fields, plan, message, scope):
     # Deterministic numeric bounds override any LLM interpretation of the comparator.
+    if (
+        plan.recommendation_requested is not False
+        and not re.search(FOREIGN_CURRENCY, message, re.I)
+        and not any(change.field == "max_price" and change.value is None for change in plan.changes)
+    ):
+        clean_budget = budget_text(message)
+        for zero_bound in re.finditer(
+            r"\b(?:under|below|less than)\s*\$?\s*0(?:\.00?)?(?!\d|\.\d|,\d)", clean_budget
+        ):
+            if not re.search(
+                r"\b(?:not|never|don['’]?t|do not|no longer)\s+$",
+                clean_budget[: zero_bound.start()],
+            ):
+                raise PreferenceConflict("What positive price limit should I use?")
     for key, value in budget_overrides(message).items():
         if plan.recommendation_requested is False and not any(
             change.field == key for change in plan.changes
@@ -178,7 +234,9 @@ def _apply_literal_filters(task, fields, plan, message, scope):
         ]
         if len(fabrics) == 1:
             value = re.sub(r"\s+", " ", fabrics[0].lower()).replace(" %", "%")
+            previous = fields["attributes"].get("material")
             fields["attributes"]["material"] = value
+            strip_obsolete_query_modifier(task, "material", previous, value, message)
             task.needs = [
                 item for item in task.needs if not re.search(PURE_FABRIC, item.value, re.I)
             ]
@@ -212,7 +270,12 @@ def _apply_literal_filters(task, fields, plan, message, scope):
             for change in plan.changes
         )
         and not re.search(
-            r"not fragrance[ -]free|don.t (?:need|require|want)|not required|remove|without (?:that|the) (?:requirement|filter)",
+            r"not fragrance[ -]free|don.t (?:need|require|want|care|mind)"
+            r"|do not (?:need|require|want|care|mind)"
+            r"|doesn.t (?:need|have|matter)|does not (?:need|have|matter)"
+            r"|no need|not required|remove|without (?:that|the) (?:requirement|filter)"
+            r"|fragrance[ -]free or (?:scented|not|with fragrance)"
+            r"|either fragrance[ -]free|with or without fragrance",
             normalized(message),
         )
     ):
@@ -289,7 +352,15 @@ def _apply_literal_filters(task, fields, plan, message, scope):
             re.I,
         ):
             sizes = list(SIZE.finditer(message))
-            if len(sizes) > 1 or (sizes and re.search(r"\d\s*(?:or|and|[-/])\s*\d", message, re.I)):
+            ambiguous_size = bool(
+                re.search(
+                    r"\b(?:(?:us|uk|eu)\s+(?:size\s+)?\d{1,3}(?:\.\d{1,2})?\s*(?:or|and|[-/])\s*\d"
+                    r"|\d{1,3}(?:\.\d{1,2})?\s*(?:or|and|[-/])\s*\d{1,3}(?:\.\d{1,2})?\s+(?:us|uk|eu)\b)",
+                    message,
+                    re.I,
+                )
+            )
+            if len(sizes) > 1 or ambiguous_size:
                 raise PreferenceConflict(
                     "Which single shoe size and sizing system should I use first?"
                 )

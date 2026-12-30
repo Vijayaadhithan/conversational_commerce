@@ -95,7 +95,7 @@ CHEAPER = (
 SIZE = r"(?:xxs|xs|s|m|l|xl|[23]xl|xxl|xxxl|small|medium|large|extra (?:small|large)|(?:(?:us|uk|eu) )?\d{1,2}(?:\.5)?)"
 ADD_CART = re.compile(
     r"^(?:add|put|place)\s+(.+?)\s+(?:to|in|into)\s+(?:(?:my|the|teh)\s+)?"
-    r"(?:shopping\s+)?(?:cart|car)$"
+    r"(?:shopping\s+)?(?:cart|car|basket|bag)$"
 )
 LAST_BATCH = r"(?:the )?(?:last|latest|previous) (?:batch|set|list)(?: of (?:displayed |shown )?(?:products|items|options|results))?"
 
@@ -194,7 +194,7 @@ def sales_action(message, has_variant_selection):
     if match := re.fullmatch(rf"(.+) (?:in|with) size ({SIZE})(.*)", text):
         before, candidate, after = match.groups()
         if not after or re.fullmatch(
-            r" (?:to|in|into) (?:my |the )?(?:shopping )?(?:cart|basket)", after
+            r" (?:to|in|into) (?:my |the )?(?:shopping )?(?:cart|basket|bag)", after
         ):
             size = candidate
             text = before + after
@@ -270,7 +270,15 @@ def sales_action(message, has_variant_selection):
     if match := ADD_CART.fullmatch(text):
         return SalesAction("add", match[1], size=size)
     if match := re.fullmatch(r"(?:add|put)\s+(.+)", text):
-        if size or re.fullmatch(CHEAPER, match[1]):
+        if (
+            size
+            or re.fullmatch(CHEAPER, match[1])
+            or re.fullmatch(
+                r"(?:the )?(?:(?:option|item|product)\s*#?\s*[1-9]\d?|#[1-9]\d?|"
+                r"(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|last)(?: (?:one|option|item|pair))?)",
+                match[1],
+            )
+        ):
             return SalesAction("add", match[1], size=size)
     if match := re.fullmatch(r"(?:add|put)\s+(them|both|these|those|all of them)", text):
         return SalesAction("add", "them" if match[1] == "all of them" else match[1])

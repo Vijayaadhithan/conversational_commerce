@@ -278,3 +278,302 @@ def test_spf_does_not_promise_a_free_text_preference():
     )
     assert "1 SPF 30 listing" in reply and "gentle" not in reply
     assert "Prices are historical USD. Inventory is simulated." in reply
+
+
+def test_color_and_material_refinements_strip_stale_query_modifiers():
+    from app.search_goals import product_goal_sql
+
+    send = shopper("clothing")
+    send("show me blue shirts")
+    task, _, req = send("red")
+    assert task.query == "shirts" and req.filters.attributes["color"] == "red"
+    assert not any("blue" in val for val in product_goal_sql(req.product_goal)[1])
+
+    send = shopper("clothing")
+    send("show me blue shirts")
+    task, _, req = send("any color is fine")
+    assert task.query == "shirts" and "color" not in req.filters.attributes
+    assert not any("blue" in val for val in product_goal_sql(req.product_goal)[1])
+
+    send = shopper("clothing")
+    send("show me blue shirts")
+    task, _, req = send("only blue or white")
+    assert task.query == "shirts" and req.filters.attributes["color"] == "blue or white"
+    assert not any("blue" in val for val in product_goal_sql(req.product_goal)[1])
+
+    send = shopper("clothing")
+    send("show me cotton shirts")
+    task, _, req = send("linen")
+    assert task.query == "shirts" and req.filters.attributes["material"] == "linen"
+    assert not any("cotton" in val for val in product_goal_sql(req.product_goal)[1])
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "don't show me black shirts",
+        "do not show polyester shirts",
+        "stop showing dresses",
+        "don't recommend floral ones",
+        "don't suggest expensive products",
+        "no more products with stripes",
+        "I don't want shirts with pictures on them",
+        "no graphic pictures please, just plain tees",
+        "does the real shirt not match the photo?",
+        "move on from shirts, I need jeans",
+        "forget about that search, I need a dress",
+        "drop that topic and give me jackets",
+        "why are you showing men's shirts, I want women's",
+    ],
+)
+def test_exclusions_and_new_requests_are_not_hijacked_by_dialogue(message):
+    from app.commerce_dialogue import classify
+
+    state = ShoppingState(
+        storefront_id="clothing",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[ShoppingTask(id=1, query="shirts")],
+    )
+    assert classify(state, message) is None
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("stop showing me products", "pause"),
+        ("no more suggestions", "pause"),
+        ("don't show me anything right now", "pause"),
+        ("there are no photos showing", "photo_problem"),
+        ("let's change the subject", "leave_topic"),
+    ],
+)
+def test_genuine_dialogue_acts_still_classify(message, expected):
+    from app.commerce_dialogue import classify
+
+    assert classify(ShoppingState(storefront_id="clothing"), message) == expected
+
+
+@pytest.mark.parametrize(
+    "message,department",
+    [
+        ("men s blue shirts", "mens"),
+        ("women s black dresses", "womens"),
+        ("girl s red tops", "girls"),
+        ("i m looking for blue shirts", None),
+    ],
+)
+def test_missing_apostrophes_do_not_add_bare_letter_sizes(message, department):
+    send = shopper("clothing")
+    _, _, req = send(message)
+    assert "size" not in req.filters.attributes
+    assert req.filters.attributes.get("department") == department
+
+
+def test_store_help_does_not_hijack_searches_or_option_inspection():
+    from app.commerce_store_help import store_question
+
+    for non_policy in [
+        "can you show me blue shirts in stock?",
+        "please show me cotton shirts in stock",
+        "could you find running shoes in stock under $50?",
+        "are there any black dresses in stock?",
+        "can I check out option 2?",
+        "let me check out the second one",
+        "show me dresses with free shipping",
+        "can I see shirts with free delivery?",
+        "do you have shampoos with money back guarantee?",
+        "will you show me jackets that arrive by Friday?",
+    ]:
+        assert not store_question(non_policy), non_policy
+
+    assert "orders" in store_question("show me my orders for shirts")
+    assert "shipping" in store_question("show me the delivery time for shirts")
+    assert "returns" in store_question("show me the return process for shoes")
+    assert "orders" in store_question("how do I check out?")
+    assert "orders" in store_question("can I check out my cart?")
+    assert "shipping" in store_question("What are the shipping costs for shoes?")
+    assert "returns" in store_question("What is your return policy for shirts?")
+    assert set(store_question("Is option 2 in stock and can I return it?")) == {
+        "returns",
+        "demo_stock",
+    }
+
+
+def test_bare_numeric_edit_does_not_assume_max_price():
+    for msg in ["make it 50", "change it to 10", "set it to 30", "make it 0", "set budget to 0"]:
+        assert direct_plan(msg) is None
+    for msg, expected in [
+        ("make it $50", "50"),
+        ("change it to 40 dollars", "40"),
+        ("set budget to 30", "30"),
+    ]:
+        plan = direct_plan(msg)
+        assert plan and plan.changes[0].field == "max_price" and plan.changes[0].value == expected
+
+
+def test_budget_overrides_zero_negation_and_above():
+    from app.commerce_text import budget_overrides
+
+    assert budget_overrides("under $0") == {}
+    assert budget_overrides("below $0.00") == {}
+    assert budget_overrides("not under $20") == {}
+    assert budget_overrides("not over $20") == {}
+    assert budget_overrides("above $20") == {"min_price": "20.01"}
+    assert budget_overrides("under $0.01") == {"max_price": "0.00"}
+
+    send = shopper("clothing")
+    send("show me shirts")
+    _, page, req = send("under $0")
+    assert req is None and page["action"] == "clarify"
+    assert "positive price limit" in page["reply"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I don't care if it's fragrance-free, show me moisturizers",
+        "Doesn't have to be fragrance-free, show me moisturizers",
+        "Fragrance-free or scented is fine, show me moisturizers",
+        "Doesn't matter if it is fragrance free",
+        "No need for fragrance-free anymore",
+    ],
+)
+def test_permissive_fragrance_wording_does_not_force_fragrance_free(message):
+    from app.commerce_filter_edits import _apply_literal_filters
+    from app.commerce_models import IntentPlan
+    from app.search_models import ProductFilters
+
+    task = ShoppingTask(
+        id=1,
+        query="moisturizer",
+        filters=ProductFilters(storefront_id="beauty", domain="beauty", family="skin_care"),
+    )
+    fields = task.filters.model_dump()
+    _apply_literal_filters(
+        task,
+        fields,
+        IntentPlan(intent="search", evidence=message, recommendation_requested=True),
+        message,
+        "beauty",
+    )
+    assert "fragrance_free" not in fields["attributes"]
+
+
+def test_footwear_size_allows_unrelated_numeric_range_and_rejects_ambiguous_sizes():
+    from app.commerce_errors import PreferenceConflict
+    from app.commerce_filter_edits import _apply_literal_filters
+    from app.commerce_models import IntentPlan
+    from app.search_models import ProductFilters
+
+    def apply(message):
+        task = ShoppingTask(
+            id=1,
+            query="sneakers",
+            filters=ProductFilters(storefront_id="footwear", domain="fashion", family="footwear"),
+        )
+        fields = task.filters.model_dump()
+        _apply_literal_filters(
+            task,
+            fields,
+            IntentPlan(intent="search", evidence=message, recommendation_requested=True),
+            message,
+            "footwear",
+        )
+        return fields["attributes"].get("size")
+
+    assert apply("Show me US 10 sneakers, 40-60") == "US 10"
+    assert apply("Show me US 10 sneakers $40-$60") == "US 10"
+    assert apply("Show me US 10 shoes with 4-5 stars") == "US 10"
+    for ambiguous in [
+        "Show me US 10 or 11 sneakers",
+        "Show me US 10-11 sneakers",
+        "Show me US 10/11 sneakers",
+        "10 or 11 US",
+        "10-11 US",
+    ]:
+        with pytest.raises(PreferenceConflict):
+            apply(ambiguous)
+
+
+def test_recall_search_reports_all_active_filters():
+    from app.commerce_followups import recall_search
+    from app.search_models import ProductFilters
+
+    beauty = ShoppingState(
+        storefront_id="beauty",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="sunscreen",
+                filters=ProductFilters(
+                    storefront_id="beauty",
+                    family="skin_care",
+                    spf=30,
+                    min_rating=Decimal("4"),
+                    min_rating_count=100,
+                    demo_in_stock=True,
+                ),
+            )
+        ],
+    )
+    reply = recall_search(beauty, "what are my filters?")["reply"]
+    for part in ("SPF 30", "at least 4 stars", "at least 100 ratings", "in demo stock"):
+        assert part in reply
+
+    clothing = ShoppingState(
+        storefront_id="clothing",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="clothing",
+                filters=ProductFilters(
+                    storefront_id="clothing",
+                    family="apparel",
+                    audience="baby",
+                    designs_any=["floral"],
+                    exclude_types=["dresses"],
+                    demo_in_stock=True,
+                ),
+            )
+        ],
+    )
+    reply = recall_search(clothing, "what did I ask for?")["reply"]
+    for part in ("for baby", "with floral designs", "excluding dresses", "in demo stock"):
+        assert part in reply
+
+
+def test_body_weight_message_respects_explicit_size_in_same_turn():
+    send = shopper("clothing")
+    _, page, req = send("I'm 80 kg, show me XL shirts")
+    assert page["action"] == "recommend" and req.filters.attributes["size"] == "XL"
+    send = shopper("clothing")
+    _, page, req = send("I'm 80 kg, show me shirts")
+    assert page["action"] == "clarify" and req is None
+
+
+def test_office_non_shirt_sql_does_not_require_shirt_wording():
+    from app.search_goals import product_goal_sql
+
+    _, pants_vals = product_goal_sql("pants for office wear")
+    assert any("slacks" in val and "trousers" in val for val in pants_vals)
+    assert not any("dress shirts?" in val and "work blouses?" in val for val in pants_vals)
+    _, shirt_vals = product_goal_sql("office shirts")
+    assert any("dress shirts?" in val for val in shirt_vals)
+
+
+@pytest.mark.parametrize(
+    "garment", ["slacks", "chinos", "suits", "dress", "blazers", "skirts", "pants"]
+)
+def test_named_office_garment_is_preserved(garment):
+    from app.commerce_literal_search import office_clothing_plan
+
+    msg = f"show me {garment} for office wear"
+    plan = office_clothing_plan(ShoppingState(storefront_id="clothing"), msg)
+    assert next(c.value for c in plan.changes if c.field == "query") == garment
+    _, _, query = shopper("clothing")(msg)
+    assert query.product_goal == f"{garment} for office wear"

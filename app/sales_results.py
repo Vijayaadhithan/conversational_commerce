@@ -9,7 +9,10 @@ from app.portal_shop import price_in_usd
 from app.sales_decision import listing_rating
 from app.sales_requests import CHEAPER, NUMBER, ORDINALS, PLURAL
 
-ORDINAL_REFERENCE = r"(?:the )?(?:options? |number |#)?([1-9][0-9]?|first|second|third|fourth|fifth)(?:st|nd|rd|th)?"
+ORDINAL_REFERENCE = (
+    r"(?:the )?(?:(?:options?|item|product|number)\s*)?(?:#\s*)?"
+    r"([1-9][0-9]?|first|second|third|fourth|fifth|last)(?:st|nd|rd|th)?"
+)
 GARMENT_REFERENCE = r"t[- ]?shirts?|tees?|shirts?|dresses|jeans|tube[ -]?tops?|jackets?"
 
 _TURN_FILTERS = {
@@ -112,11 +115,15 @@ def single_selection(products, subject, *, focus=None):
         subject,
     )
     if position:
-        number = ORDINALS.get(position[1]) or int(position[1])
+        if position[1] == "last":
+            products = products[-1:]
+            number = None
+        else:
+            number = ORDINALS.get(position[1]) or int(position[1])
         return [
             item
             for index, item in enumerate(products, 1)
-            if (item.get("display_position") or index) == number
+            if (number is None or (item.get("display_position") or index) == number)
             and (
                 not position["garment"]
                 or product_keys(position["garment"], storefront_id="clothing")

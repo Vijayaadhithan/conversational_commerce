@@ -9,13 +9,15 @@ from app.portal_shop import allowed_sections, get_shop, owned_shop_chat, price_i
 from app.portal_shop_chat import MAX_TURN_ITEMS
 from app.sales_batches import batch_turn, find_and_compare, make_shortlist
 from app.sales_cart import (
+    matching_variant_skus,
     remove_priciest,
     shopping_response,
     update_saved_products,
     variant_choices,
+    variant_feedback,
 )
 from app.sales_decision import listing_rating
-from app.sales_requests import CHEAPER, NUMBER, NUMBERS, PLURAL, SalesAction, sales_action
+from app.sales_requests import CHEAPER, NUMBER, NUMBERS, PLURAL, SIZE, SalesAction, sales_action
 from app.sales_results import (
     GARMENT_REFERENCE,
     ORDINAL_REFERENCE,
@@ -178,8 +180,10 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
                 if body.cart_variants is None:
                     return None
             elif action.kind == "variant" and body.cart_variants is None:
-                if not variant_choices(last["sales_variants"], action.subject):
-                    if not re.search(r"\b(?:size|color|colour|variant)\b", body.message, re.I):
+                if not matching_variant_skus(last["sales_variants"], action.subject):
+                    if not re.fullmatch(SIZE, action.subject) and not re.search(
+                        r"\b(?:size|color|colour|variant)\b", body.message, re.I
+                    ):
                         return None
         record = owned_shop_chat(db, owner, cid, allowed_sections(store, db, owner))
         respond = partial(shopping_response, store, db, record, body, identity)
@@ -267,7 +271,9 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             required = {item["product"]["product_id"] for item in last["sales_variants"]}
             if set(choices) != required:
                 return respond(
-                    "Choose a variant for each listed item.",
+                    variant_feedback(last["sales_variants"], action.subject)
+                    if selection is None
+                    else "Choose a variant for each listed item.",
                     sales_variants=last["sales_variants"],
                     sales_pending=pending,
                 )
@@ -305,22 +311,55 @@ def sales_turn(store, database_url, owner, record, body, identity, search, handl
             explicit = "shortlist" in action.subject.split()
             active = shortlist_id is not None and latest_id == shortlist_id
             result_id, snapshot = (shortlist_id, shortlist) if explicit else (latest_id, latest)
+            if not explicit and action.kind in {"add", "save_compared"} and result_id:
+                # The latest nonempty catalog may predate an empty search or the
+                # shopper's tab may still be showing a different batch.
+                batch_id, _ = latest_saved(db, cid, "batch", reset_id or 0)
+                if batch_id != result_id or (
+                    body.result_context and body.result_context.turn_id != result_id
+                ):
+                    return respond(
+                        "Which product do you mean? Please choose from the current results."
+                    )
             if action.kind == "save_compared":
                 if last.get("sales_comparison_selection"):
                     products = last["products"]
                     result_id = last_id
+                    chosen = single_selection(products, action.subject, focus=focus)
+                    if len(chosen) != 1:
+                        return respond(
+                            "Which option should I save? Use its number or exact listing name.",
+                            action="compare",
+                            products=last["products"],
+                            sales_comparison_selection=True,
+                        )
                 elif last.get("sales_comparison_result") == latest_id and last.get("products"):
                     products = last["products"]
+                    chosen = single_selection(products, action.subject, focus=focus)
+                    if len(chosen) != 1:
+                        return respond(
+                            "Which option should I save? Use its number or exact listing name.",
+                            action="compare",
+                            products=last["products"],
+                            sales_comparison_selection=True,
+                        )
+                elif result_id and snapshot.get("products"):
+                    chosen = select_from_results(
+                        snapshot, action.subject, body.sales_result_sort, focus=focus
+                    )
+                    if len(chosen) != 1:
+                        explicit_wishlist = bool(re.search(r"\bwishlist\b", body.message, re.I))
+                        ordinal = re.fullmatch(
+                            rf"{ORDINAL_REFERENCE}(?: (?:one|option|item|pair|{GARMENT_REFERENCE}))?",
+                            action.subject,
+                        )
+                        if explicit_wishlist or len(chosen) > 1 or ordinal:
+                            return respond(
+                                "Which option should I save? Give me its option number or listing name.",
+                            )
+                        return None
                 else:
                     return None
-                chosen = single_selection(products, action.subject, focus=focus)
-                if len(chosen) != 1:
-                    return respond(
-                        "Which option should I save? Use its number or exact listing name.",
-                        action="compare",
-                        products=last["products"],
-                        sales_comparison_selection=True,
-                    )
             if not result_id:
                 if action.kind in {"compare", "add"} and not explicit:
                     return None

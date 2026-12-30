@@ -10,6 +10,7 @@ from app.commerce_filter_edits import (
     _apply_literal_filters,
     _apply_text_preference,
     explicit_size,
+    strip_obsolete_query_modifier,
 )
 from app.commerce_goals import semantic_product_scope
 from app.commerce_models import Concern
@@ -307,7 +308,12 @@ def apply_changes(task, plan, message, *, storefront_id=None):
                 raise IntentError("In-stock requirement was not stated")
             fields[key] = value
         else:
+            attr_name = key.split(".", 1)[1]
+            previous = fields["attributes"].get(attr_name)
             _apply_attribute_preference(fields, change, message, quote, size_evidence)
+            strip_obsolete_query_modifier(
+                task, attr_name, previous, fields["attributes"].get(attr_name), message
+            )
         task.sources[key] = (
             {
                 "value": task.need,

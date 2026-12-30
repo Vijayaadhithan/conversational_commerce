@@ -162,7 +162,15 @@ def browse_plan(state, message):
         text = text.replace(clear[0], " ", 1)
     elif price := span or ceiling:
         bounds = budget_overrides(message)
-        if not bounds or (span and len(bounds) != 2):
+        zero_ceiling = bool(
+            ceiling
+            and re.fullmatch(
+                r"(?:under|below|less than)\s*(?:\$\s*0(?:\.00?)?|0(?:\.00?)?\s*(?:bucks|dollars|usd))",
+                ceiling[0],
+                re.I,
+            )
+        )
+        if (not bounds and not zero_ceiling) or (span and len(bounds) != 2):
             return None
         text = text.replace(price[0], " ", 1)
     if (
@@ -233,7 +241,7 @@ def browse_plan(state, message):
             return None
         goal = mentions[0][3]
         if not re.fullmatch(
-            r"shirts?|shorts|pants|trousers|jeans|jackets?|tops?|dresses|dress|skirts?|socks|sweaters?",
+            r"shirts?|shorts|pants|trousers|slacks|chinos|jeans|jackets?|tops?|dresses|dress|skirts?|socks|sweaters?|blazers?|suits?",
             goal,
         ):
             return None
@@ -252,6 +260,10 @@ def browse_plan(state, message):
         text = text[:start] + " " + text[end:]
     elif not active or active.filters.family != "apparel":
         return None
+    # Normalize missing-apostrophe possessives and contractions before matching bare letter sizes.
+    text = re.sub(r"\b(men|women|boy|girl|kid|child|children)\s+s\b", r"\1's", text)
+    text = re.sub(r"\bi\s+m\b", "i'm", text)
+    text = re.sub(r"\b(it|that|what|who|let|there|here)\s+s\b", r"\1's", text)
     # Accept a plain size only for apparel, with all surrounding words
     # accounted for below. A bare "s" can also be a possessive suffix.
     size = GARMENT_SIZE.search(text) or re.search(rf"(?<![\w'’])({APPAREL_SIZE})\b", text)

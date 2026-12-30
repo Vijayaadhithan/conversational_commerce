@@ -15,10 +15,17 @@ from app.sales_results import latest_saved
 DAY = 86400
 POLICY = "Demo orders get 10% off at $75, free shipping from $50 before discounts ($5 otherwise), and simulated delivery in 3 days. Return a complete demo order within 30 days of delivery for a simulated refund."
 CHECKOUT = re.compile(
-    r"(?:please )?(?:(?:i(?:'d| would) like to|i want to|let's|can i|can we) )?(?:check ?out(?: (?:my |the )?cart)?|place (?:my |the |a |an )?(?:demo )?order|buy (?:my |the )?cart)"
+    r"(?:please )?(?:(?:i(?:'d| would) like to|i want to|i(?:'m| am) ready to|let's|can i|can we|ready to) )?"
+    r"(?:(?:proceed|go) to )?"
+    r"(?:check ?out(?: (?:my |the )?cart)?|place (?:my |the |a |an )?(?:demo )?order|buy (?:my |the )?cart)"
+)
+CONFIRM = re.compile(
+    r"(?:(?:yes|ok|okay|sure)[, ]+)?(?:please )?confirm (?:my |the |this )?demo order(?: please)?"
 )
 ORDER = re.compile(
-    r"(?:(?:can|could|would) you (?:please )?|please )?(?P<verb>track|where is|where[’']s|show|cancel|return|refund|check)(?: (?:my|the|last|latest))* (?:demo )?(?:orders?|package|order status)(?: #?(?P<id>[a-f0-9]{10}))?"
+    r"(?:(?:can|could|would) you (?:please )?|please )?"
+    r"(?P<verb>track|where is|where[’']s|show|cancel|return|refund|check)"
+    r"(?:(?: (?:my|the|last|latest))* (?:demo )?(?:orders?|package|order status)(?: #?(?P<id>[a-f0-9]{10}))?| #(?P<bare_id>[a-f0-9]{10}))"
 )
 SUPPORT = re.compile(
     r"(?:can i |let me |i want to |please )?(?:talk to|speak (?:to|with)|contact|connect me (?:to|with)) (?:a |an |your )?(?:real |human )?(?:human|person|agent|salesperson|support|customer service)"
@@ -74,9 +81,9 @@ def status(order, now):
 
 
 def demo_turn(store, url, record, body, identity):
-    text = body.message.casefold().strip(" .?!\n")
+    text = body.message.replace("’", "'").casefold().strip(" .?!\n")
     checkout = CHECKOUT.fullmatch(text)
-    confirm = text == "confirm demo order"
+    confirm = bool(CONFIRM.fullmatch(text))
     request = ORDER.fullmatch(text)
     support = SUPPORT.fullmatch(text)
     offers = OFFERS.fullmatch(text)
@@ -134,9 +141,10 @@ def demo_turn(store, url, record, body, identity):
                 + POLICY
             )
         if request:
+            order_id = request["id"] or request["bare_id"]
             orders = db.execute(
                 "SELECT * FROM portal_demo_orders WHERE user_id=? AND (? IS NULL OR id=?) ORDER BY created_at DESC,rowid DESC LIMIT 50",
-                (owner, request["id"], request["id"]),
+                (owner, order_id, order_id),
             ).fetchall()
             visible = [
                 o
@@ -149,7 +157,7 @@ def demo_turn(store, url, record, body, identity):
                 )
             verb = request["verb"]
             if verb in {"cancel", "return", "refund"}:
-                if not request["id"] or verb == "refund":
+                if not order_id or verb == "refund":
                     return answer(
                         f"To change an order, include its number. For example, “{('cancel' if verb == 'cancel' else 'return')} demo order #{visible[0]['id']}”. "
                         + POLICY

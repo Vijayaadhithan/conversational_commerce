@@ -482,3 +482,214 @@ def test_store_service_matches_verified_demo_capabilities_and_refreshes_stock(po
     assert "no added fragrance" in definition["reply"]
     assert not definition["commerce"]["products"]
     assert store.get(cid)["state_version"] == 1
+
+
+def test_direct_wishlist_cart_variant_feedback_checkout_and_guidance_range(request, monkeypatch):
+    from app.commerce_models import ShoppingState, ShoppingTask
+    from app.product_search import ProductSearch
+    from app.search_models import ProductFilters
+
+    monkeypatch.setenv("COMMERCE_SALES_SHORTLISTS", "1")
+    portal = request.getfixturevalue("portal")
+    client, store, _, _ = portal
+    _, shopper = make_tester(portal, name="tier3", grants=["clothing"])
+    cid = conversation(client, shopper, storefront="clothing").json()["id"]
+
+    p1 = {
+        "product_id": "amazon:B000000011",
+        "title": "Men's Classic Cotton Shirt",
+        "category": {"domain": "fashion", "family": "apparel"},
+        "price": {"amount": "24.99", "currency": "USD", "status": "historical"},
+        "rating": {"average": 4.6, "count": 90},
+        "attributes": {
+            "color": {"value": "blue", "field": "/attributes/color"},
+            "material": {"value": "cotton", "field": "/attributes/material"},
+        },
+        "demo_inventory": {
+            "quantity": 6,
+            "variants": [
+                {
+                    "sku": "DEMO-B000000011-0000000000000001",
+                    "quantity": 3,
+                    "options": {"size": "M", "color": "Blue"},
+                },
+                {
+                    "sku": "DEMO-B000000011-0000000000000002",
+                    "quantity": 3,
+                    "options": {"size": "L", "color": "Blue"},
+                },
+            ],
+        },
+        "display_position": 1,
+    }
+    p2 = {
+        "product_id": "amazon:B000000012",
+        "title": "Men's Oxford Button Shirt",
+        "category": {"domain": "fashion", "family": "apparel"},
+        "price": {"amount": "34.99", "currency": "USD", "status": "historical"},
+        "rating": {"average": 4.4, "count": 40},
+        "attributes": {
+            "color": {"value": "white", "field": "/attributes/color"},
+            "material": {"value": "cotton", "field": "/attributes/material"},
+        },
+        "demo_inventory": {
+            "quantity": 4,
+            "variants": [
+                {
+                    "sku": "DEMO-B000000012-0000000000000001",
+                    "quantity": 4,
+                    "options": {"size": "L", "color": "White"},
+                },
+            ],
+        },
+        "display_position": 2,
+    }
+    catalog = {p["product_id"]: ("clothing", p) for p in (p1, p2)}
+    monkeypatch.setattr(
+        "app.sales_cart.load_shop_products",
+        lambda _, ids: {k: v for k, v in catalog.items() if k in ids},
+    )
+    monkeypatch.setattr(
+        "app.portal_shop.load_shop_products",
+        lambda _, ids: {k: v for k, v in catalog.items() if k in ids},
+    )
+    searches = []
+
+    def fake_search(self, query):
+        searches.append(query)
+        return {
+            "results": [p1, p2],
+            "query": query.query,
+            "filters_applied": query.filters.model_dump(mode="json"),
+        }
+
+    monkeypatch.setattr(ProductSearch, "search", fake_search)
+
+    store.commit_commerce_turn(
+        cid,
+        "show me shirts",
+        ShoppingState(
+            storefront_id="clothing",
+            active_task_id=1,
+            displayed_task_ids=[1],
+            tasks=[
+                ShoppingTask(
+                    id=1,
+                    query="shirts",
+                    shown=[p1, p2],
+                    filters=ProductFilters(
+                        storefront_id="clothing", domain="fashion", family="apparel"
+                    ),
+                )
+            ],
+        ),
+        {"action": "recommend", "reply": "I found 2 shirts.", "products": [p1, p2]},
+        0,
+    )
+
+    def send(message):
+        response = send_portal_message(client, cid, shopper, message)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    for command in ("save option 1", "add option 2"):
+        stale = send_portal_message(
+            client, cid, shopper, command, result_context={"turn_id": 99999}
+        )
+        assert stale.status_code == 200
+        assert stale.json()["commerce"]["action"] == "clarify"
+        assert "current results" in stale.json()["reply"]
+
+    # 1. Direct wishlist save from normal search results (without comparing first)
+    saved = send("save option 2 to my wishlist")
+    assert saved["commerce"]["action"] == "basket"
+    assert "Saved to your wishlist" in saved["reply"] and "Oxford" in saved["reply"]
+    saved_short = send("save option 1")
+    assert saved_short["commerce"]["action"] == "basket"
+    assert "Classic Cotton Shirt" in saved_short["reply"]
+
+    # 2. Natural cart wording ("add option 2 to my bag", "add option 1") + helpful variant feedback
+    bagged = send("add option 2 to my bag")
+    assert bagged["commerce"]["action"] == "basket" and "Added to your cart" in bagged["reply"]
+
+    pending = send("add option 1")
+    assert pending["commerce"].get("sales_pending") and "M, L" in pending["reply"]
+    assert "isn’t available" in send("XL")["reply"]
+    unavailable = send("size XL")
+    assert "isn’t available" in unavailable["reply"] and "M, L" in unavailable["reply"]
+    ambiguous = send("Blue")
+    assert "Multiple variants match" in ambiguous["reply"] and "M, L" in ambiguous["reply"]
+    added = send("M")
+    assert added["commerce"]["action"] == "basket" and "Added to your cart" in added["reply"]
+
+    # 3. Natural checkout, confirm, and cancel wording
+    quoted = send("proceed to checkout")
+    assert quoted["commerce"].get("demo_quote")
+    placed = send("yes, confirm my demo order")
+    oid = placed["commerce"].get("demo_order_id")
+    assert oid and "placed" in placed["reply"]
+    cancelled = send(f"cancel #{oid}")
+    assert cancelled["commerce"].get("order_status") == "cancelled"
+
+    from app.demo_orders import CONFIRM
+    from app.sales_requests import sales_action
+
+    assert not CONFIRM.fullmatch("yes")
+    assert CONFIRM.fullmatch("please confirm demo order")
+    assert sales_action("add option 1 to basket", False).kind == "add"
+    assert sales_action("add the first one", False).kind == "add"
+
+    # 4. Guidance price-range follow-up ("I'm not sure" -> "price" -> "20-40")
+    cid2 = conversation(client, shopper, storefront="clothing").json()["id"]
+    store.commit_commerce_turn(
+        cid2,
+        "show me shirts",
+        ShoppingState(
+            storefront_id="clothing",
+            active_task_id=1,
+            displayed_task_ids=[1],
+            tasks=[
+                ShoppingTask(
+                    id=1,
+                    query="shirts",
+                    shown=[p1, p2],
+                    filters=ProductFilters(
+                        storefront_id="clothing", domain="fashion", family="apparel"
+                    ),
+                )
+            ],
+        ),
+        {"action": "recommend", "reply": "I found 2 shirts.", "products": [p1, p2]},
+        0,
+    )
+
+    def send2(message):
+        response = send_portal_message(client, cid2, shopper, message)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert send2("I'm not sure")["commerce"]["guidance_topic"] == "hesitation"
+    assert send2("price")["commerce"]["guidance_topic"] == "price"
+    rev = send2("40-20")
+    assert "higher than the maximum" in rev["reply"]
+    refined = send2("20-40")
+    assert refined["commerce"]["action"] == "recommend"
+    assert (searches[-1].filters.min_price, searches[-1].filters.max_price) == (20, 40)
+
+
+@pytest.mark.parametrize(
+    "command", ["add item 2", "add product 2", "add option #2", "put #2", "add the last one"]
+)
+def test_short_cart_requests_resolve_visible_positions(command):
+    from app.sales_requests import sales_action
+    from app.sales_results import select_from_results
+
+    items = [
+        {"title": "Shirt", "product_id": pid, "price": {"amount": price, "currency": "USD"}}
+        for pid, price in [("x", "5.00"), ("y", "8.00")]
+    ]
+    action = sales_action(command, False)
+    assert action.kind == "add"
+    for order, expected in [(None, "y"), ("price-desc", "x")]:
+        selected = select_from_results({"products": items}, action.subject, order)
+        assert [product["product_id"] for product in selected] == [expected]

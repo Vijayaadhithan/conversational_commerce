@@ -50,7 +50,15 @@ REPLIES = {
     ),
 }
 PAUSE = re.compile(
-    r"\b(?:(?:stop|quit|pause|don.t|do not|no more) (?:the |keep (?:on )?)?(?:show(?:ing)?|recommend(?:ing)?|suggest(?:ing)?|shopping|browsing|products|suggestions|recommendations)|(?:just|only|simply) (?:want to )?(?:simply )?(?:chat|talk))\b"
+    r"\b(?:"
+    r"(?:stop|quit|pause) (?:the )?(?:shopping|browsing|suggestions|recommendations)"
+    r"|no more (?:suggestions|recommendations|shopping|browsing)\b"
+    r"|(?:stop|quit|pause|don.t|do not|no more) (?:the |keep (?:on )?)?"
+    r"(?:show(?:ing)?|recommend(?:ing)?|suggest(?:ing)?|products)"
+    r"(?: (?:me|us|the|any(?:thing|more)?|more|new|other|products?|items?|options?|suggestions?|recommendations?|things?))*"
+    r"(?: (?:yet|now|right now|for now|anymore|please|at all|here))?"
+    r"(?=$|[.,!?;:]|\s+(?:i (?:just|only|simply)\b|let.s\b|we can\b|what\b))"
+    r"|(?:just|only|simply) (?:want to )?(?:simply )?(?:chat|talk))\b"
 )
 LEAVE = re.compile(
     r"\b(?:come out of (?:that|it|this)|move on from|drop (?:that|this|the) (?:topic|search|occasion)|change (?:the )?(?:subject|topic)|stop (?:talking about|clinging to)|forget (?:about )?(?:that|this) (?:search|topic))\b"
@@ -82,7 +90,9 @@ def classify(state, message):
     ):
         return "check_in"
     if LEAVE.search(text) and not re.search(
-        r"\b(?:show me|find me|instead show|now i want)\b", text
+        r"\b(?:show me|find me|give me|instead show|recommend|suggest|switch to|browse|"
+        r"(?:now )?i (?:want|need|would like)(?: to (?:see|buy|find|look for))?)\b",
+        text,
     ):
         return "leave_topic"
     if re.fullmatch(
@@ -90,12 +100,24 @@ def classify(state, message):
         greeting,
     ):
         return "pause"
-    if PAUSE.search(text) and not re.search(r"\b(?:instead|but|and show|find me)\b", text):
+    if (
+        PAUSE.search(text)
+        and not product_mentions(text)
+        and not re.search(r"\b(?:instead|but|and show|find me)\b", text)
+    ):
         return "pause"
     if (
         PHOTO.search(text)
         and MISSING.search(text)
         and not re.search(r"\b(?:find|show|only|exclude)\b.*\b(?:with|without)\b", text)
+        and not re.search(
+            r"\b(?:graphic|print(?:ed)?|plain)\b"
+            r"|\b(?:with|without) (?:a |any )?(?:photos?|pictures?|images?|pics?) (?:on|of)\b"
+            r"|\b(?:want|need|prefer|like)\b.*\b(?:with|without) (?:a |any )?(?:photos?|pictures?|images?|pics?)\b"
+            r"|\bmatch(?:es|ing)? (?:the )?(?:photos?|pictures?|images?|pics?)\b"
+            r"|\blook(?:s|ing)? (?:like|different from) (?:the )?(?:photos?|pictures?|images?|pics?)\b",
+            text,
+        )
     ):
         return "photo_problem"
     if (
@@ -108,7 +130,10 @@ def classify(state, message):
         re.search(r"\b(?:why|guess|assume|assumed|assumption)\b", text)
         and re.search(r"\b(?:gender|girls?|boys?|women|men|ladies|female|male)\b", text)
         and re.search(r"\b(?:showing|showed|guess|assume|assumed|assumption)\b", text)
-        and not re.search(r"\b(?:instead|show me|find me)\b", text)
+        and not re.search(
+            r"\b(?:instead|show me|find me|give me|i (?:want|need|asked for|meant)|looking for)\b",
+            text,
+        )
     ):
         return "audience_question"
     if re.fullmatch(

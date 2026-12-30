@@ -8,6 +8,7 @@ import re
 from dataclasses import replace
 
 from app.commerce_errors import PreferenceConflict
+from app.commerce_filter_edits import strip_obsolete_query_modifier
 from app.commerce_models import ACTIVE_TASK_LIMIT
 from app.commerce_recipients import recipient_evidence
 from app.commerce_refinements import Refinement, carry_budget, linked, simple_edit
@@ -339,15 +340,35 @@ def run_resolved(state, plan, message, search, request):
             "evidence": message,
         }
     text = normalized(message).strip(" .?!")
+    normalized_text = re.sub(r"\b(men|women|boy|girl|kid|child|children)\s+s\b", r"\1's", text)
+    normalized_text = re.sub(r"\bi\s+m\b", "i'm", normalized_text)
     for field, pattern in (
         ("color", CLOTHING_COLOR),
         ("material", "cotton|linen|wool|silk|denim|polyester"),
-        ("size", "xxs|xs|s|m|l|xl|xxl|[23]xl|small|medium|large"),
     ):
-        match = re.search(r"\b(?:" + pattern + r")\b", text)
-        if not request.edit and match and (field != "size" or "size" in text or match[0] == text):
-            attrs[field] = match[0].upper() if field == "size" else match[0]
+        match = re.search(r"\b(?:" + pattern + r")\b", normalized_text)
+        if not request.edit and match:
+            previous = attrs.get(field)
+            attrs[field] = match[0]
             task.sources["attribute." + field] = {"value": attrs[field], "evidence": match[0]}
+            strip_obsolete_query_modifier(task, field, previous, attrs[field], message)
+    if not request.edit:
+        size_match = (
+            re.search(
+                r"\bsize\s+(xxs|xs|s|m|l|xl|xxl|[23]xl|small|medium|large)\b", normalized_text
+            )
+            or re.search(r"\b(xxs|xs|xl|xxl|[23]xl)\b", normalized_text)
+            or re.fullmatch(r"(s|m|l|small|medium|large)", normalized_text)
+            or (
+                re.search(r"\b(s|m|l|small|medium|large)\b", normalized_text)
+                if "size" in normalized_text
+                else None
+            )
+        )
+        if size_match:
+            val = size_match[1]
+            attrs["size"] = val.upper() if len(val) <= 3 else val
+            task.sources["attribute.size"] = {"value": attrs["size"], "evidence": size_match[0]}
     size_reply = (
         before
         and before.pending_kind == "gift_size"
@@ -360,8 +381,10 @@ def run_resolved(state, plan, message, search, request):
         task.sources[k] = {"value": str(v), "evidence": message}
     if request.edit:
         for key, value in request.edit.attributes:
+            previous = attrs.get(key)
             attrs[key] = value
             task.sources["attribute." + key] = {"value": value, "evidence": message}
+            strip_obsolete_query_modifier(task, key, previous, value, message)
         try:
             apply_features(task, fields, request.edit.features, message, request.edit.remove)
         except PreferenceConflict as exc:

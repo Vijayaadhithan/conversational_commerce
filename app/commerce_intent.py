@@ -1,6 +1,7 @@
 """Intent for validated shopping conversations."""
 
 import re
+from decimal import Decimal
 
 from app.commerce_intent_rules import (
     archive_task_number,
@@ -121,17 +122,22 @@ def direct_plan(message):
         r"(?:please )?(?:(?:show|try)(?: me)? )?(?:another brand|(?:a )?different brands?)", text
     ):
         action = "different_brand"
-    elif re.fullmatch(
-        r"(?:please )?(?:make|set|change|raise|lower) (?:it|that|(?:the |my )?budget)(?: to)? \$?\d+(?:\.\d{1,2})?(?: (?:usd|dollars))?(?: please)?",
+    elif budget_edit := re.fullmatch(
+        r"(?:please )?(?:make|set|change|raise|lower) "
+        r"(?:(?P<budget>(?:the |my )?budget)|it|that)(?: to)? "
+        r"(?P<currency>\$)?(?P<amount>\d+(?:\.\d{1,2})?)(?P<unit> (?:usd|dollars))?(?: please)?",
         number_text(text),
     ):
-        amount = re.search(r"\d+(?:\.\d{1,2})?", number_text(text)).group()
-        return IntentPlan(
-            intent="refine",
-            evidence=message,
-            recommendation_requested=True,
-            changes=[Change(field="max_price", value=amount, evidence=message)],
-        )
+        amount = budget_edit["amount"]
+        if (budget_edit["budget"] or budget_edit["currency"] or budget_edit["unit"]) and Decimal(
+            amount
+        ) > 0:
+            return IntentPlan(
+                intent="refine",
+                evidence=message,
+                recommendation_requested=True,
+                changes=[Change(field="max_price", value=amount, evidence=message)],
+            )
     elif text in {"hi", "hello", "hey", "thanks", "thank you"}:
         action = "smalltalk"
     elif text in {"what are my preferences", "what are my requirements", "show my preferences"}:

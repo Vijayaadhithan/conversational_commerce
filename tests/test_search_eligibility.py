@@ -492,3 +492,63 @@ def test_spf_strength_matches_only_a_single_labelled_value(pg):
         "SELECT title FROM unnest(%s::text[]) AS p(title) WHERE true " + clause, [titles, *values]
     )
     assert [row[0] for row in rows] == allowed
+
+
+def test_office_non_shirt_garments_match_tailored_items(pg):
+    from app.search_goals import product_goal_sql
+
+    clause, values = product_goal_sql("pants for office wear")
+    titles = [
+        "Haggar Men's Pleat-Front Dress Pants",
+        "Dockers Men's Relaxed Fit Comfort Khaki Pants",
+        "Men's Fleece Athletic Sweatpants",
+        "Women's Yoga Lounge Pants",
+        "Boys Slim Navy Blue Dress Pants",
+        "Slim Ski Trousers",
+        "Ladies Pants Belt Casual Dress Belt",
+        "Industrial Work Pants",
+        "Cycling Suit with Pants",
+        "Eagle Men's Non Iron Dress Shirt",
+    ]
+    rows = pg.execute(
+        "SELECT title FROM (SELECT t AS title, '{}'::jsonb AS attributes, '{}'::jsonb AS document FROM unnest(%s::text[]) AS t) p WHERE true "
+        + clause,
+        [titles, *values],
+    )
+    assert [row[0] for row in rows] == titles[:2]
+
+
+@pytest.mark.parametrize(
+    "goal,expected",
+    [
+        ("dress", "Office Sheath Dress"),
+        ("suits", "Formal Suit"),
+        ("chinos", "Tailored Chinos"),
+        ("slacks", "Formal Slacks"),
+    ],
+)
+def test_office_garment_identity(pg, goal, expected):
+    from app.search_goals import product_goal_sql
+
+    clause, values = product_goal_sql(goal + " for office wear")
+    titles = [
+        "Office Sheath Dress",
+        "Formal Suit",
+        "Tailored Chinos",
+        "Formal Slacks",
+        "Formal Shirt",
+        "Cocktail Wedding Dress",
+        "Toddler Formal Suit",
+        "Suit, Dress and Gown Garment Travel Bags",
+        "Formal Business Suit Vest",
+        "Jacquard Suit Gold Vest for Men",
+        "Quick Dry Swim Suit",
+    ]
+    rows = pg.execute(
+        "SELECT title FROM (SELECT t AS title, '{}'::jsonb AS attributes, '{}'::jsonb AS document FROM unnest(%s::text[]) AS t) p WHERE true "
+        + clause,
+        [titles, *values],
+    )
+    hits = [r[0] for r in rows]
+    assert expected in hits
+    assert set(hits) <= ({expected, "Tailored Chinos"} if goal == "slacks" else {expected})

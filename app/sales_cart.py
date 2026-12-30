@@ -59,12 +59,12 @@ def size_variant_picker(picker, available):
     return [{**entry, "product": {**product, "demo_inventory": inventory}}]
 
 
-def variant_choices(picker, subject):
+def matching_variant_skus(picker, subject):
     if not subject or len(picker) != 1:
-        return {}
+        return []
     product = picker[0]["product"]
     wanted = normalize_demo_size(subject)
-    matches = [
+    return [
         variant["sku"]
         for variant in product["demo_inventory"]["variants"]
         if variant["quantity"] >= picker[0]["units"]
@@ -73,7 +73,38 @@ def variant_choices(picker, subject):
             for value in variant["options"].values()
         )
     ]
-    return {product["product_id"]: matches[0]} if len(matches) == 1 else {}
+
+
+def variant_choices(picker, subject):
+    matches = matching_variant_skus(picker, subject)
+    return {picker[0]["product"]["product_id"]: matches[0]} if len(matches) == 1 else {}
+
+
+def variant_feedback(picker, subject):
+    if len(picker) != 1:
+        return "Choose a variant for each listed item."
+    item = picker[0]["product"]
+    units = picker[0]["units"]
+    in_stock = [v for v in product_variants(item) if v["quantity"] >= units]
+    options = [v["options"] for v in in_stock]
+    axes = sorted(
+        key
+        for key in {key for row in options for key in row}
+        if len({row.get(key) for row in options}) > 1
+    )
+    if len(axes) == 1:
+        labels = list(dict.fromkeys(str(o[axes[0]]) for o in options if o.get(axes[0])))
+    else:
+        labels = list(
+            dict.fromkeys(
+                " / ".join(str(o[k]) for k in sorted(o) if o.get(k)) for o in options if o
+            )
+        )
+    available = f" Available in the demo: {', '.join(labels[:8])}." if labels else ""
+    matches = matching_variant_skus(picker, subject)
+    if len(matches) > 1:
+        return f"Multiple variants match “{subject}” for {item['title']}.{available}"
+    return f"That option isn’t available in the demo for {item['title']}.{available}"
 
 
 def update_saved_products(
