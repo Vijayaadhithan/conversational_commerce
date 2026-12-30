@@ -235,7 +235,10 @@ def finish_recommendations(
             reply = f"I couldn’t find a match for {task.query} with all your filters. I checked for listings {wording}. Which requirement would you like to change?"
     if not products and plan.intent != "more" and not named_reference and not alternative:
         if response.get("no_match_reason") == "above_budget":
-            reply = f"The lowest listed price I found for {task.query} with your other requirements is ${Decimal(response['lowest_matching_price']):.2f}. If that works, say “up to ${Decimal(response['lowest_matching_price']):.2f}” to change just your budget."
+            label = listing_label(task.query, filters)
+            reply = f"The lowest listed price I found for {label} with your other requirements is ${Decimal(response['lowest_matching_price']):.2f}. If that works, say “up to ${Decimal(response['lowest_matching_price']):.2f}” to change just your budget."
+            if wording:
+                reply += f" I checked for listings {wording}."
         elif response.get("no_match_reason") == "goal_unavailable" and not (
             filters.listing_terms or moisturizing_use or snow_use
         ):

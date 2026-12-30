@@ -60,7 +60,7 @@ def listing_label(goal, filters):
         parts.append(filters.brand)
     if filters.spf and not re.search(rf"\bspf[ -]*{filters.spf}\b", goal, re.I):
         parts.append(f"SPF {filters.spf}")
-    return " ".join([*parts, goal])
+    return " ".join([*parts, goal]).strip()
 
 
 def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="", highlight=None):
@@ -89,10 +89,15 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} {subject}"
     opening += "."
     if cards_in_ui and task.filters.spf and plan.intent in {"search", "new_task", "refine"}:
-        label = listing_label(goal, task.filters)
-        opening = f"I found {count} matching {label} {'listing' if count == 1 else 'listings'}."
-        if task.need:
-            opening += " I can’t confirm suitability from the SPF alone."
+        # A planner's free-text goal can include preferences such as "gentle".
+        # Only describe a literal category and the filters verified by search.
+        category = (
+            goal if re.fullmatch(r"sunscreens?|moisturi[sz]ers?|lotions?", goal, re.I) else ""
+        )
+        label = listing_label(category, task.filters)
+        opening = f"I found {count} {label} {'listing' if count == 1 else 'listings'}."
+        if not category and not task.need:
+            opening += " I couldn’t verify every other detail."
     if cards_in_ui and plan.intent == "similar":
         opening = f"I found {count} other {'option' if count == 1 else 'options'} similar to the item you picked."
     if cards_in_ui and plan.intent not in {"more", "similar"}:
@@ -335,7 +340,10 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             opening += " I looked for understated designs. Check the photos to see if they suit your taste."
         if cards_in_ui and len(incomplete) == 1 and re.fullmatch(SKIN_PROFILE, incomplete[0], re.I):
             profile = re.sub(r"^skin (?:is )?", "", incomplete[0].lower()).removesuffix(" skin")
-            opening += f" Some listings don’t say whether they’re suitable for {profile} skin."
+            if count == 1:
+                opening += f" The listing doesn’t say whether it’s suitable for {profile} skin."
+            else:
+                opening += f" Some listings don’t say whether they’re suitable for {profile} skin."
         elif incomplete:
             opening += (
                 " These are partial matches. Some listings don’t confirm "

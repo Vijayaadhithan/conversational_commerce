@@ -257,3 +257,24 @@ def test_spf_brand_does_not_override_price_guidance(monkeypatch):
     monkeypatch.setattr(SectionSearch, "search", over_budget)
     _, page, _ = send("up to $10")
     assert "up to $18.49" in page["reply"] and "another brand" not in page["reply"]
+    assert "Sun Bum SPF 15" in page["reply"] and "mentioning original" in page["reply"]
+
+
+def test_spf_does_not_promise_a_free_text_preference():
+    from app.commerce_models import IntentPlan
+    from app.commerce_replies import recommendation_reply
+    from app.search_models import ProductFilters
+
+    task = ShoppingTask(
+        id=1,
+        query="gentle SPF 30 sunscreen",
+        filters=ProductFilters(spf=30, storefront_id="beauty"),
+    )
+    reply = recommendation_reply(
+        task,
+        [{"title": "SPF 30 sunscreen", "demo_inventory": {"quantity": 4}}],
+        IntentPlan(intent="search", evidence=task.query),
+        cards_in_ui=True,
+    )
+    assert "1 SPF 30 listing" in reply and "gentle" not in reply
+    assert "Prices are historical USD. Inventory is simulated." in reply
