@@ -102,6 +102,23 @@ def update_task(state, plan, message, old_pending):
     except PreferenceConflict as exc:
         return state, question(state, str(exc), "budget_conflict")
     reconcile_concerns(proposed, plan, message)
+    # Keep the requested order across refinements even when the planner
+    # reduces "top rated moisturizers" to the category alone.
+    if state.storefront_id:
+        ranking = re.search(r"\b(?:top|highest|best)[ -]rated\b", message, re.I)
+        if ranking and not negated(ranking[0], message):
+            proposed.sources["top_rated"] = {
+                "value": True,
+                "evidence": ranking[0],
+                "source": "user",
+            }
+        elif (
+            ranking
+            or proposed.query != task.query
+            or plan.intent in {"search", "new_task"}
+            or any(c.field == "min_rating" and c.value is None for c in plan.changes)
+        ):
+            proposed.sources.pop("top_rated", None)
     bundle = bundle_request(message)
     if bundle and normalized(bundle[0]) == normalized(proposed.query):
         proposed.sources["bundle_contents"] = {

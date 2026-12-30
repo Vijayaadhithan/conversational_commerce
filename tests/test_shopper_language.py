@@ -625,7 +625,7 @@ def test_top_rated_star_badge_and_pending_followups_avoid_dead_ends():
         recommendation_requested=True,
         changes=[Change(field="query", value="moisturizers", evidence="moisturizers")],
     )
-    _, res = handle_storefront_turn(
+    ranked, res = handle_storefront_turn(
         state.model_dump(mode="json"),
         plan,
         "show me top rated moisturizers",
@@ -635,6 +635,18 @@ def test_top_rated_star_badge_and_pending_followups_avoid_dead_ends():
     assert res["action"] == "recommend"
     assert res["products"][0]["product_id"] == "amazon:B000000002"
     assert "historical customer ratings" in res["reply"]
+    refinement = IntentPlan(
+        intent="refine", scope="shopping", evidence="under $25", recommendation_requested=True
+    )
+    _, refined = handle_storefront_turn(
+        ranked.model_dump(mode="json"),
+        refinement,
+        "under $25",
+        lambda r: {"results": rows, "filters_applied": r.filters.model_dump(mode="json")},
+        handle_turn,
+    )
+    assert [p["rating"]["average"] for p in refined["products"]] == [4.8, 3.9]
+    assert "historical customer ratings" in refined["reply"]
 
     # unsupported follow-ups accept "sure"/"go ahead" and exit cleanly on "no"/"never mind".
     blocked = ShoppingState(

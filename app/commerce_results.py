@@ -19,7 +19,7 @@ from app.commerce_goals import (
 from app.commerce_models import RECENT_PRODUCT_LIMIT
 from app.commerce_query import RecommendationQuery, wants_shortlist
 from app.commerce_replies import listing_label, recommendation_reply
-from app.commerce_text import negated, normalized
+from app.commerce_text import normalized
 from app.demo_inventory import available
 from app.listing_constraints import describe_features
 from app.sales_decision import listing_rating
@@ -31,10 +31,8 @@ def _select_rows(state, task, plan, message, response, spec, correction, named_r
     requested, limit, page_size = spec.requested, spec.limit, spec.page_size
     product_goal = spec.request.product_goal
     rows = response["results"]
-    top_match = re.search(r"\b(?:top|highest|best)[ -]rated\b", message, re.I)
     top_rated = bool(
-        state.storefront_id
-        and (message == TOP_RATED_CLOTHING or (top_match and not negated(top_match[0], message)))
+        state.storefront_id and (message == TOP_RATED_CLOTHING or task.sources.get("top_rated"))
     )
     if top_rated:
         rated = [row for row in rows if listing_rating(row) is not None and available(row)]

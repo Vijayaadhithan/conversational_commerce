@@ -37,8 +37,8 @@ REPLIES = {
         "We can move on. I’ve put that search aside.",
     ),
     "audience_question": (
-        "Sorry, I showed a department you didn’t ask for. Who are you shopping for?",
-        "I’ll leave the department open until you tell me who it’s for.",
+        "Who are you shopping for? I can adjust the results.",
+        "Which collection would you like to see?",
     ),
     "photo_problem": (
         "Sorry the photos aren’t showing.",
@@ -212,8 +212,15 @@ def dialogue_turn(state, act, *, profile=None, command=None, failed=()):
             reply = f"I’ll keep your ${task.filters.max_price:.2f} limit. What did I miss about the {task.query}?"
         else:
             reply = f"Let’s fix that. What did I miss about the {task.query}?"
-    if act == "audience_question" and state.pending_kind == "recipient":
-        reply = "I won’t assume your gender. Which styles would you like me to look for?"
+    if act == "audience_question":
+        department = task.filters.attributes.get("department") if task else None
+        label = {"mens": "men’s", "womens": "women’s", "girls": "girls’", "boys": "boys’"}.get(
+            department
+        )
+        if state.pending_kind == "recipient":
+            reply = "I won’t assume your gender. Which styles would you like me to look for?"
+        elif label:
+            reply = f"The {label} collection is selected for this search. Who are you shopping for?"
     if act == "photo_problem":
         rows = task.shown if task else []
         linked = sum(bool(row.get("image_urls")) for row in rows)

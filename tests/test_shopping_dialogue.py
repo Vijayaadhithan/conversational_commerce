@@ -556,6 +556,7 @@ def test_budget_conflict_accepts_bare_range_and_footwear_audience_followup():
         footwear, "why are you showing men's shoes?", {"id": "c2", "defaults": {}}
     )
     assert reply["dialogue_act"] == "audience_question"
+    assert "men’s collection is selected" in reply["reply"]
     followup = prepare_turn(
         {"id": "c2", "defaults": {}},
         footwear,
