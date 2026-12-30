@@ -10,9 +10,28 @@ MINIMUM_RATING = re.compile(
     r"|(?:ratings?\s+(?:of\s+)?)?at least\s+(?P<stars>[0-5](?:\.\d{1,2})?)\s*(?:stars?|average\s+rating)"
     r"|ratings?\s+(?:of\s+)?at least\s+(?P<average>[0-5](?:\.\d{1,2})?))(?!\w|\.\d)",
 )
+STAR_BADGE = re.compile(
+    r"(?<!\.)\b(?P<badge>[0-5](?:\.\d{1,2})?)(?:[ -]star\b|\+\s*stars?\b)",
+)
 MINIMUM_RATING_COUNT = re.compile(
     r"\b(?:at least|minimum(?: of)?)\s+(?P<count>\d{1,9})\s+(?:customer\s+)?(?P<kind>ratings?|(?:written\s+)?reviews?)\b",
 )
+
+
+def _star_badge(text):
+    for match in STAR_BADGE.finditer(text):
+        prefix = text[: match.start()]
+        suffix = text[match.end() :]
+        if (
+            not negated(match[0], text)
+            and not re.search(
+                r"(?:[-–—]\s*|\b(?:under|below|less than|at most|over|above|between|up to)\s+|\d\s+(?:to|and)\s+)$",
+                prefix,
+            )
+            and not re.match(r"\s*(?:or\s+(?:lower|below|less)|max|maximum)\b", suffix)
+        ):
+            return match
+    return None
 
 
 def rating_requirements(message):
@@ -20,14 +39,15 @@ def rating_requirements(message):
     minimum = next(
         (match for match in MINIMUM_RATING.finditer(text) if not negated(match[0], text)), None
     )
+    badge = None if minimum else _star_badge(text)
     counts = [match for match in MINIMUM_RATING_COUNT.finditer(text) if not negated(match[0], text)]
     filters, evidence = {}, []
-    if (
-        minimum
-        and (value := Decimal(minimum["rating"] or minimum["stars"] or minimum["average"])) <= 5
-    ):
-        filters["min_rating"] = value
-        evidence.append(minimum[0])
+    chosen = minimum or badge
+    if chosen:
+        raw = chosen["badge"] if badge else chosen["rating"] or chosen["stars"] or chosen["average"]
+        if (value := Decimal(raw)) <= 5:
+            filters["min_rating"] = value
+            evidence.append(chosen[0])
     reviews = None
     for count in counts:
         if count["kind"].startswith("rating"):

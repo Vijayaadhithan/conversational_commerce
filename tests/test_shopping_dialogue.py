@@ -454,3 +454,118 @@ def test_bare_section_request_does_not_drop_price_or_negation():
 
     assert section_request("no beauty products") is None
     assert section_request("show me beauty products for $50") is None
+
+
+def test_filter_removal_is_not_hijacked_by_profile_and_profile_clear_keeps_memory(shop):
+    from app.choice_memory import read_choices
+
+    new, store, uid, calls, _ = shop
+    send = new()
+    assert send("turn on shopping memory")["memory_enabled"]
+    send("Remember I prefer cotton")
+    assert store.shopping_defaults(uid) == {"material": "cotton"}
+
+    send("blue shirts size M")
+    send("cotton")
+    assert calls[-1].filters.attributes["color"] == "blue"
+    assert calls[-1].filters.attributes["size"] == "M"
+    assert calls[-1].filters.attributes["material"] == "cotton"
+
+    send("remove color")
+    assert "color" not in calls[-1].filters.attributes
+    assert store.shopping_defaults(uid) == {"material": "cotton"}
+
+    send("clear size")
+    assert "size" not in calls[-1].filters.attributes
+
+    send("clear material")
+    assert "material" not in calls[-1].filters.attributes
+    assert store.shopping_defaults(uid) == {"material": "cotton"}
+
+    # Resetting current chat preferences never wipes account defaults or memory consent.
+    reset = send("clear preferences")
+    assert reset["action"] == "reset"
+    assert store.shopping_defaults(uid) == {"material": "cotton"}
+
+    # Explicitly forgetting the shopping profile clears defaults without erasing memory consent.
+    send("forget my profile")
+    assert not store.shopping_defaults(uid)
+    with store.connect() as db:
+        assert read_choices(db, uid, "clothing") is not None
+
+
+def test_paused_browsing_resumes_on_yes_and_respects_no(shop):
+    new, _, _, _, _ = shop
+    send = new()
+    send("show me shirts")
+    assert send("pause suggestions")["preferences"]["browsing_paused"]
+    # Non-product constraint while paused prompts to resume shopping.
+    paused = send("under $40")
+    assert paused["dialogue_act"] == "paused" and paused["preferences"]["browsing_paused"]
+    still_paused = send("no thanks")
+    assert (
+        still_paused["dialogue_act"] == "paused" and still_paused["preferences"]["browsing_paused"]
+    )
+    resumed = send("yes")
+    assert resumed["dialogue_act"] == "resume" and not resumed["preferences"].get("browsing_paused")
+
+
+def test_budget_conflict_accepts_bare_range_and_footwear_audience_followup():
+    from app.commerce_dialogue import prepare_dialogue
+    from app.commerce_preparation import prepare_turn
+    from app.search_models import ProductFilters
+
+    state = ShoppingState(
+        storefront_id="clothing",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        pending_kind="budget_conflict",
+        pending_question="The minimum ($80) is higher than the maximum ($40). What price range should I use?",
+        tasks=[ShoppingTask(id=1, query="shirts")],
+    )
+    turn = prepare_turn(
+        {"id": "c1", "defaults": {}},
+        state,
+        [],
+        "40-80",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    assert turn.direct_reply is None and turn.message == "$40 to $80" and turn.plan is not None
+
+    footwear = ShoppingState(
+        storefront_id="footwear",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="running shoes",
+                filters=ProductFilters(
+                    storefront_id="footwear",
+                    domain="fashion",
+                    family="footwear",
+                    attributes={"department": "mens"},
+                ),
+            )
+        ],
+    )
+    _, reply, _ = prepare_dialogue(
+        footwear, "why are you showing men's shoes?", {"id": "c2", "defaults": {}}
+    )
+    assert reply["dialogue_act"] == "audience_question"
+    followup = prepare_turn(
+        {"id": "c2", "defaults": {}},
+        footwear,
+        [],
+        "women",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    assert followup.plan is not None
+    assert followup.plan.changes[0].field == "attribute.department"
+    assert followup.plan.changes[0].value == "womens"

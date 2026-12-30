@@ -19,7 +19,7 @@ from app.commerce_goals import (
 from app.commerce_models import RECENT_PRODUCT_LIMIT
 from app.commerce_query import RecommendationQuery, wants_shortlist
 from app.commerce_replies import listing_label, recommendation_reply
-from app.commerce_text import normalized
+from app.commerce_text import negated, normalized
 from app.demo_inventory import available
 from app.listing_constraints import describe_features
 from app.sales_decision import listing_rating
@@ -31,13 +31,18 @@ def _select_rows(state, task, plan, message, response, spec, correction, named_r
     requested, limit, page_size = spec.requested, spec.limit, spec.page_size
     product_goal = spec.request.product_goal
     rows = response["results"]
-    if message == TOP_RATED_CLOTHING:
+    top_match = re.search(r"\b(?:top|highest|best)[ -]rated\b", message, re.I)
+    top_rated = bool(
+        state.storefront_id
+        and (message == TOP_RATED_CLOTHING or (top_match and not negated(top_match[0], message)))
+    )
+    if top_rated:
         rated = [row for row in rows if listing_rating(row) is not None and available(row)]
         rows = sorted(
             rated,
             key=lambda row: (listing_rating(row), row["rating"].get("count") or 0),
             reverse=True,
-        )[:3]
+        )[: 3 if message == TOP_RATED_CLOTHING else limit]
     if (
         state.storefront_id == "clothing"
         and re.search(OFFICE_USE, product_goal, re.I)
@@ -57,7 +62,7 @@ def _select_rows(state, task, plan, message, response, spec, correction, named_r
         in {"search", "refine", "new_task", "similar", "more", "cheaper", "different_brand"}
         and not re.search(r"\b(?:all|everything|entire|full list|sold out)\b", message, re.I)
         and not named_reference
-        and message != TOP_RATED_CLOTHING
+        and not top_rated
         and not spec.snow_use
         and task.sources.get("demo_in_stock", {}).get("value", True) is not None
     )

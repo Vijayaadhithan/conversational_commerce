@@ -167,9 +167,9 @@ def budget_text(message):
     """
     text = number_text(message)
     number = r"\d+(?:\.\d+)?"
-    value = number + rf"(?:\s*(?:to|and|-)\s*{number})?"
+    value = number + rf"(?:\s*(?:to|and|[-–—])\s*{number})?"
     units = (
-        r"(?:customer\s+)?(?:ratings?|reviews?)|stars?|percent|%|ml|milliliters?|"
+        r"(?:customer\s+)?(?:ratings?|reviews?)|(?:[-+]\s*)?stars?|percent|%|ml|milliliters?|"
         r"liters?|litres?|ounces?|oz|grams?|kg|kilograms?|pounds?|lbs?|inches?|cm|"
         r"centimeters?|mm|hours?|days?|years?|months?|options?|products?|items?"
     )
@@ -196,8 +196,10 @@ DOLLAR_RANGE = re.compile(
     re.I,
 )
 NO_PRICE = re.compile(
-    r"\b(?:(?:i\s+)?(?:don['’]?t|do not)\s+have\s+(?:any |a )?|no |without (?:any |a )?)"
-    r"(?:price (?:constraints?|restrictions?|limits?|caps?)|budget(?: (?:constraints?|restrictions?|limits?))?)\b",
+    r"\b(?:(?:(?:i\s+)?(?:don['’]?t|do not)\s+have\s+(?:any |a )?|no |without (?:any |a )?)"
+    r"(?:price (?:constraints?|restrictions?|limits?|caps?|filters?)|budget(?: (?:constraints?|restrictions?|limits?|filters?))?)"
+    r"|(?:remove|clear|drop|delete) (?:the |my )?(?:price (?:limit|cap|filter|range|constraints?|restrictions?)|budget(?: (?:limit|filter|range|constraints?|restrictions?))?)"
+    r"|any price(?: is (?:fine|ok|okay))?)\b",
     re.I,
 )
 
@@ -270,7 +272,7 @@ def bundle_request(text):
 def can_clear(field, quote):
     quote = normalized(quote).replace("-", " ")
     if re.search(
-        r"don.t (?:remove|ignore|drop|forget|clear)|do not (?:remove|ignore|drop|forget|clear)|never (?:remove|ignore|drop|forget|clear)",
+        r"\b(?:don['’]?t|do not|never) (?:remove|ignore|drop|forget|clear|delete)",
         quote,
     ):
         return False
@@ -285,6 +287,10 @@ def can_clear(field, quote):
         "brand": r"brand",
         "min_price": r"budget|price|minimum",
         "max_price": r"budget|price|maximum",
+        "min_rating": r"rating|stars?",
+        "min_rating_count": r"ratings?|reviews?",
+        "attribute.color": r"colou?r",
+        "attribute.material": r"material|fabric",
         "unsupported": r"requirement|constraint|that|stock|delivery|allergy|safe|currency",
     }
     if field == "attribute.color" and re.fullmatch(r"any colour(?: is (?:fine|ok|okay))?", quote):
@@ -293,7 +299,7 @@ def can_clear(field, quote):
     return bool(
         re.search(target, quote)
         and re.search(
-            r"any|remove|ignore|drop|forget|no longer|not required|not necessary|no preference|doesn.t matter|don.t (?:care|need|require)|without|no budget",
+            r"any|remove|clear|delete|ignore|drop|forget|no longer|not required|not necessary|no preference|doesn.t matter|don.t (?:care|need|require)|without|no budget",
             quote,
         )
     )

@@ -48,7 +48,6 @@ class PortalStore:
     def update_defaults(self, db, owner, command):
         action, fields = command
         if action == "clear":
-            db.execute("DELETE FROM portal_memory_consent WHERE user_id=?", (owner,))
             db.execute("DELETE FROM portal_shopping_defaults WHERE user_id=?", (owner,))
         for field, value in fields.items():
             if value is None:

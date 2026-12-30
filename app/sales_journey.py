@@ -117,12 +117,18 @@ def shopping_bundle(store, search, record, body, identity):
             if not brief["limit"]:
                 reply = "What’s your total budget for those items?"
         elif event == "first day at work" and last.get("pieces") and budget:
-            brief = {
-                **last["work_brief"],
-                "limit": re.search(r"\d+(?:\.\d{1,2})?", text)[0],
-                "strict": text.startswith("under"),
-            }
-            pieces_text = last["pieces"]
+            amount = re.search(r"\d+(?:\.\d{1,2})?", text)[0]
+            if Decimal(amount) <= 0:
+                reply = "What positive total budget should I use for those items?"
+                brief = last["work_brief"]
+                pieces_text = last["pieces"]
+            else:
+                brief = {
+                    **last["work_brief"],
+                    "limit": amount,
+                    "strict": text.startswith("under"),
+                }
+                pieces_text = last["pieces"]
         elif occasion:
             event = occasion[1]
             reply = f"For your {event}, would you like a shirt and trousers, a dress and jacket, or a different combination?"
@@ -131,8 +137,12 @@ def shopping_bundle(store, search, record, body, identity):
             reply = f"What would you like to spend in total for your {event}?"
         elif event and last.get("pieces") and budget:
             amount = re.search(r"\d+(?:\.\d{1,2})?", text)[0]
-            limit = "under" if text.startswith("under") else "up to"
-            spec = parse_combination(f"{last['pieces']} for my {event} {limit} ${amount} total")
+            if Decimal(amount) <= 0:
+                reply = f"What positive total budget should I use for your {event}?"
+                pieces_text = last["pieces"]
+            else:
+                limit = "under" if text.startswith("under") else "up to"
+                spec = parse_combination(f"{last['pieces']} for my {event} {limit} ${amount} total")
         if brief and pieces_text and brief["limit"]:
             code = brief["code"]
             limit = "under" if brief["strict"] else "up to"
@@ -165,6 +175,19 @@ def shopping_bundle(store, search, record, body, identity):
             return None
         spec = previous["spec"].copy()
         if changing:
+            if Decimal(changing[2]) <= 0:
+                with store.connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    store.check_commit_access(db, cid)
+                    return store_reply(
+                        store,
+                        db,
+                        record,
+                        body,
+                        identity,
+                        "What positive total budget should I use?",
+                        {"action": "clarify", "outfit": previous},
+                    )
             spec.update(budget=changing[2], strict=changing[1] in {"under ", "below "})
     names = spec["names"]
     families = [product_mentions(name)[0][2] for name in names]

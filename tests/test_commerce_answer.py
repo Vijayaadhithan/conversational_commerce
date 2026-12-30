@@ -440,3 +440,53 @@ def test_rejects_a_reply_that_repeats_an_earlier_complaint():
     assert value["reply"] == "Original grounded result"
     assert value["answer_generation"]["failure_stage"] == "evidence_validation"
     assert len(calls) == 1
+
+
+def test_answer_facts_include_brand_rating_demo_stock_and_validator_allows_disclaimers():
+    state, value = recommendation()
+    row1, row2 = value["products"][0], value["products"][1]
+    value["products"] = [row1, row2]
+    row1["price"] = {"amount": "30.00", "currency": "USD", "status": "historical"}
+    row2["price"] = {"amount": "40.00", "currency": "USD", "status": "historical"}
+    row1["brand"] = {"value": "Acme Skin", "field": "/brand"}
+    row1["rating"] = {"average": 4.5, "count": 1240}
+    row1["demo_inventory"] = {"status": "in_stock", "quantity": 5, "variants": [{"sku": "S1"}]}
+    value["action"] = "compare"
+    facts = answer_facts(state, value, "compare option 1 and option 2")
+    assert facts["p1"]["brand"] == {"value": "Acme Skin", "field": "/brand"}
+    assert facts["p1"]["rating"] == {"average": 4.5, "count": 1240}
+    assert facts["p1"]["demo_inventory"] == {"status": "in_stock", "quantity": 5}
+
+    for text, ids in [
+        ("Option 1 from Acme Skin is $30 with a 4.5 rating across 1,240 ratings.", ["p1"]),
+        ("Option 1 is $10 less than option 2 in historical USD.", ["p1", "p2", "result"]),
+        ("I cannot confirm whether option 1 is in stock right now.", ["p1"]),
+        ("The listing does not confirm option 1 is safe for your allergies.", ["p1"]),
+        ("Comfort is not guaranteed by the listing.", ["p1"]),
+        ("Option 1 is shown in stock in the demo (5 units).", ["p1"]),
+    ]:
+        ans = GroundedAnswer.model_validate({"sentences": [{"text": text, "evidence_ids": ids}]})
+        assert validate_answer(ans, facts, "compare") == text
+
+    for bad_text in [
+        "Option 1 is in stock right now.",
+        "Option 1 is guaranteed to soothe dry skin.",
+        "Option 1 is safe for your allergies.",
+        "I am unsure, but option 1 is in stock.",
+        "It has no fragrance but is in stock.",
+        "It is not oily and is safe for your allergies.",
+        "No fragrance and guaranteed to work.",
+        "Option 1 costs $35.",
+    ]:
+        ans = GroundedAnswer.model_validate(
+            {"sentences": [{"text": bad_text, "evidence_ids": ["p1"]}]}
+        )
+        with pytest.raises(ValueError):
+            validate_answer(ans, facts, "compare")
+
+    facts["p1"]["demo_inventory"] = {"status": "sold_out", "quantity": 0}
+    facts["p1"]["product_id"] = "amazon:B000000459"
+    for text in ("Option 1 is in stock in the demo.", "Option 1 has 459 ratings."):
+        ans = GroundedAnswer.model_validate({"sentences": [{"text": text, "evidence_ids": ["p1"]}]})
+        with pytest.raises(ValueError):
+            validate_answer(ans, facts, "compare")

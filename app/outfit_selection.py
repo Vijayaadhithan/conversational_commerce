@@ -36,7 +36,7 @@ def parse_combination(text):
     ):
         return None
     match = BUDGET.search(text)
-    if not match:
+    if not match or Decimal(match["amount"]) <= 0:
         return None
     brief = text[: match.start()].strip(" .,").removesuffix(" for")
     occasion = re.search(rf" for (?:my |a |an )?({OCCASIONS})$", brief)

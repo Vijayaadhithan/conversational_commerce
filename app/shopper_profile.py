@@ -41,20 +41,24 @@ def profile_command(message):
     ):
         return "read", {}
     forget = re.fullmatch(
-        r"(?:please )?(?:forget|clear|delete|remove) (?:all )?(?:my )?(?:saved )?(.+)", text
+        r"(?:please )?(?P<verb>forget|clear|delete|remove) "
+        r"(?:all )?(?P<mine>my )?(?P<saved>saved |default |profile )?(?P<target>.+)",
+        text,
     )
     if forget:
-        if forget[1] in {
+        target = forget["target"]
+        if target in {
             "profile",
             "shopping profile",
+            "shopping defaults",
+            "defaults",
             "personal preferences",
-            "preferences",
-            "saved preferences",
-        }:
+        } or (target == "preferences" and bool(forget["saved"])):
             return "clear", {}
-        for key, pattern in FIELDS.items():
-            if re.fullmatch(pattern, forget[1]):
-                return "forget", {key: None}
+        if bool(forget["saved"]) or (forget["verb"] == "forget" and bool(forget["mine"])):
+            for key, pattern in FIELDS.items():
+                if re.fullmatch(pattern, target):
+                    return "forget", {key: None}
     if (
         not SAVE.search(text)
         or re.search(
@@ -195,8 +199,14 @@ def apply_defaults(request, profile, message, task):
             or (scope != "clothing" and field != "department")
         ):
             continue
-        if re.search(
-            r"\b(?:any|no|ignore|remove|without) (?:my )?(?:saved )?(?:" + FIELDS[field] + r")\b",
+        if (
+            task
+            and "attribute." + field in task.sources
+            and task.sources["attribute." + field].get("value") is None
+        ) or re.search(
+            r"\b(?:any|no|ignore|remove|clear|drop|delete|without) (?:the |my )?(?:saved )?(?:"
+            + FIELDS[field]
+            + r")\b",
             context,
             re.I,
         ):

@@ -577,3 +577,344 @@ def test_named_office_garment_is_preserved(garment):
     assert next(c.value for c in plan.changes if c.field == "query") == garment
     _, _, query = shopper("clothing")(msg)
     assert query.product_goal == f"{garment} for office wear"
+
+
+def test_top_rated_star_badge_and_pending_followups_avoid_dead_ends():
+    from app.commerce_flow import handle_turn
+    from app.commerce_models import Change, Concern, IntentPlan
+    from app.commerce_preparation import prepare_turn
+    from app.commerce_ratings import rating_requirements
+    from app.commerce_storefront import handle_storefront_turn
+    from app.search_models import ProductFilters
+
+    def row(pid, title, rating, count, family="skin_care", domain="beauty"):
+        return {
+            "product_id": pid,
+            "title": title,
+            "price": {"amount": "24.00", "currency": "USD", "status": "historical"},
+            "rating": {"average": rating, "count": count},
+            "category": {"domain": domain, "family": family},
+            "attributes": {},
+            "demo_inventory": {"status": "in_stock", "quantity": 4, "variants": []},
+            "concern_evidence": [],
+            "listing_evidence": [],
+            "listing_quality": {"cautions": []},
+            "why_recommended": [],
+        }
+
+    # 4-star badge parses as min_rating without false-matching ranges or upper bounds.
+    assert rating_requirements("show me 4-star sunscreen")[0] == {"min_rating": Decimal("4")}
+    assert rating_requirements("show me 4.5+ stars moisturizer")[0] == {
+        "min_rating": Decimal("4.5")
+    }
+    assert rating_requirements("between 4 and 5 stars")[0] == {}
+    assert rating_requirements("under 4 stars")[0] == {}
+    for phrase in ("3 to 4-star", "3 - 4-star", "3–4-star", "9.5-star", "up to 4-star"):
+        assert rating_requirements(phrase)[0] == {}
+
+    # Top-rated / best-rated storefront requests rank by rating instead of blocking as unsupported.
+    rows = [
+        row("amazon:B000000001", "Low Cream", 3.9, 50),
+        row("amazon:B000000002", "Best Cream", 4.8, 300),
+    ]
+    state = ShoppingState(storefront_id="beauty")
+    plan = IntentPlan(
+        intent="search",
+        scope="shopping",
+        evidence="show me top rated moisturizers",
+        recommendation_requested=True,
+        changes=[Change(field="query", value="moisturizers", evidence="moisturizers")],
+    )
+    _, res = handle_storefront_turn(
+        state.model_dump(mode="json"),
+        plan,
+        "show me top rated moisturizers",
+        lambda r: {"results": rows, "filters_applied": r.filters.model_dump(mode="json")},
+        handle_turn,
+    )
+    assert res["action"] == "recommend"
+    assert res["products"][0]["product_id"] == "amazon:B000000002"
+    assert "historical customer ratings" in res["reply"]
+
+    # unsupported follow-ups accept "sure"/"go ahead" and exit cleanly on "no"/"never mind".
+    blocked = ShoppingState(
+        storefront_id="beauty",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        pending_kind="unsupported",
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="moisturizer",
+                unsupported=["deliver by friday"],
+                filters=ProductFilters(storefront_id="beauty", domain="beauty", family="skin_care"),
+            )
+        ],
+    )
+    turn_yes = prepare_turn(
+        {"id": "c1", "defaults": {}},
+        blocked.model_copy(deep=True),
+        [],
+        "sure",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    assert turn_yes.plan is not None
+    ns_yes, res_yes = handle_storefront_turn(
+        turn_yes.state.model_dump(mode="json"),
+        turn_yes.plan,
+        turn_yes.message,
+        lambda r: {"results": rows, "filters_applied": r.filters.model_dump(mode="json")},
+        handle_turn,
+    )
+    assert res_yes["action"] == "recommend" and ns_yes.active().unsupported == []
+
+    turn_no = prepare_turn(
+        {"id": "c1", "defaults": {}},
+        blocked.model_copy(deep=True),
+        [],
+        "no thanks",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    ns_no, res_no = handle_storefront_turn(
+        turn_no.state.model_dump(mode="json"),
+        turn_no.plan,
+        turn_no.message,
+        lambda r: {"results": rows, "filters_applied": r.filters.model_dump(mode="json")},
+        handle_turn,
+    )
+    assert res_no["action"] == "clarify" and ns_no.pending_kind == "general"
+    assert ns_no.active().unsupported == []
+
+    # review_count accepts "yes"/"sure" to apply min_rating_count.
+    rev_state = ShoppingState(
+        storefront_id="beauty",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        pending_kind="review_count",
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="moisturizer",
+                unsupported=["at least 100 reviews"],
+                filters=ProductFilters(storefront_id="beauty", domain="beauty", family="skin_care"),
+            )
+        ],
+    )
+    turn_rev = prepare_turn(
+        {"id": "c1", "defaults": {}},
+        rev_state,
+        [],
+        "yes",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    ns_rev, res_rev = handle_storefront_turn(
+        turn_rev.state.model_dump(mode="json"),
+        turn_rev.plan,
+        turn_rev.message,
+        lambda r: {"results": rows, "filters_applied": r.filters.model_dump(mode="json")},
+        handle_turn,
+    )
+    assert res_rev["action"] == "recommend" and ns_rev.active().filters.min_rating_count == 100
+
+    # preference_detail resolves vague need on direct "added fragrance" or "fragrance-free".
+    pref_state = ShoppingState(
+        storefront_id="beauty",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        pending_kind="preference_detail",
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="cleanser",
+                need="gentler",
+                needs=[Concern(value="gentler", evidence="gentler")],
+                filters=ProductFilters(storefront_id="beauty", domain="beauty", family="skin_care"),
+            )
+        ],
+    )
+    turn_pref = prepare_turn(
+        {"id": "c1", "defaults": {}},
+        pref_state,
+        [],
+        "added fragrance",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    ns_pref, res_pref = handle_storefront_turn(
+        turn_pref.state.model_dump(mode="json"),
+        turn_pref.plan,
+        turn_pref.message,
+        lambda r: {"results": rows, "filters_applied": r.filters.model_dump(mode="json")},
+        handle_turn,
+    )
+    assert res_pref["action"] == "recommend"
+    assert ns_pref.active().filters.attributes["fragrance_free"] is True
+    assert ns_pref.active().need == ""
+
+
+def test_natural_guards_advice_pairings_spellings_and_zero_outfit_budget():
+    from app.commerce_dialogue import prepare_dialogue
+    from app.commerce_flow import handle_turn
+    from app.commerce_models import IntentPlan
+    from app.commerce_preparation import prepare_turn
+    from app.commerce_storefront import handle_storefront_turn
+    from app.outfit_selection import parse_combination
+    from app.sales_advice import ADVICE
+    from app.search_models import ProductFilters
+
+    # Curly apostrophes and natural phrasing match ADVICE.
+    for prompt in [
+        "What’s your pick?",
+        "What’s your recommendation?",
+        "Which one is the best?",
+        "Which one is better?",
+        "Help me decide",
+        "Can you pick one for me?",
+    ]:
+        assert ADVICE.fullmatch(prompt.lower().replace("’", "'").strip(" .?!"))
+
+    # Natural cheaper / different_brand / reset phrases pass evidence guards.
+    shown = [
+        {
+            "product_id": "amazon:B000000001",
+            "title": "Blue Shirt",
+            "price": {"amount": "40.00", "currency": "USD", "status": "historical"},
+            "brand": {"value": "Acme", "field": "/brand"},
+            "category": {"domain": "fashion", "family": "apparel"},
+            "attributes": {},
+            "demo_inventory": {"status": "in_stock", "quantity": 4, "variants": []},
+            "concern_evidence": [],
+            "listing_evidence": [],
+            "listing_quality": {"cautions": []},
+            "why_recommended": [],
+        }
+    ]
+    base = ShoppingState(
+        storefront_id="clothing",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="shirts",
+                shown=shown,
+                filters=ProductFilters(
+                    storefront_id="clothing", domain="fashion", family="apparel"
+                ),
+            )
+        ],
+    )
+    for intent, msg in [
+        ("cheaper", "something more affordable"),
+        ("cheaper", "costs less"),
+        ("different_brand", "switch brands"),
+        ("different_brand", "not this brand"),
+        ("reset", "start fresh"),
+        ("reset", "clear all filters"),
+    ]:
+        p = IntentPlan(intent=intent, scope="shopping", evidence=msg, recommendation_requested=True)
+        _, res = handle_storefront_turn(
+            base.model_dump(mode="json"),
+            p,
+            msg,
+            lambda r: {"results": [], "filters_applied": r.filters.model_dump(mode="json")},
+            handle_turn,
+        )
+        assert res["action"] in {"recommend", "reset"}
+
+    # Footwear sneaker reaction does not offer cross-storefront socks; dress pairing strips article.
+    fw = ShoppingState(
+        storefront_id="footwear",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="sneakers",
+                shown=[
+                    {
+                        **shown[0],
+                        "title": "Runner",
+                        "category": {"domain": "fashion", "family": "footwear"},
+                    }
+                ],
+                filters=ProductFilters(
+                    storefront_id="footwear", domain="fashion", family="footwear"
+                ),
+            )
+        ],
+    )
+    _, fw_react, _ = prepare_dialogue(fw, "I like option 1", {"id": "c1", "defaults": {}})
+    assert "socks" not in fw_react["reply"] and "pairing_offer" not in fw.active().sources
+
+    dress = ShoppingState(
+        storefront_id="clothing",
+        active_task_id=1,
+        displayed_task_ids=[1],
+        tasks=[
+            ShoppingTask(
+                id=1,
+                query="dress",
+                shown=[{**shown[0], "title": "Summer Dress"}],
+                filters=ProductFilters(
+                    storefront_id="clothing", domain="fashion", family="apparel"
+                ),
+            )
+        ],
+    )
+    _, dress_react, _ = prepare_dialogue(dress, "I like option 1", {"id": "c2", "defaults": {}})
+    assert "a jacket" in dress_react["reply"]
+    accept = prepare_turn(
+        {"id": "c2", "defaults": {}},
+        dress,
+        [
+            {"role": "user", "content": "I like option 1"},
+            {"role": "assistant", "content": dress_react["reply"]},
+        ],
+        "yes",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    assert accept.plan.changes[0].value == "jacket"
+
+    # Typo fixes survive into literal_brief and planner messages.
+    fw_typo = prepare_turn(
+        {"id": "c3", "defaults": {}},
+        ShoppingState(storefront_id="footwear"),
+        [],
+        "men's sneekers in US 10",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    assert fw_typo.message == "men's sneakers in US 10" and fw_typo.plan is not None
+    beauty_typo = prepare_turn(
+        {"id": "c4", "defaults": {}},
+        ShoppingState(storefront_id="beauty"),
+        [],
+        "suncreen for oily skin under $25",
+        original_message=None,
+        validated_plan=None,
+        service_turn=False,
+        fast_path=True,
+    )
+    assert beauty_typo.message == "sunscreen for oily skin under $25"
+
+    # Zero-dollar outfit budgets are rejected.
+    assert parse_combination("shirt and trousers under $0 total") is None
+    assert parse_combination("shirt and trousers up to $0 total") is None
+    assert parse_combination("shirt and trousers under $150 total") is not None

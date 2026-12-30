@@ -14,8 +14,8 @@ from app.commerce_models import (
     ShoppingState,
 )
 from app.commerce_shared_refinement import scoped_attributes, shared_refinement_plan
-from app.commerce_text import unseen_products_requested
-from app.shopper_language import browse_words, catalog_plan
+from app.commerce_text import normalized, unseen_products_requested
+from app.shopper_language import browse_words, catalog_plan, fix_spellings
 from app.shopping_context import resolve_request
 from app.shopping_requests import Request
 
@@ -72,16 +72,28 @@ def prepare_turn(
         state = ShoppingState(storefront_id=state.storefront_id, turns=state.turns)
         dialogue = []
     if state.storefront_id and not (validated_plan or service_turn):
+        bare_span = re.fullmatch(
+            r"(\d{1,7}(?:\.\d{1,2})?)\s*[-–—]\s*(\d{1,7}(?:\.\d{1,2})?)[?.!]?", message.strip()
+        )
+        if bare_span and state.pending_kind == "budget_conflict":
+            original_message = original_message or message
+            message = f"${bare_span[1]} to ${bare_span[2]}"
         command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
         if not (direct_reply or validated_plan) and fast_path:
             corrected = browse_words(state.storefront_id, message)
-            validated_plan = catalog_plan(
-                state, corrected, verified_brand=verified_brand
-            ) or browse_plan(state, corrected)
+            validated_plan = (
+                catalog_plan(state, corrected, verified_brand=verified_brand)
+                or browse_plan(state, corrected)
+                or literal_brief(state, corrected)
+            )
             if validated_plan and corrected != message:
                 original_message = original_message or message
                 message = corrected
             elif not validated_plan:
+                spelled = fix_spellings(state.storefront_id, message)
+                if spelled != message:
+                    original_message = original_message or message
+                    message = spelled
                 validated_plan = literal_brief(state, message)
         if not direct_reply and scoped_attributes(state, message):
             validated_plan = shared_refinement_plan(state, message)
@@ -111,12 +123,65 @@ def prepare_turn(
         ):
             original_message = message
             message = "Show me " + pairing["value"]
+            goal = re.sub(r"^an?\s+", "", pairing["value"], flags=re.I)
             validated_plan = IntentPlan(
                 intent="new_task",
                 scope="shopping",
                 evidence=message,
                 recommendation_requested=True,
-                changes=[Change(field="query", value=pairing["value"], evidence=pairing["value"])],
+                changes=[Change(field="query", value=goal, evidence=goal)],
+            )
+            resolved = None
+    if state.active() and not (validated_plan or direct_reply or service_turn):
+        short = normalized(message).strip(" .!?")
+        if (
+            state.pending_kind == "unsupported"
+            and re.fullmatch(
+                r"(?:yes(?:[, ]+(?:please|continue|proceed|go ahead|without (?:that|those|it|them)))?"
+                r"|yeah|yep|sure(?: thing)?|okay|ok|go ahead|continue|proceed"
+                r"|(?:proceed|continue) without (?:that|those|it|them)(?: requirements?)?"
+                r"|(?:skip|drop) (?:that|those)(?: requirements?)?"
+                r"|no(?:[, ]+thanks)?|nope|never ?mind|cancel|forget it|don['’]t continue|do not continue)",
+                short,
+            )
+        ) or (
+            state.pending_kind == "review_count"
+            and re.fullmatch(
+                r"(?:yes(?:[, ]+(?:please|use ratings(?: instead)?|go ahead|do that))?"
+                r"|yeah|yep|sure(?: thing)?|okay|ok|go ahead|use ratings(?: instead)?"
+                r"|that works|sounds good|do that"
+                r"|no(?:[, ]+thanks)?|nope|never ?mind|cancel|forget it|skip it)",
+                short,
+            )
+        ):
+            validated_plan = IntentPlan(
+                intent="refine",
+                scope="shopping",
+                evidence=message,
+                recommendation_requested=True,
+            )
+            resolved = None
+        elif state.pending_kind == "preference_detail" and re.fullmatch(
+            r"(?:(?:please )?(?:avoid |no |without )?(?:added )?fragrance|fragrance[ -]free)",
+            short,
+        ):
+            if not re.search(r"fragrance[ -]free", short):
+                original_message = original_message or message
+                message = "fragrance-free"
+            validated_plan = IntentPlan(
+                intent="refine",
+                scope="shopping",
+                evidence=message,
+                recommendation_requested=True,
+                changes=[
+                    Change(
+                        field="attribute.fragrance_free",
+                        value=True,
+                        evidence="fragrance-free"
+                        if not re.search(r"fragrance[ -]free", short)
+                        else message,
+                    )
+                ],
             )
             resolved = None
     accepted = re.fullmatch(

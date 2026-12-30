@@ -245,7 +245,11 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
                 "Which displayed product or price should the cheaper options be compared with?",
                 "reference",
             )
-        if not re.search(r"cheap|less expensive|lower[- ](?:price|cost)", normalized(message)):
+        if not re.search(
+            r"cheap|less expensive|lower[- ](?:price|cost)|more affordable|affordable|"
+            r"cost(?:s)? less|too (?:expensive|pricey|pricy|high|much)|budget[- ]friendly|save money",
+            normalized(message),
+        ):
             raise IntentError("Relative budget change lacks evidence")
         reference_rows = selected if plan.cheaper_than_reference else task.shown
         if plan.intent == "cheaper" and re.search(r"\bthan\b", message, re.I):
@@ -286,7 +290,12 @@ def recommend_or_inspect(state, plan, message, old_pending, search, *, correctio
                 "evidence": message,
             }
     if plan.intent == "different_brand":
-        if not re.search(r"another brand|different brand|other brand", normalized(message)):
+        if not re.search(
+            r"(?:another|different|other|new) brand|"
+            r"(?:not|avoid|skip|exclude) (?:this|that|the same) brand|"
+            r"(?:switch|change) brands?",
+            normalized(message),
+        ):
             raise IntentError("Brand exclusion was not requested")
         brands = {row["brand"]["value"] for row in task.shown if row.get("brand")}
         if not brands:

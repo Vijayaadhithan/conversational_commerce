@@ -21,6 +21,7 @@ from app.commerce_text import (
 )
 from app.listing_constraints import already_applied
 from app.sales_advice import PAIRINGS
+from app.storefronts import FAMILY_STOREFRONT
 
 REQUEST = re.compile(
     r"\b(?:show|find|give|recommend|suggest|search|browse|resume|continue|do you have|looking for|i (?:need|want)|more options|cheaper|instead)\b"
@@ -86,6 +87,13 @@ def product_reaction(state, message, viewed=None):
                     value
                     for term, value in PAIRINGS.items()
                     if re.fullmatch(re.escape(term) + "s?", task.query, re.I)
+                    and (
+                        not state.storefront_id
+                        or all(
+                            FAMILY_STOREFRONT.get(family) == state.storefront_id
+                            for _, _, family, _ in product_mentions(value)
+                        )
+                    )
                 ),
                 None,
             )
@@ -131,11 +139,10 @@ def guided_plan(state, message, *, defaults=None):
             recommendation_requested=True,
             changes=[Change(field="need", value=skin[0], evidence=skin[0])],
         )
-    if state.storefront_id != "clothing":
-        return None
     recipient = recipient_evidence(message)
     if (
-        (state.last_dialogue_act == "audience_question" or state.pending_kind == "recipient")
+        state.storefront_id in {"clothing", "footwear"}
+        and (state.last_dialogue_act == "audience_question" or state.pending_kind == "recipient")
         and state.active()
         and recipient
         and not product_mentions(message)
@@ -150,6 +157,8 @@ def guided_plan(state, message, *, defaults=None):
                 Change(field="attribute.department", value=recipient[1], evidence=recipient[0])
             ],
         )
+    if state.storefront_id != "clothing":
+        return None
     if (
         state.pending_kind == "recipient"
         and state.active()

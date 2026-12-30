@@ -251,10 +251,13 @@ def dialogue_turn(state, act, *, profile=None, command=None, failed=()):
 
 def prepare_dialogue(state, message, record):
     # A bare range could be a budget, garment measurement, size or age.
-    # Ask without writing either endpoint into the current task.
+    # Ask without writing either endpoint into the current task unless a price
+    # range was just requested.
     span = re.fullmatch(
         r"(\d{1,7}(?:\.\d{1,2})?)\s*[-–—]\s*(\d{1,7}(?:\.\d{1,2})?)[?.!]?", message.strip()
     )
+    if span and state.pending_kind == "budget_conflict":
+        span = None
     if len(message) <= 500 and (span or (reply := conversation_answer(state, message))):
         action = "clarify" if span else "answer"
         if span:
@@ -275,6 +278,66 @@ def prepare_dialogue(state, message, record):
         )
     context = record.get("result_context")
     defaults = record.get("defaults", {})
+    if state.browsing_paused:
+        short = normalized(message).strip(" .!?")
+        explicit_resume = bool(
+            re.fullmatch(
+                r"(?:please )?(?:resume|continue|unpause)(?: (?:the )?(?:shopping|browsing|suggestions))?|back to shopping",
+                short,
+            )
+        )
+        if explicit_resume or (
+            state.last_dialogue_act == "paused"
+            and re.fullmatch(
+                r"(?:yes(?:[, ]+please)?|yeah|yep|sure(?: thing)?|okay|ok|resume|continue|go ahead|let['’]s (?:resume|shop))",
+                short,
+            )
+        ):
+            state.browsing_paused = False
+            state.last_dialogue_act = ""
+            state.turns += 1
+            active = state.active()
+            reply = (
+                f"Great — I’ve resumed shopping for {active.query}. What would you like to see or change?"
+                if active and active.query
+                else "Great — I’ve resumed shopping. What would you like to see?"
+            )
+            return (
+                None,
+                {
+                    "action": "answer",
+                    "reply": reply,
+                    "products": [],
+                    "search": None,
+                    "dialogue_act": "resume",
+                },
+                IntentPlan(
+                    intent="answer",
+                    scope="shopping",
+                    evidence=message[:500],
+                    recommendation_requested=False,
+                ),
+            )
+        if state.last_dialogue_act == "paused" and re.fullmatch(
+            r"(?:no(?:[, ]+thanks)?|nope|not yet|keep paused|stay paused)", short
+        ):
+            state.turns += 1
+            return (
+                None,
+                {
+                    "action": "smalltalk",
+                    "reply": "Okay, I’ll keep suggestions paused until you ask.",
+                    "products": [],
+                    "search": None,
+                    "dialogue_act": "paused",
+                },
+                IntentPlan(
+                    intent="smalltalk",
+                    scope="shopping",
+                    evidence=message[:500],
+                    recommendation_requested=False,
+                ),
+            )
     command = profile_command(message) if "defaults" in record else None
     act = "profile" if command else classify(state, message)
     if act:

@@ -64,8 +64,9 @@ question directly. For comparisons cite both products, identify a relevant diffe
 the tradeoff conditionally. If tied say so. Mention price only when relevant, as historical USD.
 Quote numbers exactly. Cite result for a computed price gap. Product cards follow automatically.
 Do not infer comfort or performance from material, drying from washing, or ingredients from scent.
-Do not claim efficacy, allergy safety, stock, delivery, purchases or new preferences. Distinguish
-listing claims from verified outcomes. If evidence is missing say what to check, without guessing.
+Do not claim efficacy, allergy safety, live stock, delivery, purchases or new preferences. Distinguish
+listing claims from verified outcomes. Demo inventory is simulated, not live stock. Ratings are historical
+customer averages and counts, not written-review counts. If evidence is missing say what to check, without guessing.
 No new searches, follow-up questions, links, markdown, raw IDs, or summaries of unrelated filters.
 When a checked comparison is present, preserve its exact associations and uncertainty.
 For each claim cite the product key itself. Include both keys for a comparison plus result for computed amounts.
@@ -147,7 +148,7 @@ def answer_facts(state, commerce, message=""):
         rows = group.get("products", [])[: 2 if group["action"] == "recommend" else 5]
         for index, row in enumerate(rows, 1):
             key = f"p{len(facts) - 1}"
-            facts[key] = {
+            item_facts = {
                 "product_id": row["product_id"],
                 "task_id": group.get("task_id", task.id if task else None),
                 "position": row.get("display_position", index),
@@ -171,6 +172,16 @@ def answer_facts(state, commerce, message=""):
                 "cautions": row.get("listing_quality", {}).get("cautions", []),
                 "status": "historical_listing_claims_not_verified_outcomes",
             }
+            if row.get("brand"):
+                item_facts["brand"] = row["brand"]
+            if row.get("rating"):
+                item_facts["rating"] = row["rating"]
+            if isinstance(inventory := row.get("demo_inventory"), dict):
+                item_facts["demo_inventory"] = {
+                    "status": inventory.get("status"),
+                    "quantity": inventory.get("quantity"),
+                }
+            facts[key] = item_facts
     if commerce["action"] in {"answer", "details", "compare"} and commerce.get("products"):
         facts["result"].pop("highlight_scope")
         if not commerce.get("snapshot_changed") and (
@@ -193,14 +204,47 @@ def answer_facts(state, commerce, message=""):
     return facts
 
 
+_UNSUPPORTED_CERTAINTY = re.compile(
+    r"\bguaranteed\b|\b(?:will|can) cure\b|\bin stock\b|\bsafe for your allerg",
+    re.I,
+)
+# A negative about a different attribute must not authorize a stock or
+# safety claim. Only allow direct negation or an explicit lack of evidence.
+_DISCLAIMER_PREFIX = re.compile(
+    r"\b(?:not|isn['’]?t|aren['’]?t|never|"
+    r"(?:(?:cannot|can['’]?t|doesn['’]?t|does not|do not|don['’]?t|unable to) "
+    r"(?:confirm|verify|say|tell|show|establish)|no (?:evidence|confirmation|proof))"
+    r"(?: (?:that|whether|if))?"
+    r"(?: (?:option #?\d+|it|they|this|these|the (?:item|product|listing)))?"
+    r"(?: (?:is|are|will be))?)\s*$",
+    re.I,
+)
+
+
+def _numeric_tokens(text):
+    compact = re.sub(r"(?<=\d),(?=\d{3}(?:,\d{3})*(?!\d))", "", text)
+    return {Decimal(token) for token in re.findall(r"\d+(?:\.\d+)?", compact)}
+
+
+def _has_unsupported_certainty(text, has_demo_inventory):
+    for match in _UNSUPPORTED_CERTAINTY.finditer(text):
+        phrase = match.group().casefold()
+        if _DISCLAIMER_PREFIX.search(text[: match.start()]):
+            continue
+        if (
+            phrase == "in stock"
+            and has_demo_inventory
+            and re.match(r"\s+(?:in (?:the )?)?demo\b", text[match.end() :], re.I)
+        ):
+            continue
+        return True
+    return False
+
+
 def validate_answer(answer, facts, action):
     text = " ".join(item.text.strip() for item in answer.sentences)
     if not text.strip() or re.search(r"https?://|www\.|amazon:|[<>\x00-\x08]", text, re.I):
         raise ValueError("Invalid answer text")
-    if re.search(
-        r"\bguaranteed\b|\b(?:will|can) cure\b|\bin stock\b|\bsafe for your allerg", text, re.I
-    ):
-        raise ValueError("Unsupported certainty about outcomes or availability")
     if action == "clarify" and text.count("?") != 1:
         raise ValueError("Clarification must keep one question")
     for item in answer.sentences:
@@ -210,6 +254,15 @@ def validate_answer(answer, facts, action):
             key not in facts for key in item.evidence_ids
         ):
             raise ValueError("Unknown answer evidence")
+        products = [facts[key] for key in item.evidence_ids if "product_id" in facts[key]]
+        has_demo = bool(products) and all(
+            (stock := product.get("demo_inventory") or {}).get("status")
+            in {"in_stock", "low_stock"}
+            and (stock.get("quantity") or 0) > 0
+            for product in products
+        )
+        if _has_unsupported_certainty(item.text, has_demo):
+            raise ValueError("Unsupported certainty about outcomes or availability")
         if action in {"answer", "details", "compare"}:
             cited = {str(facts[key].get("position")) for key in item.evidence_ids}
             for match in re.finditer(
@@ -217,10 +270,17 @@ def validate_answer(answer, facts, action):
             ):
                 if any(position and position not in cited for position in match.groups()):
                     raise ValueError("Uncited product position")
-        evidence = json.dumps([facts[key] for key in item.evidence_ids], ensure_ascii=False)
+        # Zero-padded catalog IDs do not substantiate prices or rating counts.
+        evidence = json.dumps(
+            [
+                {k: v for k, v in facts[key].items() if k != "product_id"}
+                for key in item.evidence_ids
+            ],
+            ensure_ascii=False,
+        )
         # Semantic attribution is separately reviewed; new numeric tokens are rejected in code.
-        numbers = set(re.findall(r"\d+(?:\.\d+)?", evidence))
-        if not set(re.findall(r"\d+(?:\.\d+)?", item.text)) <= numbers:
+        numbers = _numeric_tokens(evidence)
+        if not _numeric_tokens(item.text) <= numbers:
             raise ValueError("Unsupported answer number")
     return text
 

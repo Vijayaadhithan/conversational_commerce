@@ -4,6 +4,7 @@ import re
 
 from app.commerce_feedback import focus_products, rejected_ids
 from app.commerce_models import shopping_state_for
+from app.commerce_text import normalized
 from app.portal_shop import price_in_usd
 from app.portal_shop_chat import store_reply
 from app.sales_decision import listing_rating
@@ -11,7 +12,16 @@ from app.sales_results import displayed_products, latest_saved
 from app.sales_selection import eligible_for_advice
 
 ADVICE = re.compile(
-    r"(?:(?:so|ok|okay|please|honestly)[, ]+)*(?:(?:which|what)(?: one| option| product)? (?:should i (?:buy|choose|get|go (?:with|for)|pick)|would you (?:choose|buy|pick|wear|go (?:with|for)|recommend)|do you (?:prefer|recommend)|is (?:your pick|best))|what(?:'s| is) your (?:pick|recommendation)|(?:help me |you )?(?:pick|choose)(?: one)?)(?: for me| if you were me| from these| out of these)?"
+    r"(?:(?:so|ok|okay|please|honestly)[, ]+)*"
+    r"(?:(?:which|what)(?: one| option| product)? "
+    r"(?:should i (?:buy|choose|get|go (?:with|for)|pick)"
+    r"|would you (?:choose|buy|pick|wear|go (?:with|for)|recommend)"
+    r"|do you (?:prefer|recommend)"
+    r"|is (?:your pick|(?:the )?best|better))"
+    r"|what(?:['’]s| is) (?:your (?:pick|recommendation)|the best(?: one| option)?)"
+    r"|(?:(?:can|could) you |help me |you )?(?:pick|choose)(?: one)?"
+    r"|help me decide|(?:can|could) you recommend one)"
+    r"(?: for me| if you were me| from these| out of these)?"
 )
 PAIRINGS = {
     "shirt": "trousers",
@@ -109,7 +119,7 @@ def pick(task, rows, preferences):
 
 
 def advice_turn(store, record, body, identity):
-    text = body.message.strip(" .?!").lower()
+    text = normalized(body.message).replace("’", "'").strip(" .?!")
     if not ADVICE.fullmatch(text):
         return None
     state = shopping_state_for(record)

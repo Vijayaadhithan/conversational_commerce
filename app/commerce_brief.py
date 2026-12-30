@@ -146,7 +146,7 @@ def browse_plan(state, message):
     active = state.active()
     text = normalized(message).strip(" .!?")
     if not text or re.search(
-        r"\b(?:don['’]?t|do not|never)\s+(?:show|remove|ignore|drop|clear|forget)\b", text
+        r"\b(?:don['’]?t|do not|never)\s+(?:show|remove|ignore|drop|clear|delete|forget)\b", text
     ):
         return None
     changes = []
@@ -173,6 +173,37 @@ def browse_plan(state, message):
         if (not bounds and not zero_ceiling) or (span and len(bounds) != 2):
             return None
         text = text.replace(price[0], " ", 1)
+    if (
+        active
+        and active.query
+        and not state.browsing_paused
+        and not (clear or span or ceiling)
+        and (
+            drop := re.fullmatch(
+                r"(?:please )?(?:(?:remove|clear|drop|delete) (?:the |my )?"
+                r"(?P<field>colou?r|size|material|fabric|brand|(?:minimum )?rating)(?: filter)?|"
+                r"any (?P<any_field>colou?r|size|material|fabric|brand)(?: is (?:fine|ok|okay))?)",
+                text,
+            )
+        )
+    ):
+        label = (drop["field"] or drop["any_field"]).removeprefix("minimum ")
+        field = {
+            "color": "attribute.color",
+            "colour": "attribute.color",
+            "size": "attribute.size",
+            "material": "attribute.material",
+            "fabric": "attribute.material",
+            "brand": "brand",
+            "rating": "min_rating",
+        }[label]
+        return IntentPlan(
+            intent="refine",
+            scope="shopping",
+            evidence=message,
+            recommendation_requested=True,
+            changes=[Change(field=field, value=None, evidence=message)],
+        )
     if (
         active
         and active.query

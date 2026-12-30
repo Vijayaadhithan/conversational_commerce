@@ -7,7 +7,6 @@ from app.commerce_browsing import reconcile_concerns
 from app.commerce_concerns import SKIN_CONCERN, SKIN_PROFILE, vague_preference
 from app.commerce_discovery import question, wants_recommendations
 from app.commerce_errors import PreferenceConflict
-from app.commerce_goals import TOP_RATED_CLOTHING
 from app.commerce_models import Change
 from app.commerce_preferences import apply_changes
 from app.commerce_ratings import rating_requirements
@@ -115,7 +114,6 @@ def update_task(state, plan, message, old_pending):
         proposed.sources.pop("bundle_contents", None)
     if (
         old_pending == "preference_detail"
-        and re.search(r"\b(?:i mean|by that i mean)\b", message, re.I)
         and proposed.filters.attributes.get("fragrance_free") is True
         and re.search(r"\bfragrance[ -]free\b", message, re.I)
         and not negated("fragrance free", message)
@@ -164,6 +162,37 @@ def update_task(state, plan, message, old_pending):
             (needed for text in task.unsupported if (needed := rating_requirements(text)[2])),
             None,
         )
+        if reviews and old_pending == "review_count":
+            short = normalized(message).strip(" .!?")
+            if re.fullmatch(
+                r"(?:yes(?:[, ]+(?:please|use ratings(?: instead)?|go ahead|do that))?"
+                r"|yeah|yep|sure(?: thing)?|okay|ok|go ahead|use ratings(?: instead)?"
+                r"|that works|sounds good|do that)",
+                short,
+            ):
+                count = int(reviews["count"])
+                task.filters.min_rating_count = count
+                task.sources["min_rating_count"] = {
+                    "value": str(count),
+                    "evidence": message,
+                    "source": "explicit_answer_to_review_count_question",
+                }
+                task.unsupported = [
+                    text for text in task.unsupported if not rating_requirements(text)[2]
+                ]
+                reviews = None
+            elif re.fullmatch(
+                r"(?:no(?:[, ]+thanks)?|nope|never ?mind|cancel|forget it|skip it)",
+                short,
+            ):
+                task.unsupported = [
+                    text for text in task.unsupported if not rating_requirements(text)[2]
+                ]
+                return state, question(
+                    state,
+                    "Okay, I won’t filter by review count. What would you like to look for or change instead?",
+                    "general",
+                )
     if reviews:
         if reviews[0] not in task.unsupported:
             task.unsupported.append(reviews[0])
@@ -187,25 +216,45 @@ def update_task(state, plan, message, old_pending):
         if (
             match
             and not (
-                state.storefront_id == "clothing"
-                and message == TOP_RATED_CLOTHING
-                and match[0].casefold() == "top-rated"
+                state.storefront_id
+                and re.fullmatch(r"(?:top|highest|best)[ -]rated", match[0], re.I)
+                and not negated(match[0], message)
             )
             and not (match[0].casefold() == "in stock" and task.filters.demo_in_stock)
             and not any(evidence_ok(match[0], evidence) for evidence in rating_evidence)
             and not any(evidence_ok(match[0], saved) for saved in task.unsupported)
         ):
             task.unsupported.append(match.group())
-    if old_pending == "unsupported" and re.fullmatch(
-        r"yes(?: please)?|okay|ok|proceed without (?:that|those)(?: requirements)?",
-        normalized(message).rstrip(".!"),
-    ):
-        task.sources["unsupported"] = {
-            "value": [],
-            "evidence": message,
-            "source": "explicit_answer_to_removal_question",
-        }
-        task.unsupported = []
+    if old_pending == "unsupported":
+        short = normalized(message).strip(" .!?")
+        if re.fullmatch(
+            r"(?:yes(?:[, ]+(?:please|continue|proceed|go ahead|without (?:that|those|it|them)))?"
+            r"|yeah|yep|sure(?: thing)?|okay|ok|go ahead|continue|proceed"
+            r"|(?:proceed|continue) without (?:that|those|it|them)(?: requirements?)?"
+            r"|(?:skip|drop) (?:that|those)(?: requirements?)?)",
+            short,
+        ):
+            task.sources["unsupported"] = {
+                "value": [],
+                "evidence": message,
+                "source": "explicit_answer_to_removal_question",
+            }
+            task.unsupported = []
+        elif re.fullmatch(
+            r"(?:no(?:[, ]+thanks)?|nope|never ?mind|cancel|forget it|don['’]t continue|do not continue)",
+            short,
+        ):
+            task.sources["unsupported"] = {
+                "value": [],
+                "evidence": message,
+                "source": "declined_unsupported_requirement",
+            }
+            task.unsupported = []
+            return state, question(
+                state,
+                "Okay, I won’t search without that requirement. What would you like to look for or change instead?",
+                "general",
+            )
     if task.unsupported:
         quoted = ", ".join(task.unsupported)
         return state, question(

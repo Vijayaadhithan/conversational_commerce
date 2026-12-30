@@ -158,6 +158,7 @@ def recipient_plan(state, message):
         or task.filters.family not in {"footwear", "apparel"}
         or (
             state.pending_kind != "recipient"
+            and state.last_dialogue_act != "audience_question"
             and (not task.shown or task.recipient or task.filters.attributes.get("department"))
         )
         or len(state.displayed_task_ids) > 1

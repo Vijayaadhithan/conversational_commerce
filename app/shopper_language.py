@@ -53,10 +53,17 @@ def spf_product(message):
     return None
 
 
+def fix_spellings(section, message):
+    """Apply narrow storefront typo fixes while preserving surrounding phrasing."""
+    aliases = SPELLINGS.get(section, {})
+    if not aliases:
+        return message
+    return re.sub(r"\b\w+\b", lambda m: aliases.get(m[0].casefold(), m[0]), message)
+
+
 def browse_words(section, message):
     """Normalize only for recognized browse commands. Keep the user message for history."""
-    aliases = SPELLINGS.get(section, {})
-    text = re.sub(r"\b\w+\b", lambda m: aliases.get(m[0].casefold(), m[0]), message)
+    text = fix_spellings(section, message)
     if match := re.fullmatch(
         r"\s*what (.+?) (?:do (?:you|u)|you|u) (?:have|carry|sell)[ ?!.]*", text, re.I
     ):

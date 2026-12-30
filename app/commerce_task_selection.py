@@ -98,7 +98,8 @@ def normalize_plan(state, plan, message):
             change.field, change.value = "need", literal
     preserve_unextracted_concerns(state, plan, message)
     if plan.intent == "reset" and not re.search(
-        r"start over|reset|forget|new search", normalized(message)
+        r"start over|start fresh|reset|forget|new search|clear (?:all )?(?:filters|preferences|my search|search)",
+        normalized(message),
     ):
         existing = state.active()
         repeated = existing and any(evidence_ok(item.value, message) for item in existing.needs)
@@ -199,7 +200,9 @@ def select_task(state, plan, message):
     if plan.intent == "reset":
         reset = direct_plan(message)
         explicit = re.search(
-            r"start over|reset all|forget everything|forget (?:all )?my preferences|new search",
+            r"start over|start fresh|reset (?:all|(?:my )?search)|forget everything|"
+            r"forget (?:all )?my preferences|new search|"
+            r"clear (?:all )?(?:filters|preferences|my search|search)",
             normalized(message),
         )
         if (not (reset and reset.intent == "reset") and not explicit) or re.search(

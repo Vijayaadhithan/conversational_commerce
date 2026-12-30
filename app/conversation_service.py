@@ -18,6 +18,7 @@ from app.commerce_store_help import (
     store_question,
 )
 from app.commerce_storefront import TurnHandler
+from app.commerce_text import normalized
 from app.config import Settings
 from app.demo_orders import demo_turn
 from app.inference_usage import aggregate_usage
@@ -145,7 +146,7 @@ class ConversationService:
                         )
                     if guided is not None:
                         return guided
-                    if ADVICE.fullmatch(body.message.strip(" .?!").lower()):
+                    if ADVICE.fullmatch(normalized(body.message).replace("’", "'").strip(" .?!")):
                         advice = await self.state.db_call(
                             advice_turn, self.state.store, record, body, identity
                         )

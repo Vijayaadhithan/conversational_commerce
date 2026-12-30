@@ -15,7 +15,7 @@ from app.commerce_cards import fragrance_reply as fragrance_reply
 from app.commerce_cards import single_product_evaluation as single_product_evaluation
 from app.commerce_concerns import SKIN_PROFILE
 from app.commerce_goals import OFFICE_USE, TOP_RATED_CLOTHING
-from app.commerce_text import budget_overrides
+from app.commerce_text import budget_overrides, negated
 from app.demo_inventory import available
 from app.portal_shop import price_in_usd
 from app.search_normalization import display_goal
@@ -136,8 +136,15 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         and re.search(r"\bfloral\b", message, re.I)
     ):
         opening = f"I kept the floral filter on {goal}. I found {count} matching {'option' if count == 1 else 'options'}."
+    top_match = re.search(r"\b(?:top|highest|best)[ -]rated\b", message, re.I)
+    top_rated = bool(
+        cards_in_ui
+        and (message == TOP_RATED_CLOTHING or (top_match and not negated(top_match[0], message)))
+    )
     if message == TOP_RATED_CLOTHING:
         opening = "I picked the highest customer ratings among the clothing matches I found, using review counts to break ties."
+    elif top_rated:
+        opening = f"I ranked the matching {goal} by highest historical customer ratings, using rating counts to break ties."
     if snow_match:
         more = "more " if plan.intent == "more" else ""
         options = "option" if count == 1 else "options"
@@ -258,7 +265,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
             and min(priced)[0] != max(priced)[0]
             and available(products[min(priced)[1] - 1])
             and (new_price or plan.intent == "search")
-            and message != TOP_RATED_CLOTHING
+            and not top_rated
         ):
             amount, position = min(priced)
             opening += f" For the lowest price here, I'd pick option {position} at ${amount:.2f}."
@@ -270,6 +277,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
         and plan.intent in {"search", "refine", "new_task", "more", "cheaper"}
         and re.fullmatch(r"shirts?|shorts", task.query, re.I)
         and (not task.need or office)
+        and not top_rated
         and not (
             task.filters.min_rating
             or task.filters.min_rating_count
@@ -285,6 +293,7 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     if (
         cards_in_ui
         and re.fullmatch(r"dress(?:es)?", task.query, re.I)
+        and not top_rated
         and not (
             task.need
             or task.filters.audience
