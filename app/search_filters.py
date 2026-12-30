@@ -126,11 +126,15 @@ def filter_sql(filters):
     if filters.spf is not None:
         # Numeric token boundaries reject e.g. SPF 150, 15.5 and 15+.
         # A multi-strength pack does not qualify for a single exact strength.
+        # The number after a separator may be a package size ("15-1.5 oz").
+        # A second labelled strength is always checked independently.
+        package = r"(?:[.][0-9]+)?[[:space:]]*(?:fl|oz|ounces?|ml|g|grams?|packs?|count|ct)\M"
         clauses.extend(["p.title ~* %s", "p.title !~* %s"])
         values.extend(
             [
                 rf"\mspf[ -]*{filters.spf}\M(?![+]|[.][0-9])",
-                rf"\mspf[ -]*(?!{filters.spf}\M)[0-9]|\mspf[ -]*[0-9]+[ ]*(and|or|/|&|-)[ ]*(spf[ -]*)?[0-9]+\M",
+                rf"\mspf[ -]*(?!{filters.spf}\M(?![+]|[.][0-9]))[0-9]"
+                rf"|\mspf[ -]*[0-9]+[ ]*(?:and|or|to|/|&|[-–—])[ ]*[0-9]+\M(?!{package})",
             ]
         )
     for field, op in (("min_price", ">="), ("max_price", "<=")):

@@ -7,6 +7,7 @@ from support.search import FakeEmbedder
 from app.catalog import connect_database, import_catalog, validated_source
 from app.product_search import (
     ProductFilters,
+    ProductSearch,
     ProductSearchRequest,
     search_catalog,
 )
@@ -25,6 +26,9 @@ def test_brand_exclusions_are_sql_constraints_and_unknown_brands_do_not_match(
     pg.commit()
     with connect_database(scratch_database, autocommit=True) as db:
         build_index(db, FakeEmbedder(), lambda *args, **kwargs: None)
+    search = ProductSearch(database_url=scratch_database)
+    assert search.has_skincare_brand("aCmE")
+    assert not search.has_skincare_brand("hydrating")
     request = ProductSearchRequest(query="moisturizer", filters={"exclude_brands": ["aCmE"]})
     result = search_catalog(pg, request, FakeEmbedder())
     assert result["eligible_products"] == 1
@@ -457,10 +461,24 @@ def test_spf_strength_matches_only_a_single_labelled_value(pg):
     from app.search_filters import filter_sql
 
     clause, values = filter_sql(ProductFilters(spf=15))
-    titles = [
+    allowed = [
         "SPF 15",
         "spf-15 spray",
         "SPF15",
+        "SPF 15-1.5 Oz",
+        "SPF 15-30 ml, 22 Beige Rose",
+        "SPF 15 / 5 fl. oz.",
+        "SPF 15 - 45 g",
+        "SPF 15-2 pack",
+        "SPF 15 / 2 count",
+        "SPF 15-2 ct",
+        "SPF 15-30ml",
+    ]
+    titles = allowed + [
+        "SPF 15 and SPF 15+",
+        "SPF 15 and SPF 30 ml",
+        "SPF 15-30",
+        "SPF 15 to 30",
         "SPF 150",
         "SPF 15.5",
         "SPF 15+",
@@ -473,4 +491,4 @@ def test_spf_strength_matches_only_a_single_labelled_value(pg):
     rows = pg.execute(
         "SELECT title FROM unnest(%s::text[]) AS p(title) WHERE true " + clause, [titles, *values]
     )
-    assert [row[0] for row in rows] == titles[:3]
+    assert [row[0] for row in rows] == allowed

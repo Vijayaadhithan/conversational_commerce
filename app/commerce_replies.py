@@ -54,6 +54,15 @@ def _apparel_summary(task, count, intent, office):
     return f"I found {count} {more}{label}."
 
 
+def listing_label(goal, filters):
+    parts = []
+    if filters.brand and filters.brand.casefold() not in goal.casefold():
+        parts.append(filters.brand)
+    if filters.spf and not re.search(rf"\bspf[ -]*{filters.spf}\b", goal, re.I):
+        parts.append(f"SPF {filters.spf}")
+    return " ".join([*parts, goal])
+
+
 def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="", highlight=None):
     """Useful grounded wording remains available even when model writing fails."""
     count = len(products)
@@ -79,6 +88,11 @@ def recommendation_reply(task, products, plan, *, cards_in_ui=False, message="",
     )
     opening = f"Here {'is' if count == 1 else 'are'} {count} {'option' if count == 1 else 'options'} {subject}"
     opening += "."
+    if cards_in_ui and task.filters.spf and plan.intent in {"search", "new_task", "refine"}:
+        label = listing_label(goal, task.filters)
+        opening = f"I found {count} matching {label} {'listing' if count == 1 else 'listings'}."
+        if task.need:
+            opening += " I can’t confirm suitability from the SPF alone."
     if cards_in_ui and plan.intent == "similar":
         opening = f"I found {count} other {'option' if count == 1 else 'options'} similar to the item you picked."
     if cards_in_ui and plan.intent not in {"more", "similar"}:

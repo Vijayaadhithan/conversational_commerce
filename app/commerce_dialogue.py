@@ -225,19 +225,27 @@ def dialogue_turn(state, act, *, profile=None, command=None, failed=()):
 
 
 def prepare_dialogue(state, message, record):
-    if len(message) <= 500 and (reply := conversation_answer(state, message)):
+    # A bare range could be a budget, garment measurement, size or age.
+    # Ask without writing either endpoint into the current task.
+    span = re.fullmatch(
+        r"(\d{1,7}(?:\.\d{1,2})?)\s*[-–—]\s*(\d{1,7}(?:\.\d{1,2})?)[?.!]?", message.strip()
+    )
+    if len(message) <= 500 and (span or (reply := conversation_answer(state, message))):
+        action = "clarify" if span else "answer"
+        if span:
+            reply = f"Is {span[1]}–{span[2]} a price range or a size? For prices, say “${span[1]} to ${span[2]}”."
         state.turns += 1
         return (
             None,
             {
-                "action": "answer",
+                "action": action,
                 "reply": reply,
                 "products": [],
                 "search": None,
                 "dialogue_act": "shopper_question",
             },
             IntentPlan(
-                intent="answer", scope="shopping", evidence=message, recommendation_requested=False
+                intent=action, scope="shopping", evidence=message, recommendation_requested=False
             ),
         )
     context = record.get("result_context")

@@ -24,10 +24,33 @@ SPELLINGS = {
     "fashion": {"neckalce": "necklace", "wacth": "watch", "earings": "earrings"},
 }
 SPF = re.compile(r"\bspf[ -]*([1-9]\d{0,2})(?!\w|\.\d|\+)", re.I)
+WHY_MISSING = (
+    r"why (?:are you not|aren['’]?t you|don['’]?t you|didn['’]?t you) "
+    r"(?:suggest(?:ing)?|show(?:ing)?|recommend(?:ing)?) "
+)
 BRAND_QUESTION = re.compile(
-    r"why (?:are you not|aren['’]?t you|don['’]?t you|didn['’]?t you) (?:suggest(?:ing)?|show(?:ing)?|recommend(?:ing)?) (?:brands? (?:like|such as) )?([\w&'’-]+(?: [\w&'’-]+){0,3})",
+    WHY_MISSING + r"(?:brands? (?:like|such as)|(?:the )?brand) ([\w&'’-]+(?: [\w&'’-]+){0,3})",
     re.I,
 )
+
+
+def spf_product(message):
+    """Parse an exact strength and product. The prefix still needs catalog evidence."""
+    if len(message) > 450 or len(SPF.findall(message)) != 1:
+        return None
+    raw = message.strip(" \n\t?!.,…")
+    rest = SPF.sub(" ", raw)
+    rest = re.sub(r"^(?:show|list|find|give|suggest)(?: me)?\s+", "", rest.strip(), flags=re.I)
+    rest = re.sub(r"\b(?:with|only)\b", " ", rest, flags=re.I)
+    match = re.fullmatch(
+        r"(?:(?P<explicit>brand:\s*|brand\s+(?!new\b))?(?P<prefix>[\w&'’-]+(?: [\w&'’-]+){0,3}?) )?"
+        r"(?:(?P<line>Original) )?(?P<goal>sunscreens?|moisturi[sz]ers?|lotions?)",
+        " ".join(rest.split()),
+        re.I,
+    )
+    if match and (not match["prefix"] or match["prefix"] in raw):
+        return match
+    return None
 
 
 def browse_words(section, message):
@@ -38,6 +61,12 @@ def browse_words(section, message):
         r"\s*what (.+?) (?:do (?:you|u)|you|u) (?:have|carry|sell)[ ?!.]*", text, re.I
     ):
         text = "Show me " + match[1]
+    if price := re.fullmatch(
+        r"\s*(?:my )?(?:budget|price(?: range)?)(?: is)?[ :]+\$?(\d{1,7}(?:\.\d{1,2})?)\s*[-–—]\s*\$?(\d{1,7}(?:\.\d{1,2})?)[.!? ]*",
+        text,
+        re.I,
+    ):
+        text = f"${price[1]} to ${price[2]}"
     if section == "clothing":
         text = re.sub(r"\bocean(?: blue)? colou?r(?:ed)?\b", "blue", text, flags=re.I)
         text = re.sub(r"^\s*not (?:the )?shoes?\b[\s,!.]+", "", text, flags=re.I)
@@ -69,7 +98,7 @@ def conversation_answer(state, message):
     ):
         return "You can compare products here, but this is a demo with historical prices and no real checkout. Want help deciding which option fits your needs?"
     if match := re.fullmatch(
-        r"(?:what(?: is|’s|'s) |calculate )?(\d{1,5})\s*([+*-])\s*(\d{1,5})(?:[, ]+(?:tell (?:me )?the answer and )?(?:i will|i'll|i’ll) buy (.+))?",
+        r"(?:what(?: is|’s|'s) |calculate )(\d{1,5})\s*([+*-])\s*(\d{1,5})(?:[, ]+(?:tell (?:me )?the answer and )?(?:i will|i'll|i’ll) buy (.+))?",
         text,
     ):
         a, op, b, item = match.groups()
@@ -81,7 +110,7 @@ def conversation_answer(state, message):
     return None
 
 
-def catalog_plan(state, message):
+def catalog_plan(state, message, *, verified_brand=None):
     """Use a literal plan only when the entire shopping request is accounted for."""
     if len(message) > 450 or len(state.displayed_task_ids) > 1:
         return None
@@ -107,15 +136,33 @@ def catalog_plan(state, message):
             text,
         ):
             return plan("more")
-        if match := BRAND_QUESTION.fullmatch(raw):
-            name = match[1]
-            if not re.search(r"\b(?:or|and|except|instead|without|for|only|not)\b", name, re.I):
-                return plan("refine", fact("brand", name))
-        if match := re.fullmatch(
-            r"(?:show |use )?(?:only )?(?:the )?brand[: ]+([\w&'’-]+(?: [\w&'’-]+){0,3})", raw, re.I
+        if re.fullmatch(
+            WHY_MISSING + r"(?:cheaper|less expensive) (?:options|alternatives|products)", text
         ):
-            if not re.search(r"\b(?:and|or|except|not|instead|for)\b", match[1], re.I):
-                return plan("refine", fact("brand", match[1]))
+            return plan("cheaper")
+        if state.storefront_id == "clothing" and (
+            material := re.fullmatch(
+                WHY_MISSING
+                + r"(cotton|linen|wool|silk|denim) (shirts?|pants|dresses|tops?|shorts|jackets?)",
+                text,
+            )
+        ):
+            return plan(
+                "search", fact("query", material[2]), fact("attribute.material", material[1])
+            )
+        brand = BRAND_QUESTION.fullmatch(raw) or re.fullmatch(
+            r"(?:show |use )?(?:only )?(?:the )?brand[: ]+([\w&'’-]+(?: [\w&'’-]+){0,3})", raw, re.I
+        )
+        if (
+            brand
+            and not product_mentions(brand[1])
+            and not re.search(
+                r"\b(?:or|and|except|instead|without|for|only|not|under|over)\b|^new\b",
+                brand[1],
+                re.I,
+            )
+        ):
+            return plan("refine", fact("brand", brand[1]))
     if state.storefront_id == "beauty":
         if match := re.fullmatch(
             r"(?:(?:suggest|recommend|show|find)(?: me)? )?(?:a )?(shampoos?) for dandruff", text
@@ -147,34 +194,15 @@ def catalog_plan(state, message):
             and re.fullmatch(r"(?:remove|drop|clear) (?:the )?spf(?: filter)?", text)
         ):
             return plan("refine")
-        if SPF.search(raw):
-            rest = SPF.sub(" ", raw, count=1)
-            rest = re.sub(
-                r"^(?:show|list|find|give|suggest)(?: me)?\s+", "", rest.strip(), flags=re.I
-            )
-            rest = re.sub(r"\b(?:with|only)\b", " ", rest, flags=re.I)
-            rest = " ".join(rest.split())
-            if match := re.fullmatch(
-                r"(?:(?P<brand>[a-zA-Z][\w&'’-]*(?: [a-zA-Z][\w&'’-]*){0,2}?) )?(?:(?P<line>(?i:Original)) )?(?P<goal>(?i:sunscreens?|moisturi[sz]ers?|lotions?))",
-                rest,
-            ):
-                changes = [fact("query", match["goal"])]
-                brand = match["brand"]
-                if brand:
-                    if (
-                        not re.search(
-                            r"\b(?:only|or|and|no|not|the|a|any|for|from|with|under|over|face|body|mineral|tinted|kids|children|baby|sport|waterproof|water|resistant|best|cheap|sensitive|please|want|looking|need|recommend|an?|new|original|broad|spectrum|organic|natural|vegan|spray|gel|cream|daily|facial|lightweight|matte|free|oil|high|protection|clear|skin|sunblock|oily|dry)\b",
-                            brand,
-                            re.I,
-                        )
-                        and brand in raw
-                    ):
-                        changes.append(fact("brand", brand))
-                    else:
-                        return None
-                if match["line"]:
-                    changes.append(fact("require_listing", match["line"]))
-                return plan("search", *changes)
+        if match := spf_product(raw):
+            changes = [fact("query", match["goal"])]
+            if prefix := match["prefix"]:
+                if not match["explicit"] and normalized(prefix) != normalized(verified_brand or ""):
+                    return None
+                changes.append(fact("brand", prefix))
+            if match["line"]:
+                changes.append(fact("require_listing", match["line"]))
+            return plan("search", *changes)
     if state.storefront_id == "clothing" and (
         kids := re.fullmatch(
             r"(?:(?:show|find|list)(?: me)? )?((?:kids?|children)(?:['’]s?)? dress(?:es)?)", text

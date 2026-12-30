@@ -36,6 +36,7 @@ from app.commerce_summary import add_summary
 from app.config import Settings
 from app.inference_usage import aggregate_usage
 from app.search_models import MAX_EXCLUDED_PRODUCTS
+from app.shopper_language import browse_words, spf_product
 from app.shopping_context import grounded_request, reconcile_plan
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,20 @@ class CommerceTurnService:
             dialogue = await self.state.db_call(self.state.store.shopping_dialogue, key, True)
         clean_concerns(state)
         previous_state = state
+        verified_brand = None
+        if (
+            state.storefront_id == "beauty"
+            and self.settings.commerce_fast_path
+            and not (validated_plan or policy_reply or prepare_commit)
+            and (product := spf_product(browse_words("beauty", message)))
+            and (prefix := product["prefix"])
+            and not product["explicit"]
+        ):
+            try:
+                if await asyncio.to_thread(self.state.product_search.has_skincare_brand, prefix):
+                    verified_brand = prefix
+            except psycopg.Error:
+                logger.warning("Brand lookup unavailable, deferring SPF request to planner")
         turn = prepare_turn(
             record,
             state,
@@ -80,6 +95,7 @@ class CommerceTurnService:
             validated_plan=validated_plan,
             service_turn=bool(policy_reply or prepare_commit),
             fast_path=self.settings.commerce_fast_path,
+            verified_brand=verified_brand,
         )
         state, dialogue, message = turn.state, turn.dialogue, turn.message
         original_message, validated_plan = turn.original_message, turn.plan

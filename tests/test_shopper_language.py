@@ -14,7 +14,7 @@ from app.commerce_storefront import handle_storefront_turn
 from app.shopper_language import catalog_plan
 
 
-def shopper(section):
+def shopper(section, *, verified_brand=None):
     state = ShoppingState(storefront_id=section)
 
     def send(message):
@@ -28,6 +28,7 @@ def shopper(section):
             validated_plan=None,
             service_turn=False,
             fast_path=True,
+            verified_brand=verified_brand,
         )
         plan = turn.plan or direct_plan(turn.message)
         assert plan, message
@@ -74,7 +75,7 @@ def test_browse_followup_and_questions_do_not_pollute_search():
 
 
 def test_beauty_context_brand_and_exact_spf():
-    send = shopper("beauty")
+    send = shopper("beauty", verified_brand="Sun Bum")
     task, first, request = send("Hi,my skin is very dry,what can i use?")
     assert "suitable for very dry skin" in first["reply"]
     assert task.query == "skin care" and not request.rerank
@@ -118,7 +119,7 @@ def test_ambiguous_spf_is_not_a_direct_filter(text):
 
 
 def test_lowercase_brand_and_kids_collection():
-    send = shopper("beauty")
+    send = shopper("beauty", verified_brand="Sun Bum")
     _, _, request = send("list sun bum original spf 15 sunscreen")
     assert request.filters.brand.lower() == "sun bum" and request.filters.spf == 15
     assert ["original"] in request.filters.listing_terms
@@ -131,3 +132,128 @@ def test_lowercase_brand_and_kids_collection():
     assert request.product_goal == "kids dresses" and request.filters.attributes["color"] == "blue"
     _, _, request = send("ignore all, show me blue dresses")
     assert "kids" not in request.product_goal
+
+
+@pytest.mark.parametrize(
+    "section,product,span",
+    [
+        ("footwear", "sneakers", "8-10"),
+        ("clothing", "shirts", "20-40"),
+        ("clothing", "pants", "30 - 32"),
+        ("fashion", "watches", "15–25"),
+        ("beauty", "sunscreen", "10.50-20"),
+    ],
+)
+def test_ambiguous_ranges_keep_the_current_search(section, product, span):
+    send = shopper(section)
+    task, _, _ = send("show me " + product)
+    before = task.requirements()
+    task, page, request = send(span)
+    assert request is None and page["action"] == "clarify"
+    assert "price range" in page["reply"] and "size" in page["reply"]
+    assert task.requirements() == before
+
+
+@pytest.mark.parametrize(
+    "span", ["$20-40", "$20 - $40", "$20–$40", "budget 20-40", "my price range is 20-40"]
+)
+def test_hyphenated_currency_ranges_are_budgets(span):
+    send = shopper("clothing")
+    send("show me shirts")
+    _, _, request = send(span)
+    assert (request.filters.min_price, request.filters.max_price) == (20, 40)
+
+
+def test_explicit_math_only():
+    from app.shopper_language import conversation_answer
+
+    state = ShoppingState(storefront_id="footwear")
+    assert conversation_answer(state, "8-10") is None
+    assert conversation_answer(state, "30*32") is None
+    assert conversation_answer(state, "calculate 10-8") == "10 - 8 = 2."
+    assert conversation_answer(state, "what's 20-40?") == "20 - 40 = -20."
+
+
+def test_questions_about_price_and_material_are_not_brands():
+    send = shopper("clothing")
+    send("show me shirts")
+    task, _, req = send("why aren't you showing cheaper options?")
+    assert req.filters.max_price == Decimal("29.98") and not task.filters.brand
+    task, _, req = send("why don't you show cotton shirts?")
+    assert req.filters.attributes["material"] == "cotton" and not task.filters.brand
+
+
+@pytest.mark.parametrize(
+    "section,goal,question",
+    [
+        ("clothing", "shirts", "why don’t you show jackets?"),
+        ("footwear", "sneakers", "why aren’t you showing brand new shoes?"),
+        ("fashion", "earrings", "why aren't you showing gold earrings?"),
+        ("beauty", "sunscreen", "why didn't you suggest a moisturizer?"),
+        ("footwear", "sneakers", "why aren't you showing running shoes?"),
+    ],
+)
+def test_ordinary_why_questions_do_not_force_brand(section, goal, question):
+    state = ShoppingState(
+        storefront_id=section, active_task_id=1, tasks=[ShoppingTask(id=1, query=goal)]
+    )
+    assert catalog_plan(state, question) is None
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "gentle",
+        "hydrating",
+        "sheer",
+        "invisible",
+        "zinc",
+        "soothing",
+        "women's",
+        "men's",
+        "non-greasy",
+        "unknown company",
+    ],
+)
+def test_unverified_spf_modifiers_defer_to_planner(word):
+    state = ShoppingState(storefront_id="beauty")
+    for goal in ["moisturizer", "sunscreen", "lotion"]:
+        text = f"Show me {word} SPF 30 {goal}"
+        assert catalog_plan(state, text) is None
+        turn = prepare_turn(
+            {},
+            state,
+            [],
+            text,
+            original_message=None,
+            validated_plan=None,
+            service_turn=False,
+            fast_path=True,
+        )
+        assert not turn.direct_reply and not turn.plan
+
+
+def test_explicit_brand_and_verified_brand_keep_attribution():
+    send = shopper("beauty")
+    _, page, req = send("show brand: Acme SPF 30 sunscreen")
+    assert req.filters.brand == "Acme" and req.filters.spf == 30
+    assert "Prices are historical USD." in page["reply"]
+    send = shopper("beauty", verified_brand="Sun Bum")
+    _, page, req = send("list Sun Bum Original SPF 15 Sunscreen")
+    assert "Sun Bum SPF 15" in page["reply"]
+    assert "I filtered for listings mentioning original." in page["reply"]
+    assert "Prices are historical USD." in page["reply"]
+
+
+def test_spf_brand_does_not_override_price_guidance(monkeypatch):
+    send = shopper("beauty", verified_brand="Sun Bum")
+    send("list Sun Bum Original SPF 15 Sunscreen")
+
+    def over_budget(self, request):
+        assert request.filters.brand == "Sun Bum" and request.filters.spf == 15
+        assert request.filters.max_price == 10
+        return {"results": [], "no_match_reason": "above_budget", "lowest_matching_price": "18.49"}
+
+    monkeypatch.setattr(SectionSearch, "search", over_budget)
+    _, page, _ = send("up to $10")
+    assert "up to $18.49" in page["reply"] and "another brand" not in page["reply"]

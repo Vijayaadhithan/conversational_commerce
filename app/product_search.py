@@ -282,6 +282,19 @@ class ProductSearch:
         if not 20 <= self.rerank_candidates <= 50:
             raise CatalogError("PRODUCT_RERANK_CANDIDATES must be between 20 and 50")
 
+    def has_skincare_brand(self, name):
+        """Check only active skin-care listings before treating an SPF modifier as a brand."""
+        with connect_database(self.database_url, options="-c statement_timeout=1200") as db:
+            return bool(
+                db.execute(
+                    """SELECT 1 FROM commerce.catalog_products p
+                   JOIN commerce.catalog_active a USING (import_id)
+                   WHERE a.singleton AND p.domain='beauty' AND p.family='skin_care'
+                   AND lower(p.brand)=lower(%s) LIMIT 1""",
+                    (name,),
+                ).fetchone()
+            )
+
     def search(self, request):
         from app.request_runtime import check_deadline
 

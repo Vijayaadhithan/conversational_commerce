@@ -36,7 +36,16 @@ class PreparedTurn:
 
 
 def prepare_turn(
-    record, state, dialogue, message, *, original_message, validated_plan, service_turn, fast_path
+    record,
+    state,
+    dialogue,
+    message,
+    *,
+    original_message,
+    validated_plan,
+    service_turn,
+    fast_path,
+    verified_brand=None,
 ):
     """Preserve the original utterance for storage when a command expands into a search."""
     command = direct_reply = resolved = None
@@ -66,7 +75,9 @@ def prepare_turn(
         command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
         if not (direct_reply or validated_plan) and fast_path:
             corrected = browse_words(state.storefront_id, message)
-            validated_plan = catalog_plan(state, corrected) or browse_plan(state, corrected)
+            validated_plan = catalog_plan(
+                state, corrected, verified_brand=verified_brand
+            ) or browse_plan(state, corrected)
             if validated_plan and corrected != message:
                 original_message = original_message or message
                 message = corrected

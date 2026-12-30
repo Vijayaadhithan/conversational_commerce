@@ -192,7 +192,7 @@ def budget_text(message):
 _US_PRICE = r"(?:usd\s*|\$\s*)?(\d{1,7}(?:\.\d{1,2})?)(?:\s*(?:usd|dollars?))?"
 PRICE_RANGE = re.compile(rf"\bfrom\s+{_US_PRICE}\s+to\s+{_US_PRICE}(?!\w|\.\d)", re.I)
 DOLLAR_RANGE = re.compile(
-    r"(?:\bbetween\s+|\bfrom\s+)?\$\s*(\d{1,7}(?:\.\d{1,2})?)\s+(?:to|and)\s+\$\s*(\d{1,7}(?:\.\d{1,2})?)(?!\w|\.\d)",
+    r"(?:\bbetween\s+|\bfrom\s+)?\$\s*(\d{1,7}(?:\.\d{1,2})?)(?:\s+(?:to|and)\s+\$|\s*[-–—]\s*\$?)\s*(\d{1,7}(?:\.\d{1,2})?)(?!\w|\.\d)",
     re.I,
 )
 NO_PRICE = re.compile(
@@ -227,7 +227,7 @@ def budget_overrides(message):
         if re.search(r"\$|usd|dollars?", span[0]) and not re.search(FOREIGN_CURRENCY, text, re.I):
             result.update(min_price=span[1], max_price=span[2])
     if span := DOLLAR_RANGE.fullmatch(text.strip(" .?!")):
-        if " to " in span[0]:
+        if " to " in span[0] or re.search(r"[-–—]", span[0]):
             result.update(min_price=span[1], max_price=span[2])
     return result
 
