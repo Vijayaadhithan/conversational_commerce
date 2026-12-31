@@ -121,7 +121,17 @@ class ChatService:
             raise HTTPException(502, "Model returned no completed answer; turn was not saved")
         return content, result
 
-    async def shopping_plan(self, state, user, repair_reason="", *, dialogue=()):
+    async def shopping_plan(
+        self,
+        state,
+        user,
+        repair_reason="",
+        *,
+        dialogue=(),
+        summary="",
+        defaults=None,
+        routing_hint=None,
+    ):
         task = state.active()
         if snow_results_correction(state, user):
             return IntentPlan(
@@ -190,7 +200,17 @@ class ChatService:
                 + SCOPE_PROMPT
                 + (STOREFRONT_PROMPT if state.storefront_id else ""),
             },
-            {"role": "user", "content": planner_context(state, user, compact=compact)},
+            {
+                "role": "user",
+                "content": planner_context(
+                    state,
+                    user,
+                    compact=compact,
+                    summary=summary,
+                    defaults=defaults,
+                    routing_hint=routing_hint,
+                ),
+            },
         ]
         if repair_reason:
             messages.insert(
@@ -246,7 +266,15 @@ class ChatService:
                 {"role": "system", "content": DIALOGUE_PROMPT},
                 {
                     "role": "user",
-                    "content": planner_context(state, user, bounded + recent, compact=compact),
+                    "content": planner_context(
+                        state,
+                        user,
+                        bounded + recent,
+                        compact=compact,
+                        summary=summary,
+                        defaults=defaults,
+                        routing_hint=routing_hint,
+                    ),
                 },
             ]
             if byte_size(proposed) + byte_size(schema) > self.settings.prompt_budget:

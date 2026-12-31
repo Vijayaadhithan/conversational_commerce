@@ -67,6 +67,18 @@ Writing and review share an eight-second default deadline and fall back to a gro
 reply if late or rejected. Planner timeouts explain temporary failure and preserve state.
 Local cancellation does not trip a provider circuit; real provider failures still do.
 
+Unified planner intents (`consult`, `cart_action`, `profile_memory`, `advice`, `outfit_plan`)
+allow free-form shopper phrasing to reach consultative styling/product guidance, validated
+cart/wishlist/checkout executors, multi-domain profile defaults (clothing, footwear, beauty,
+style, and relatives), cross-chat memory controls, and occasion-based outfit discovery.
+Session-wide context (occasion, style vibe, recipient notes, soft dislikes, and compact
+earlier-turn digests) persists in `session_brief` and `conversations.summary` across tasks
+and clears on explicit reset. Optional Google Decisions API flags
+(`COMMERCE_DECISION_ROUTING`, `COMMERCE_DECISION_MEMORY`, `COMMERCE_DECISION_REVIEW`)
+provide bounded turn-mode routing, memory-worthiness scoring, and prose safety review,
+failing open or falling back safely when unavailable. Set `COMMERCE_CONCISE_DISCLAIMERS=1`
+to omit repeated historical-price/simulated-stock footers after the first card turn.
+
 With `Accept: text/event-stream`, clients receive progress, validated product metadata
 and reply deltas. The terminal `done` follows atomic persistence of both messages,
 shopping state and replay data. Disconnects can happen after a commit: recover with

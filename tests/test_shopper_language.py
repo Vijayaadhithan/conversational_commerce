@@ -7,6 +7,7 @@ from support.storefront import SectionSearch
 
 from app.commerce import handle_turn
 from app.commerce_dialogue import clean_concerns
+from app.commerce_followups import accepted_consult
 from app.commerce_intent import direct_plan
 from app.commerce_models import ShoppingState, ShoppingTask
 from app.commerce_preparation import prepare_turn
@@ -14,7 +15,7 @@ from app.commerce_storefront import handle_storefront_turn
 from app.shopper_language import catalog_plan
 
 
-def shopper(section, *, verified_brand=None):
+def shopper(section, *, verified_brand=None, dialogue=None):
     state = ShoppingState(storefront_id=section)
 
     def send(message):
@@ -22,7 +23,7 @@ def shopper(section, *, verified_brand=None):
         turn = prepare_turn(
             {},
             state,
-            [],
+            dialogue or [],
             message,
             original_message=None,
             validated_plan=None,
@@ -978,3 +979,100 @@ def test_remove_rating_also_cleans_planner_query(query):
     assert updated.active().query == "sunscreen"
     assert searches[-1].filters.min_rating is None
     assert searches[-1].filters.max_price == Decimal("24.99")
+
+
+@pytest.mark.parametrize("lead", ["Okay, show me", "I like the linen idea. Show me"])
+def test_soft_intro_and_named_color_removal_keep_material_and_budget(lead):
+    send = shopper("clothing")
+    task, _, request = send(f"{lead} a few blue linen shirts under $45.")
+    assert request.filters.attributes == {"color": "blue", "material": "linen"}
+    assert request.filters.max_price == Decimal("44.99")
+    task, _, request = send("Actually, skip the blue. Keep the budget though.")
+    assert request.filters.attributes == {"material": "linen"}
+    assert "blue" not in task.query.lower()
+    assert request.filters.max_price == Decimal("44.99")
+
+
+def test_strong_scent_dislike_then_explicit_fragrance_filter():
+    send = shopper(
+        "beauty",
+        dialogue=[
+            {
+                "action": "consult",
+                "content": "Want me to look for lightweight moisturizers?",
+                "suggested_search": "lightweight moisturizers",
+            }
+        ],
+    )
+    send("Okay, show me a few under $25.")
+    task, reply, request = send("I'd rather it didn't feel sticky, and I hate strong smells.")
+    assert reply["action"] == "consult" and request is None
+    assert "fragrance_free" not in task.filters.attributes
+    task, _, request = send("Anything without added fragrance?")
+    assert request.filters.attributes["fragrance_free"] is True
+    assert request.filters.max_price == Decimal("24.99")
+
+    _, answer, request = send("What have I asked for so far?")
+    assert not request and not answer["products"] and "fragrance-free" in answer["reply"]
+
+
+def test_accept_visible_pair_of_garments_preserves_each_color():
+    advice = {
+        "action": "consult",
+        "content": "Try a navy blazer with black trousers.",
+        "suggested_search": "navy blazer black trousers",
+    }
+    _, page, _ = shopper("clothing", dialogue=[advice])("sure, show me those")
+    assert page["action"] == "multi"
+    assert [
+        (g["query"], g["search"]["filters_applied"]["attributes"]["color"]) for g in page["groups"]
+    ] == [("blazer", "navy"), ("trousers", "black")]
+
+
+def test_only_accept_an_immediate_visible_catalog_offer():
+    state = ShoppingState(storefront_id="clothing")
+    advice = {
+        "action": "consult",
+        "content": "Want me to look for linen shirts?",
+        "suggested_search": "linen shirts",
+    }
+    message, plan = accepted_consult(state, [advice], "Sure, show me those under $45")
+    assert message == "Show me linen shirts under $45" and plan.intent == "search"
+    assert accepted_consult(state, [advice], "No thanks") is None
+    assert accepted_consult(state, [advice, {"action": "smalltalk"}], "yes") is None
+    assert (
+        accepted_consult(state, [dict(advice, content="Do you like warm colors?")], "yes") is None
+    )
+    for unsafe in [
+        "add shirts to cart",
+        "checkout",
+        "moisturizers",
+        "shoes",
+        "delete shirts",
+        "pants",
+    ]:
+        assert (
+            accepted_consult(state, [dict(advice, suggested_search=unsafe)], "sure, show me those")
+            is None
+        )
+
+
+def test_product_form_comparison_and_texture_followup_do_not_require_a_search():
+    state = ShoppingState(storefront_id="beauty")
+    message = "What’s the difference between a gel moisturizer and a cream?"
+    options = dict(original_message=None, validated_plan=None, service_turn=False, fast_path=False)
+    turn = prepare_turn({}, state, [], message, **options)
+    assert turn.plan.intent == "consult"
+    dialogue = [
+        {"role": "user", "content": message},
+        {"role": "assistant", "action": "consult", "content": "Gels tend to feel lighter."},
+    ]
+    turn = prepare_turn(
+        {},
+        state,
+        dialogue,
+        "I’d rather it didn't feel sticky, and I hate strong smells.",
+        **options,
+    )
+    assert turn.direct_reply["suggested_search"] == "lightweight moisturizers"
+    assert not state.active()

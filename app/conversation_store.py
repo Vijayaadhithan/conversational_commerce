@@ -149,6 +149,7 @@ class Store(SecurityStore):
                 """SELECT m.role,m.content,json_extract(c.metadata,'$.intent.intent') AS intent,
                           json_extract(c.metadata,'$.shopping_reset') AS shopping_reset,
                           json_extract(c.metadata,'$.action') AS action,
+                          json_extract(c.metadata,'$.suggested_search') AS suggestion,
                           json_extract(c.metadata,'$.offered_filter_removal') AS removal
                    FROM messages m LEFT JOIN commerce_turns c ON c.message_id=m.id
                    WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 6""",
@@ -161,6 +162,8 @@ class Store(SecurityStore):
             item = {"role": row["role"], "content": row["content"]}
             if include_action:
                 item["action"] = row["action"]
+                if row["action"] == "consult" and row["suggestion"]:
+                    item["suggested_search"] = row["suggestion"]
                 if row["removal"]:
                     item["offered_filter_removal"] = json.loads(row["removal"])
             recent.append(item)
@@ -194,17 +197,25 @@ class Store(SecurityStore):
         response=None,
         *,
         before_persist=None,
+        summary=None,
     ):
         with self.connect() as db:
             check_deadline()
             db.execute("BEGIN IMMEDIATE")
             self.check_commit_access(db, conversation_id)
             stamp = now()
-            changed = db.execute(
-                """UPDATE conversations SET shopping_state=?,state_version=state_version+1,
-                updated_at=? WHERE id=? AND state_version=?""",
-                (state.model_dump_json(), stamp, conversation_id, expected_version),
-            ).rowcount
+            if summary is None:
+                changed = db.execute(
+                    """UPDATE conversations SET shopping_state=?,state_version=state_version+1,
+                    updated_at=? WHERE id=? AND state_version=?""",
+                    (state.model_dump_json(), stamp, conversation_id, expected_version),
+                ).rowcount
+            else:
+                changed = db.execute(
+                    """UPDATE conversations SET shopping_state=?,state_version=state_version+1,
+                    summary=?,updated_at=? WHERE id=? AND state_version=?""",
+                    (state.model_dump_json(), summary, stamp, conversation_id, expected_version),
+                ).rowcount
             if changed != 1:
                 raise HTTPException(
                     409, "Conversation changed during this request; reload before retrying"

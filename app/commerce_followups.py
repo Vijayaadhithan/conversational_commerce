@@ -2,6 +2,7 @@
 
 import re
 
+from app.commerce_brief import PRICE, browse_plan, literal_brief
 from app.commerce_concerns import SKIN_PROFILE
 from app.commerce_feedback import (
     PINNED_PRODUCTS,
@@ -10,7 +11,7 @@ from app.commerce_feedback import (
     record_feedback,
     resolved_products,
 )
-from app.commerce_models import Change, IntentPlan
+from app.commerce_models import Change, IntentPlan, TaskRequest
 from app.commerce_recipients import recipient_evidence
 from app.commerce_text import (
     CLOTHING_COLOR,
@@ -26,6 +27,150 @@ from app.storefronts import FAMILY_STOREFRONT
 REQUEST = re.compile(
     r"\b(?:show|find|give|recommend|suggest|search|browse|resume|continue|do you have|looking for|i (?:need|want)|more options|cheaper|instead)\b"
 )
+
+
+_ACCEPT_SEARCH = re.compile(
+    r"(?:(?:yes|yeah|yep|sure|ok(?:ay)?|go ahead)[, ]+)?"
+    r"(?:yes|sure|ok(?:ay)?|go ahead|please|(?:show|find|give)(?: me)? (?:those|them|some|these|options|a few))"
+    r"(?: please)?"
+)
+
+
+def accepted_consult(state, dialogue, message):
+    """Resolve only the immediately preceding offer, and only into a catalog search."""
+    if not dialogue or dialogue[-1].get("action") != "consult" or state.browsing_paused:
+        return None
+    text = normalized(message).strip(" .!?")
+    price = PRICE.search(text)
+    if price:
+        text = text[: price.start()].strip(" .,") if price.end() == len(text) else text
+    if not (_ACCEPT_SEARCH.fullmatch(text) or (price and not text)):
+        return None
+    last = dialogue[-1]
+    suggestion = last.get("suggested_search") or ""
+    content = normalized(last["content"])
+    offer = re.search(
+        r"\b(?:want me to|shall i|would you like me to|i can) (?:look for|look up|show you|find|pull up|search for) (?:some |a few )?([^?.!]{1,100})[?.!]*$",
+        content,
+    )
+    if not offer and not re.search(r"\b(?:show|find|give)\b", text):
+        return None
+    if not suggestion and offer:
+        suggestion = offer[1]
+    goal = normalized(suggestion).strip(" .!?")
+    mentions = product_mentions(goal)
+    if (
+        not re.fullmatch(r"[\w'’ -]{1,120}", goal)
+        or re.search(
+            r"\b(?:ignore|forget|add|save|buy|order|checkout|cart|wishlist|reset|remember|delete|remove|instead|not|without|or)\b",
+            goal,
+        )
+        or not 1 <= len(mentions) <= 2
+        or any(FAMILY_STOREFRONT.get(m[2]) != state.storefront_id for m in mentions)
+    ):
+        return None
+    # A paired outfit must be visible in the advice and independently searchable.
+    if len(mentions) == 2:
+        if price or state.storefront_id != "clothing":
+            return None
+        boundary = mentions[0][1]
+        parts = [goal[:boundary], re.sub(r"^(?:and|with) ", "", goal[boundary:].strip())]
+        requests = []
+        for part in parts:
+            candidate = browse_plan(state, "Show me " + part)
+            if not candidate or part not in content:
+                return None
+            requests.append(TaskRequest(evidence=part, changes=candidate.changes))
+        query = "Show me " + " and ".join(parts)
+        return query, IntentPlan(
+            intent="search",
+            scope="shopping",
+            evidence=query,
+            recommendation_requested=True,
+            requests=requests,
+        )
+    if " and " in goal or not re.search(rf"\b{re.escape(mentions[0][3].rstrip('s'))}s?\b", content):
+        return None
+    query = "Show me " + goal + (" " + price[0] if price else "")
+    plan = browse_plan(state, query) or literal_brief(state, query)
+    if not plan:
+        plan = IntentPlan(
+            intent="search",
+            scope="shopping",
+            evidence=query,
+            recommendation_requested=True,
+            changes=[Change(field="query", value=goal, evidence=goal)],
+        )
+    return query, plan
+
+
+def advice_question(state, message):
+    """Keep product education and situational picks out of search and hesitation flows."""
+    if len(message) > 500:
+        return False
+    text = normalized(message).strip(" .!?")
+    if state.storefront_id == "beauty":
+        form = r"(?:a |an )?(?:gel|cream|lotion|serum|balm)s?(?: (?:face |body )?(?:moisturi[sz]ers?|cleansers?))?"
+        return bool(
+            re.fullmatch(
+                rf"(?:what(?:['’]s| is) the difference between|how do you compare) {form} (?:and|with|vs\.?) {form}",
+                text,
+            )
+        )
+    task = state.active()
+    return bool(
+        state.storefront_id == "clothing"
+        and task
+        and task.shown
+        and not state.browsing_paused
+        and re.fullmatch(
+            r"(?:which|what)(?: one| of these)? would you (?:wear|pick|choose) "
+            r"(?:if|for|when|in) [\w ’'-]*\b(?:hot|cold|warm|humid|rainy|chilly|sunny)(?: weather| days?)?",
+            text,
+        )
+    )
+
+
+def scent_preference(state, dialogue, message):
+    """A dislike of strong scents does not mean the shopper requires a fragrance-free label."""
+    if state.storefront_id != "beauty" or state.browsing_paused:
+        return None
+    match = re.fullmatch(
+        r"(?:(?P<texture>i['’]d rather it didn['’]t feel sticky|i don['’]t like sticky (?:textures|products))[, ]+(?:and )?)?"
+        r"(?:i )?(?:hate|dislike|can['’]t stand|don['’]?t like|avoid) (?:really )?strong (?:smells?|scents?|fragrances?)",
+        normalized(message).strip(" .!?"),
+    )
+    if not match:
+        return None
+    task = state.active()
+    source = task.query if task else ""
+    if len(dialogue) >= 2 and dialogue[-1].get("action") == "consult":
+        source = dialogue[-2]["content"]
+    products = [
+        term
+        for _, _, family, term in product_mentions(source)
+        if FAMILY_STOREFRONT.get(family) == "beauty"
+    ]
+    goal = products[0] if len(products) == 1 else ""
+    if match["texture"] and re.fullmatch(r"moisturi[sz]ers?", goal, re.I):
+        goal = "lightweight moisturizers"
+    reply = (
+        "Got it, you prefer a light feel and want to avoid strong scents."
+        if match["texture"]
+        else "Got it, you want to avoid strong scents."
+    )
+    if goal:
+        reply += f" Want me to look for {goal}?"
+    else:
+        reply += " What product are you looking for?"
+    state.turns += 1
+    return {
+        "action": "consult",
+        "reply": reply,
+        "products": [],
+        "search": None,
+        **({"suggested_search": goal} if goal else {}),
+    }
 
 
 def product_reaction(state, message, viewed=None):
@@ -218,7 +363,7 @@ def recall_search(state, message):
         text,
     )
     summary = re.fullmatch(
-        r"(?:remind me )?(?:what (?:budget|colou?r|size|material|filters|requirements|preferences)(?: and (?:budget|colou?r|size|material))? did i (?:ask for|set|mention)|what (?:was|is|were|are) my (?:budget|filters|preferences|requirements)|what did i ask for)(?: again| earlier)?",
+        r"(?:remind me )?(?:what (?:budget|colou?r|size|material|filters|requirements|preferences)(?: and (?:budget|colou?r|size|material))? did i (?:ask for|set|mention)|what (?:was|is|were|are) my (?:budget|filters|preferences|requirements)|what did i ask for|what have i asked for)(?: again| earlier| so far)?",
         text,
     )
 
@@ -291,6 +436,10 @@ def recall_search(state, message):
         details.extend("with " + " or ".join(group) for group in filters.listing_terms)
         details.extend("without " + word for word in filters.excluded_terms)
         details.extend(x for x in (filters.brand, task.need, task.recipient) if x)
+        if not task.query:
+            if not details:
+                return answer("Which product would you like to look for?", "clarify")
+            return answer("So far I have " + ", ".join(details) + ". What should I look for?")
         return answer("You asked for " + ", ".join([task.query, *details]) + ".")
     sentiment = "dislike" if liked[2] in {"dislike", "reject"} else "like"
     latest = {pid: f.sentiment for f in task.feedback for pid in f.product_ids}

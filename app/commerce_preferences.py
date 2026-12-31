@@ -129,7 +129,11 @@ def apply_changes(task, plan, message, *, storefront_id=None):
         # A repair may emit null for a rejected, never-applied optional attribute.
         # Ignoring that no-op cannot remove any saved requirement.
         if key.startswith("attribute.") and value is None and current is None:
-            continue
+            # Older plans may only have the modifier embedded in the product query.
+            if key not in {"attribute.color", "attribute.material"} or not can_clear(
+                key, change.evidence
+            ):
+                continue
         # Restating an existing fact is not a new preference or new evidence.
         # Discard these no-ops rather than attributing old facts to the latest message.
         denied = (isinstance(value, str) and negated(value, message)) or (

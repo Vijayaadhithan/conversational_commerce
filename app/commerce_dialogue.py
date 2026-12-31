@@ -4,6 +4,7 @@ import re
 
 from app.commerce_errors import IntentError
 from app.commerce_followups import REQUEST, guided_plan, product_reaction, recall_search
+from app.commerce_memory import unified_memory_summary
 from app.commerce_models import Concern, IntentPlan
 from app.commerce_text import (
     evidence_ok,
@@ -96,7 +97,7 @@ def classify(state, message):
     ):
         return "leave_topic"
     if re.fullmatch(
-        r"(?:(?:no thanks|thanks)[, ]+)?(?:i(?:'m|’m| am) )?(?:only|just) (?:looking|browsing)(?: around)?(?: for now)?(?:,? thanks)?|i(?:'ll|’ll| will) think (?:about it|it over)",
+        r"(?:(?:no thanks|thanks|don['’]?t buy anything|do not buy anything)[,.! ]+)?(?:i(?:'m|’m| am) )?(?:only|just) (?:looking|browsing)(?: around)?(?: for now)?(?:,? thanks)?|i(?:'ll|’ll| will) think (?:about it|it over)",
         greeting,
     ):
         return "pause"
@@ -197,10 +198,23 @@ def clean_concerns(state):
             }
 
 
-def dialogue_turn(state, act, *, profile=None, command=None, failed=()):
+def dialogue_turn(state, act, *, profile=None, command=None, failed=(), memory=None):
     task = state.active()
     repeat = state.last_dialogue_act == act
-    reply = profile_reply(command, profile) if command else REPLIES[act][int(repeat)]
+    if command:
+        if command[0] == "read" and (memory is not None or not state.session_brief.is_empty()):
+            reply = unified_memory_summary(state, profile, memory)
+        else:
+            reply = profile_reply(command, profile)
+    else:
+        reply = REPLIES[act][int(repeat)]
+    if act == "social" and not repeat and not command:
+        if state.session_brief.occasion:
+            reply = f"Hi! Still happy to help you get ready for your {state.session_brief.occasion} — what would you like to look at next?"
+        elif task and task.query and not state.browsing_paused:
+            reply = f"Hi! I’m here whenever you’re ready to keep looking at {task.query} or try something new."
+    if act == "thanks" and not repeat and task and task.query and not state.browsing_paused:
+        reply = f"You’re welcome! Let me know if you’d like to compare any of the {task.query} or tweak anything."
     if act == "frustration" and task and task.shown:
         if task.filters.excluded_terms:
             reply = (
@@ -354,6 +368,7 @@ def prepare_dialogue(state, message, record):
             profile=defaults,
             command=command,
             failed=context.failed_images if context else (),
+            memory=record.get("memory"),
         )
         if act == "pause" and re.search(r"\b(?:looking|browsing|think)\b", message, re.I):
             direct_reply["reply"] = (

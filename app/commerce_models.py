@@ -95,6 +95,65 @@ class SearchInterpretation(BaseModel):
     avoid_terms: list[str] = Field(default_factory=list, max_length=5)
 
 
+class AssistantAction(BaseModel):
+    """Structured parameters for unified sales, cart, advice, outfit, and memory intents."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal[
+        "add_cart",
+        "save_wishlist",
+        "remove_cart",
+        "view_cart",
+        "checkout",
+        "profile_save",
+        "profile_forget",
+        "profile_read",
+        "profile_clear",
+        "memory_enable",
+        "memory_disable",
+        "memory_show",
+        "memory_recall",
+        "advice_pick",
+        "advice_hesitation",
+        "advice_fit",
+        "advice_style",
+        "advice_price",
+        "advice_quality",
+        "advice_value",
+        "outfit_discover",
+        "outfit_build",
+        "consult_advice",
+    ]
+    positions: list[int] = Field(default_factory=list)
+    size: str = ""
+    criterion: str = ""
+    memory_fields: dict[str, str] = Field(default_factory=dict)
+    occasion: str = ""
+    items: list[str] = Field(default_factory=list)
+    total_budget: str = ""
+    topic: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_nulls(cls, raw):
+        if not isinstance(raw, dict):
+            return raw
+        cleaned = dict(raw)
+        for field in ("size", "criterion", "occasion", "total_budget", "topic"):
+            if cleaned.get(field) is None:
+                cleaned[field] = ""
+        for field in ("positions", "items"):
+            if cleaned.get(field) is None:
+                cleaned[field] = []
+        if isinstance(cleaned.get("memory_fields"), dict):
+            cleaned["memory_fields"] = {
+                str(k): "" if v is None else str(v) for k, v in cleaned["memory_fields"].items()
+            }
+        elif cleaned.get("memory_fields") is None:
+            cleaned["memory_fields"] = {}
+        return cleaned
+
+
 class IntentPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: Literal["shopping", "smalltalk", "off_topic", "unclear"] | None = None
@@ -126,6 +185,11 @@ class IntentPlan(BaseModel):
         "smalltalk",
         "answer",
         "feedback",
+        "consult",
+        "cart_action",
+        "profile_memory",
+        "outfit_plan",
+        "advice",
     ]
     evidence: str = Field(min_length=1, max_length=500)
     recommendation_requested: StrictBool | None = Field(
@@ -139,6 +203,9 @@ class IntentPlan(BaseModel):
     feedback: Literal["like", "dislike"] | None = None
     cheaper_than_reference: StrictBool = False
     interpretation: SearchInterpretation | None = None
+    assistant_action: AssistantAction | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     question_kind: Literal[
         "product_type", "skin_profile", "recipient", "reference", "multiple", "general"
     ] = "product_type"
@@ -199,6 +266,30 @@ class PendingSearch(BaseModel):
     plan: IntentPlan
 
 
+class SessionBrief(BaseModel):
+    """Session-wide conversational context shared across tasks, never hard SQL filters."""
+
+    model_config = ConfigDict(extra="forbid")
+    occasion: str = Field(default="", max_length=160)
+    style_vibe: list[str] = Field(default_factory=list, max_length=6)
+    recipient_context: str = Field(default="", max_length=160)
+    session_budget: str = Field(default="", max_length=80)
+    soft_dislikes: list[str] = Field(default_factory=list, max_length=8)
+    notes: list[str] = Field(default_factory=list, max_length=8)
+    history_digest: list[str] = Field(default_factory=list, max_length=12)
+
+    def is_empty(self) -> bool:
+        return not (
+            self.occasion
+            or self.style_vibe
+            or self.recipient_context
+            or self.session_budget
+            or self.soft_dislikes
+            or self.notes
+            or self.history_digest
+        )
+
+
 class ShoppingState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: Literal[1] = 1
@@ -215,6 +306,10 @@ class ShoppingState(BaseModel):
     pending_shared_refinement: PendingSearch | None = Field(
         default=None, exclude_if=lambda pending: pending is None
     )
+    session_brief: SessionBrief = Field(
+        default_factory=SessionBrief, exclude_if=lambda brief: brief.is_empty()
+    )
+    disclaimer_shown: bool = Field(default=False, exclude_if=lambda value: not value)
     active_task_id: int | None = None
     pending_question: str = ""
     pending_kind: str = ""

@@ -240,6 +240,13 @@ def browse_plan(state, message):
         )
     text = re.sub(r"^not (?:the )?shoes?\b[\s,!.]+", "", text)
     text = re.sub(r"^(?:hey|hi|hello)[\s,.!]+", "", text)
+    text = re.sub(r"^(?:ok(?:ay)?|sure|yes)[\s,.!]+", "", text)
+    # Acknowledging the fabric suggestion before requesting that same fabric.
+    text = re.sub(
+        r"^i like the (linen|cotton|silk|wool|denim) idea[.,! ]+(?=(?:show|find|give)\b.*\b\1\b)",
+        "",
+        text,
+    )
     text = re.sub(r"^just (?:thinking|thought) of buying\b", "", text)
     # A recipient's age is guidance, not an exact size or catalog string.
     kids = re.fullmatch(
@@ -308,6 +315,9 @@ def browse_plan(state, message):
             )
         )
         text = text[: size.start()] + " " + text[size.end() :]
+    if mentions and (fabric := re.search(r"\b(cotton|linen|silk|wool|denim|polyester)\b", text)):
+        changes.append(Change(field="attribute.material", value=fabric[0], evidence=fabric[0]))
+        text = text[: fabric.start()] + " " + text[fabric.end() :]
     if active and not mentions:
         text = re.sub(r"^(?:the )?same in ", "", text)
     if color := re.search(rf"\b(?:{CLOTHING_COLOR})(?: or (?:{CLOTHING_COLOR}))?\b", text):
@@ -366,6 +376,7 @@ def browse_plan(state, message):
             "you",
             "of",
             "items",
+            "few",
             "options",
         }
     ):

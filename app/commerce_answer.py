@@ -222,7 +222,17 @@ async def select_listing_highlight(chat, task, plan, message, commerce, timings,
     return result
 
 
-async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings=None):
+async def natural_answer(
+    chat,
+    state,
+    message,
+    commerce,
+    dialogue=(),
+    *,
+    timings=None,
+    defaults=None,
+    concise_disclaimer=False,
+):
     """Return usage for writing and review, including an eligible backup attempt."""
     if (
         commerce.get("validation_recovered")
@@ -243,7 +253,7 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
     ):
         commerce["answer_generation"] = {"status": "not_applicable"}
         return []
-    facts = answer_facts(state, commerce, message)
+    facts = answer_facts(state, commerce, message, defaults=defaults)
     context = {"latest_message": message, "facts": facts}
     inspecting = commerce["action"] in {"answer", "details", "compare"} and commerce.get("products")
     writer_prompt = writing_prompt(facts)
@@ -280,16 +290,18 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
             history = (
                 [item for item in dialogue if item["role"] == "user"] if inspecting else dialogue
             )
-            extra = [
-                {"role": item["role"], "content": clip(item["content"], 500)}
-                for item in history[-2:]
-            ]
-            enriched = {**payload, "recent_dialogue": extra}
-            proposed = messages[:-1] + [
-                {"role": "user", "content": json.dumps(enriched, ensure_ascii=False)}
-            ]
-            if byte_size(proposed) + byte_size(schema) <= chat.settings.prompt_budget:
-                messages = proposed
+            for window_size in (6, 4, 2):
+                extra = [
+                    {"role": item["role"], "content": clip(item["content"], 400)}
+                    for item in history[-window_size:]
+                ]
+                enriched = {**payload, "recent_dialogue": extra}
+                proposed = messages[:-1] + [
+                    {"role": "user", "content": json.dumps(enriched, ensure_ascii=False)}
+                ]
+                if byte_size(proposed) + byte_size(schema) <= chat.settings.prompt_budget:
+                    messages = proposed
+                    break
         failure_stage = stage + "_request"
         with timings.measure(stage + "_seconds"):
             result = await chat.model_request(
@@ -321,9 +333,9 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
             try:
                 if backup_enabled:
                     async with asyncio.timeout(budget / 2):
-                        answer = await request(writer_prompt, context, GroundedAnswer, 400)
+                        answer = await request(writer_prompt, context, GroundedAnswer, 500)
                 else:
-                    answer = await request(writer_prompt, context, GroundedAnswer, 400)
+                    answer = await request(writer_prompt, context, GroundedAnswer, 500)
             except (HTTPException, TimeoutError) as exc:
                 if not backup_enabled or (
                     isinstance(exc, HTTPException) and exc.status_code not in {503, 504}
@@ -338,7 +350,7 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
                 with timings.measure("backup_generation_seconds"):
                     async with asyncio.timeout(min(3, available)):
                         result = await flash_lite_answer(
-                            chat, writer_prompt, context, min(400, settings.max_tokens)
+                            chat, writer_prompt, context, min(500, settings.max_tokens)
                         )
                 usage.append(result)
                 if result.get("done") is not True:
@@ -392,7 +404,11 @@ async def natural_answer(chat, state, message, commerce, dialogue=(), *, timings
         # Interrupted inference can have unreported usage; never pretend it was free.
         usage.append({})
         return usage
-    footer = product_footer(commerce) if commerce.get("products") or commerce.get("groups") else ""
+    footer = (
+        product_footer(commerce, concise_disclaimer=concise_disclaimer)
+        if commerce.get("products") or commerce.get("groups")
+        else ""
+    )
     original = commerce["reply"]
     commerce["reply"] = text + ("\n\n" + footer if footer else "")
     if commerce["action"] == "clarify" and state.pending_question == original:

@@ -7,6 +7,7 @@ from app.commerce_browsing import reconcile_concerns
 from app.commerce_concerns import SKIN_CONCERN, SKIN_PROFILE, vague_preference
 from app.commerce_discovery import question, wants_recommendations
 from app.commerce_errors import PreferenceConflict
+from app.commerce_memory import describe_task_preferences
 from app.commerce_models import Change
 from app.commerce_preferences import apply_changes
 from app.commerce_ratings import rating_requirements
@@ -292,7 +293,7 @@ def update_task(state, plan, message, old_pending):
     if plan.intent == "preferences":
         return state, {
             "action": "preferences",
-            "reply": f"Current goal: {task.query or 'not specified'}. Concern: {task.need or 'not specified'}. Saved requirements: {task.filters.model_dump_json(exclude_none=True)}",
+            "reply": describe_task_preferences(task, state),
             "products": [],
             "search": None,
         }

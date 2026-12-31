@@ -13,16 +13,24 @@ from app.portal_shop import load_shop_products
 from app.portal_shop_chat import store_reply
 
 CONTROL = re.compile(
-    r"(?:please )?(?P<verb>enable|turn on|disable|turn off|clear|forget|delete|show|review|check)(?: my)? (?:shopping|behavioral|behavioural) memory"
+    r"(?:please )?(?P<verb>enable|turn on|start|disable|turn off|stop|clear|forget|delete|show|review|check)"
+    r"(?: my)? (?:shopping|behavioral|behavioural|taste) memory"
 )
 RECALL = re.compile(
     r"(?:(?:can|could) you )?(?:show me |find me |i want |i'd like |recommend )?"
     r"(?:something|more|other options) (?:similar to|like) "
     r"(?:(?:my )?(?:last|previous) (?:demo )?(?P<source>purchase|order|favorite|favourite|wishlist item)|"
-    r"(?:what|the (?P<kind>[a-z -]{2,22})) i (?P<action>bought|liked|saved)(?: (?P<when>last time|last month|before|previously))?)"
+    r"(?:what|the (?P<kind>[a-z -]{2,22})) i (?P<action>bought|ordered|liked|saved)(?: (?P<when>last time|last month|before|previously))?)"
 )
 OTHER = re.compile(
-    r"\b(gift|present|for (?:my|our|a friend|someone)|kids?|children|baby|boys?|girls?|wife|husband|dad|mom|mother|father|son|daughter|brother|sister)\b",
+    r"\b(gift|present|for (?:my|our|a friend|someone)|kids?|children|baby|boys?|girls?|"
+    r"wife|husband|partner|girlfriend|boyfriend|dad|mom|mother|father|son|daughter|brother|sister)\b",
+    re.I,
+)
+STYLE_WORDS = re.compile(
+    r"\b(cotton|linen|silk|wool|leather|suede|denim|minimalist|casual|formal|classic|"
+    r"sporty|athletic|lightweight|breathable|waterproof|fragrance-free|unscented|hydrating|"
+    r"moisturizing|gentle|matte|slim|relaxed|tailored|oversized|floral|striped|solid)\b",
     re.I,
 )
 
@@ -120,6 +128,8 @@ def traits(row):
         text = value.get("value") if isinstance(value, dict) else None
         if isinstance(text, str) and re.fullmatch(r"[\w &/-]{2,36}", text):
             result.add((name, normalized(text)))
+    for match in STYLE_WORDS.finditer(row.get("title", "")):
+        result.add(("cue", match.group(1).lower()))
     return result
 
 
@@ -132,30 +142,31 @@ def live_choices(record, url, rows):
     ]
 
 
-def memory_turn(store, url, record, body, identity):
-    text = normalized(body.message).strip(" .?!")
-    control, recall = CONTROL.fullmatch(text), RECALL.fullmatch(text)
-    if not (control or recall):
-        return None
+def execute_memory_action(
+    store,
+    url,
+    record,
+    body,
+    identity,
+    action,
+    *,
+    signal=None,
+    wanted=None,
+    when=None,
+):
+    """Shared transactional executor for both regex memory commands and LLM-routed memory intents."""
     owner, cid = record["owner_id"], record["id"]
     memory = record.get("memory")
     rows = memory["rows"] if memory else []
-    action = control["verb"] if control else "recall"
     reply = None
-    if recall and memory:
-        signal = {"liked": "like", "saved": "save", "bought": "purchase"}.get(recall["action"])
-        if not signal:
-            signal = {"purchase": "purchase", "order": "purchase", "wishlist item": "save"}.get(
-                recall["source"], "like"
-            )
-        source = [r for r in rows if r["signal"] == signal]
-        if recall["when"] == "last month":
+    if action == "recall" and memory:
+        source = [r for r in rows if not signal or r["signal"] == signal]
+        if when == "last month":
             end = datetime.now(timezone.utc).replace(
                 day=1, hour=0, minute=0, second=0, microsecond=0
             )
             start = (end - timedelta(days=1)).replace(day=1)
             source = [r for r in source if start.timestamp() <= r["created_at"] < end.timestamp()]
-        wanted = recall["kind"]
         if not wanted and source:
             source = (
                 [r for r in source if r["order_id"] == source[0]["order_id"]]
@@ -197,12 +208,12 @@ def memory_turn(store, url, record, body, identity):
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         store.check_commit_access(db, cid)
-        if action in {"enable", "turn on"}:
+        if action in {"enable", "turn on", "start"}:
             db.execute(
                 "INSERT OR IGNORE INTO portal_memory_consent VALUES (?,?)", (owner, uuid4().hex)
             )
             reply = "Shopping memory is on for this account. I’ll use new likes, dislikes, wishlist saves and demo purchases across chats for up to 90 days. Say “show my shopping memory” to review or “clear shopping memory” to erase it."
-        elif action in {"disable", "turn off", "clear", "forget", "delete"}:
+        elif action in {"disable", "turn off", "stop", "clear", "forget", "delete"}:
             db.execute("DELETE FROM portal_memory_consent WHERE user_id=?", (owner,))
             reply = "Shopping memory is off. I erased learned choices across sections. Your chats, orders, wishlist and explicitly saved preferences are unchanged."
         else:
@@ -224,8 +235,35 @@ def memory_turn(store, url, record, body, identity):
         )
 
 
+def memory_turn(store, url, record, body, identity):
+    text = normalized(body.message).strip(" .?!")
+    control, recall = CONTROL.fullmatch(text), RECALL.fullmatch(text)
+    if not (control or recall):
+        return None
+    action = control["verb"] if control else "recall"
+    signal = None
+    wanted = None
+    when = None
+    if recall:
+        signal = {
+            "liked": "like",
+            "saved": "save",
+            "bought": "purchase",
+            "ordered": "purchase",
+        }.get(recall["action"])
+        if not signal:
+            signal = {"purchase": "purchase", "order": "purchase", "wishlist item": "save"}.get(
+                recall["source"], "like"
+            )
+        wanted = recall["kind"]
+        when = recall["when"]
+    return execute_memory_action(
+        store, url, record, body, identity, action, signal=signal, wanted=wanted, when=when
+    )
+
+
 def prepare_choices(record, request, message, url):
-    """Use soft preferences only on simple requests. Never override explicit filters."""
+    """Use soft taste preferences on personal searches without overriding explicit filters or gifts."""
     memory = record.get("memory")
     anchor = record.get("anchor")
     if not memory or not memory["rows"] or request.filters.storefront_id != record["storefront_id"]:
@@ -233,13 +271,10 @@ def prepare_choices(record, request, message, url):
     if not anchor and (
         OTHER.search(message)
         or request.filters.audience in {"baby", "newborn"}
-        or request.concerns
-        or request.avoid_terms
-        or not re.fullmatch(
-            r"(?:(?:please|can you|could you|show me|find me|find|recommend|i need|i want|some|a|an) )*"
-            + re.escape(normalized(request.product_goal))
-            + r"(?: (?:under|up to|below) \$?\d+(?:\.\d+)?)?",
-            normalized(message).strip(" .!?"),
+        or re.search(
+            r"\b(?:ignore|without) (?:my )?(?:past|saved|shopping) (?:memory|choices)\b",
+            message,
+            re.I,
         )
     ):
         return None
@@ -258,10 +293,22 @@ def prepare_choices(record, request, message, url):
         for _, r in examples
         if (kind(r) or "").rstrip("s") == target and not re.search(CHILD, r["title"], re.I)
     ]
-    common = Counter(value for row in matching for value in traits(row))
+    # Also allow cross-item style/brand traits within the same storefront when exact product type
+    # has fewer than 2 historical examples, requiring >= 2 distinct products supporting the trait.
+    pool = (
+        matching
+        if len(matching) >= 2
+        else [r for _, r in examples if not re.search(CHILD, r["title"], re.I)]
+    )
+    common = Counter(value for row in pool for value in traits(row))
+    # Never boost traits that contradict explicit avoid_terms.
+    avoid_words = {w.casefold() for w in request.avoid_terms}
+    preferred = {
+        value for value, n in common.items() if n >= 2 and value[1].casefold() not in avoid_words
+    }
     return (
         avoid,
-        {value for value, n in common.items() if n >= 2},
+        preferred,
         {r["product_id"] for r in matching if signals[r["product_id"]] in {"like", "save"}},
     )
 

@@ -5,16 +5,22 @@ from dataclasses import dataclass
 
 from app.commerce_brief import browse_plan, literal_brief
 from app.commerce_dialogue import prepare_dialogue
+from app.commerce_followups import accepted_consult, advice_question, scent_preference
 from app.commerce_goals import DROP_MOISTURIZING, TOP_RATED_CLOTHING
 from app.commerce_intent_rules import filter_edit_plan, fresh_search_request
 from app.commerce_literal_search import focused_catalog_request
 from app.commerce_models import (
+    AssistantAction,
     Change,
     IntentPlan,
     ShoppingState,
 )
 from app.commerce_shared_refinement import scoped_attributes, shared_refinement_plan
-from app.commerce_text import normalized, unseen_products_requested
+from app.commerce_text import (
+    CLOTHING_COLOR,
+    normalized,
+    unseen_products_requested,
+)
 from app.shopper_language import browse_words, catalog_plan, fix_spellings
 from app.shopping_context import resolve_request
 from app.shopping_requests import Request
@@ -78,7 +84,52 @@ def prepare_turn(
         if bare_span and state.pending_kind == "budget_conflict":
             original_message = original_message or message
             message = f"${bare_span[1]} to ${bare_span[2]}"
-        command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
+        active = state.active()
+        if (
+            active
+            and not state.browsing_paused
+            and len(state.displayed_task_ids) <= 1
+            and (
+                drop := re.fullmatch(
+                    rf"(?:(?:actually|please)[, ]+)?(?:skip|remove|drop|forget|clear) (?:the )?({CLOTHING_COLOR})(?: colou?r)?"
+                    r"(?:[.,! ]+(?:but )?keep (?:the |my |that |same )?(?:same )?(?:budget|price limit)(?: though)?)?",
+                    normalized(message).strip(" .!?"),
+                )
+            )
+            and (
+                normalized(str(active.filters.attributes.get("color", ""))) == drop[1]
+                or (
+                    "color" not in active.filters.attributes
+                    and re.findall(rf"\b(?:{CLOTHING_COLOR})\b", normalized(active.query))
+                    == [drop[1]]
+                )
+            )
+        ):
+            original_message = original_message or message
+            message = "remove color"
+        if accepted_offer := accepted_consult(state, dialogue, message):
+            original_message = original_message or message
+            message, validated_plan = accepted_offer
+        elif (direct_reply := scent_preference(state, dialogue, message)) or advice_question(
+            state, message
+        ):
+            validated_plan = IntentPlan(
+                intent="consult", scope="shopping", evidence=message, recommendation_requested=False
+            )
+        else:
+            command, direct_reply, validated_plan = prepare_dialogue(state, message, record)
+        if not (direct_reply or validated_plan) and re.fullmatch(
+            r"(?:what(?:['’]s| is| do i have) (?:in|inside)|(?:can you |please )?show me(?: what(?:['’]s| is) in)?)"
+            r" (?:my|the) (?:shopping )?(?:bag|cart|basket)(?: (?:right )?now)?",
+            normalized(message).strip(" .?!"),
+        ):
+            validated_plan = IntentPlan(
+                intent="cart_action",
+                scope="shopping",
+                evidence=message.strip(),
+                assistant_action=AssistantAction(kind="view_cart"),
+                recommendation_requested=False,
+            )
         if not (direct_reply or validated_plan) and fast_path:
             corrected = browse_words(state.storefront_id, message)
             validated_plan = (
@@ -95,7 +146,7 @@ def prepare_turn(
                     original_message = original_message or message
                     message = spelled
                 validated_plan = literal_brief(state, message)
-        if not direct_reply and scoped_attributes(state, message):
+        if not direct_reply and not accepted_offer and scoped_attributes(state, message):
             validated_plan = shared_refinement_plan(state, message)
         elif (
             not direct_reply

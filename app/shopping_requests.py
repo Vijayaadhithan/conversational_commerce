@@ -319,7 +319,7 @@ def beauty_request(task, text):
         wants_free
         and not vague
         and re.fullmatch(
-            r"(?:(?:please |just |only |show me |i |want |the |products |ones |with )*)(?:without (?:added )?fragrances?|no (?:added )?fragrances?|avoid fragrances?|fragrance[ -]free)(?: ones| products| only| please)?",
+            r"(?:(?:please |just |only |show me |do you have |anything |something |i |want |the |products |ones |with )*)(?:without (?:added )?fragrances?|no (?:added )?fragrances?|avoid fragrances?|fragrance[ -]free)(?: ones| products| only| please)?",
             text,
         )
     ):

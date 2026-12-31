@@ -52,10 +52,13 @@ class TurnSearch:
             filters = ProductFilters.model_validate(fields)
             request = request.model_copy(update={"filters": filters})
         choices = None
+        active_task = state.active()
+        is_fresh_task = self.first_search or not (active_task and active_task.shown)
         if (
             not self.turn.restart
             and record.get("memory")
-            and (record.get("anchor") or self.first_search)
+            and (record.get("anchor") or is_fresh_task)
+            and not (active_task and active_task.recipient)
         ):
             choices = prepare_choices(
                 record, request, message, self.runtime.product_search.database_url

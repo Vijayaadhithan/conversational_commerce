@@ -32,16 +32,28 @@ class StageTimer:
         return {name: round(value, 6) for name, value in self.seconds.items()}
 
 
-def turn_route(settings, message, commerce, *, service_turn, validated_catalog):
+def turn_route(settings, message, commerce, *, service_turn, validated_catalog, decision_hint=None):
     """Honor deterministic outcomes before applying optional reply-generation policy."""
+    if commerce["action"] == "consult":
+        return {"mode": "consult", "reason": "consultative_advice"}
     if commerce.get("dialogue_act") or commerce["action"] == "handoff":
         return {"mode": "fast", "reason": commerce.get("dialogue_act", "storefront_handoff")}
+    if commerce.get("allow_natural") and settings.commerce_natural:
+        return {"mode": "reviewed", "reason": "unified_sales_advice"}
     if commerce.get("selection_summary") and not service_turn:
         return {"mode": "fast", "reason": "ranked_shortlist"}
     if commerce.get("offered_filter_removal"):
         return {"mode": "fast", "reason": "verified_alternative"}
     if commerce.get("planner_outcome") == "deadline":
         return {"mode": "fast", "reason": "planner_deadline"}
+    if (
+        decision_hint
+        and decision_hint.get("needs_warm_prose")
+        and settings.commerce_natural
+        and not validated_catalog
+        and commerce["action"] in {"recommend", "answer", "compare", "details", "clarify"}
+    ):
+        return {"mode": "reviewed", "reason": "decision_warm_prose"}
     if validated_catalog and not commerce.get("validation_recovered"):
         return {"mode": "fast", "reason": "validated_catalog_request"}
     return response_route(settings, message, commerce)

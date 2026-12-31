@@ -119,6 +119,9 @@ class ConversationService:
                             emit,
                             original_message=body.message,
                             validated_plan=plan,
+                            portal=portal,
+                            user_id=user_id,
+                            body=body,
                         )
                     if recall is not None:
                         return recall
@@ -127,7 +130,15 @@ class ConversationService:
                     )
                     if isinstance(guided, IntentPlan):
                         return await self.commerce.process_message(
-                            record, body.message, identity, progress, emit, validated_plan=guided
+                            record,
+                            body.message,
+                            identity,
+                            progress,
+                            emit,
+                            validated_plan=guided,
+                            portal=portal,
+                            user_id=user_id,
+                            body=body,
                         )
                     if isinstance(guided, str):
                         return await self.commerce.process_message(
@@ -143,6 +154,9 @@ class ConversationService:
                                 evidence=guided,
                                 recommendation_requested=True,
                             ),
+                            portal=portal,
+                            user_id=user_id,
+                            body=body,
                         )
                     if guided is not None:
                         return guided
@@ -259,7 +273,14 @@ class ConversationService:
             if body.cart_variants is not None:
                 raise HTTPException(409, "There is no cart variant request to finish")
             return await self.commerce.process_message(
-                record, body.message, identity, progress, emit
+                record,
+                body.message,
+                identity,
+                progress,
+                emit,
+                portal=portal,
+                user_id=user_id,
+                body=body,
             )
         if self.settings.commerce_only:
             raise HTTPException(409, "Start a new shopping conversation; general chat is disabled")

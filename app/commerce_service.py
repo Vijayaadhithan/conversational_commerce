@@ -16,11 +16,13 @@ from app.catalog import CatalogError
 from app.chat_service import ChatService
 from app.choice_memory import learn_feedback
 from app.commerce_answer import natural_answer, select_listing_highlight
+from app.commerce_decisions import decision_memory_signal, decision_route_turn
 from app.commerce_dialogue import clean_concerns, dialogue_decision, dialogue_turn
 from app.commerce_discovery import intent_clarification
 from app.commerce_errors import IntentError, InvalidShoppingIntent
 from app.commerce_intent import direct_plan
 from app.commerce_literal_search import explicit_catalog_filter_plan
+from app.commerce_memory import build_rolling_summary, update_session_brief
 from app.commerce_models import (
     IntentPlan,
     preference_view,
@@ -33,8 +35,10 @@ from app.commerce_search import TurnSearch
 from app.commerce_shared_refinement import shared_refinement_plan
 from app.commerce_storefront import TurnHandler, handle_storefront_turn
 from app.commerce_summary import add_summary
+from app.commerce_text import evidence_ok
 from app.config import Settings
 from app.inference_usage import aggregate_usage
+from app.sales_router import UNIFIED_INTENTS, execute_unified_plan
 from app.search_models import MAX_EXCLUDED_PRODUCTS
 from app.shopper_language import browse_words, spf_product
 from app.shopping_context import grounded_request, reconcile_plan
@@ -64,6 +68,9 @@ class CommerceTurnService:
         service_topics=(),
         prepare_commit=None,
         validated_plan=None,
+        portal=False,
+        user_id=None,
+        body=None,
     ) -> dict:
         timings = StageTimer()
         with timings.measure("context_seconds"):
@@ -125,6 +132,19 @@ class CommerceTurnService:
         if policy_reply or prepare_commit:
             # Emit only the final response once all requested steps have completed.
             emit = None
+        saved_summary = "" if turn.restart else (record.get("summary") or "")
+        decision_hint = None
+        routed_command = None
+        if (
+            self.settings.commerce_decision_routing
+            and not (validated_plan or turn.direct_reply or direct_plan(message) or catalog_plan)
+            and not (policy_reply or prepare_commit)
+        ):
+            decision_hint, route_usage = await decision_route_turn(
+                self.chat, state, message, dialogue, timings=timings
+            )
+            if route_usage is not None:
+                inference.append(route_usage)
         for attempt in range(attempts):
             if attempt:
                 self.state.metrics.increment("intent_repairs_total")
@@ -141,7 +161,13 @@ class CommerceTurnService:
                             plan, result = validated_plan, {}
                         else:
                             plan, result = await self.chat.shopping_plan(
-                                state, message, repair_reason, dialogue=dialogue
+                                state,
+                                message,
+                                repair_reason,
+                                dialogue=dialogue,
+                                summary=saved_summary,
+                                defaults=record.get("defaults"),
+                                routing_hint=decision_hint,
                             )
                 inference.append(result)
                 if turn.direct_reply:
@@ -156,7 +182,12 @@ class CommerceTurnService:
                             selected.shopping_clause = plan.shopping_clause
                             plan = selected
                     if act := dialogue_decision(state, plan, message):
-                        commerce = dialogue_turn(state, act)
+                        commerce = dialogue_turn(
+                            state,
+                            act,
+                            profile=record.get("defaults"),
+                            memory=record.get("memory"),
+                        )
                         plan = IntentPlan(
                             intent=commerce["action"],
                             evidence=message[:500],
@@ -173,6 +204,46 @@ class CommerceTurnService:
                         recommendation_requested=False,
                     )
                     break
+                if plan.intent in UNIFIED_INTENTS:
+                    if not evidence_ok(plan.evidence, message):
+                        raise IntentError("Intent lacks current-message evidence")
+                    routed = await execute_unified_plan(
+                        self.state,
+                        self.chat,
+                        record,
+                        state,
+                        plan,
+                        message,
+                        dialogue,
+                        identity,
+                        portal=portal,
+                        user_id=user_id,
+                        body=body,
+                        timings=timings,
+                    )
+                    if routed is not None:
+                        if "response" in routed:
+                            return routed["response"]
+                        if "rewrite_search" in routed:
+                            recall_msg, recall_plan = routed["rewrite_search"]
+                            return await self.process_message(
+                                record,
+                                recall_msg,
+                                identity,
+                                progress,
+                                emit,
+                                original_message=original_message or message,
+                                validated_plan=recall_plan,
+                                portal=portal,
+                                user_id=user_id,
+                                body=body,
+                            )
+                        inference.extend(routed.get("inference", []))
+                        routed_command = routed.get("command")
+                        commerce = routed["commerce"]
+                        if routed.get("allow_natural"):
+                            commerce["allow_natural"] = True
+                        break
                 guided = bool(
                     self.settings.commerce_sales_shortlists
                     and state.storefront_id
@@ -261,10 +332,39 @@ class CommerceTurnService:
                     "I couldn’t find any more matching options you haven’t seen in this chat. "
                     "Would you like to adjust a preference?"
                 )
+        memory_signal = None
+        if (
+            self.settings.commerce_decision_memory
+            and not turn.restart
+            and not commerce.get("shopping_reset")
+            and plan.intent != "reset"
+            and commerce.get("dialogue_act") not in {"thanks", "social", "check_in", "appreciation"}
+        ):
+            memory_signal, mem_usage = await decision_memory_signal(
+                self.chat, state, original_message or message, timings=timings
+            )
+            if mem_usage is not None:
+                inference.append(mem_usage)
+        update_session_brief(
+            state,
+            original_message or message,
+            plan,
+            commerce,
+            decision_signal=memory_signal,
+        )
+        concise_disclaimer = bool(
+            self.settings.commerce_concise_disclaimers
+            and state.disclaimer_shown
+            and commerce.get("products")
+        )
+        if commerce.get("products"):
+            state.disclaimer_shown = True
         commerce.update(
-            journey_stage={
+            journey_stage=commerce.get("journey_stage")
+            or {
                 "clarify": "discovery",
                 "compare": "comparison",
+                "consult": "consultation",
                 "details": "inspection",
                 "handoff": "exploration",
                 "recommend": "refinement"
@@ -275,6 +375,7 @@ class CommerceTurnService:
             preferences=preference_view(state),
             state_version=record["state_version"] + 1,
             intent_attempts=len(inference),
+            **({"decision_routing": decision_hint} if decision_hint else {}),
         )
         products_ready = timings.elapsed() if commerce.get("products") else None
         if turn.unseen or policy_reply or prepare_commit:
@@ -285,15 +386,43 @@ class CommerceTurnService:
             commerce,
             service_turn=bool(policy_reply or prepare_commit),
             validated_catalog=bool((catalog_plan or validated_plan) and not result or resolved),
+            decision_hint=decision_hint,
         )
+        commerce.pop("allow_natural", None)
         commerce["response_route"] = route
         inference.extend(
             await self._generate_reply(
-                state, turn, plan, commerce, timings, emit=emit, progress=progress
+                state,
+                turn,
+                plan,
+                commerce,
+                timings,
+                emit=emit,
+                progress=progress,
+                defaults=record.get("defaults"),
+                concise_disclaimer=concise_disclaimer,
             )
         )
+        if (
+            concise_disclaimer
+            and (commerce.get("answer_generation") or {}).get("status") != "generated"
+        ):
+            for suffix in (
+                "\nPrices are historical USD. Inventory is simulated.",
+                "\nPrices are historical USD. Stock is unverified.",
+                "\nPrices are historical USD; suitability and stock are unverified.",
+                "\nPrices are historical USD; suitability and current stock are unverified.",
+            ):
+                if commerce["reply"].endswith(suffix):
+                    commerce["reply"] = commerce["reply"][: -len(suffix)]
+                    break
         if not turn.restart:
             self._explain_memory(record, commerce)
+        next_summary = (
+            ""
+            if (commerce.get("shopping_reset") or plan.intent == "reset")
+            else build_rolling_summary(state)
+        )
         commerce["timings"] = {
             "stages_seconds": timings.snapshot(),
             "search_stages_seconds": {
@@ -318,11 +447,13 @@ class CommerceTurnService:
             "usage": aggregate_usage(inference),
         }
 
+        effective_command = routed_command or turn.command
+
         def finish(db):
             if record.get("memory"):
                 learn_feedback(db, record, state, original_message or message)
-            if turn.command:
-                self.state.store.update_defaults(db, record["owner_id"], turn.command)
+            if effective_command:
+                self.state.store.update_defaults(db, record["owner_id"], effective_command)
             if commit_action:
                 commit_action(db)
             if policy_reply:
@@ -342,9 +473,10 @@ class CommerceTurnService:
                 record["state_version"],
                 identity,
                 response,
+                summary=next_summary,
                 **(
                     {"before_persist": finish}
-                    if commit_action or policy_reply or turn.command or record.get("memory")
+                    if commit_action or policy_reply or effective_command or record.get("memory")
                     else {}
                 ),
             )
@@ -353,9 +485,23 @@ class CommerceTurnService:
         self.state.metrics.increment("turn_route_" + route["mode"] + "_total")
         return response
 
-    async def _generate_reply(self, state, turn, plan, commerce, timings, *, emit, progress):
+    async def _generate_reply(
+        self,
+        state,
+        turn,
+        plan,
+        commerce,
+        timings,
+        *,
+        emit,
+        progress,
+        defaults=None,
+        concise_disclaimer=False,
+    ):
         """Emit provisional cards and account for any optional writing or review calls."""
         route = commerce["response_route"]
+        if route["mode"] == "consult":
+            return []
         inference = []
         message, dialogue = turn.message, turn.dialogue
         has_cards = bool(commerce.get("products") or commerce.get("groups"))
@@ -390,7 +536,16 @@ class CommerceTurnService:
             if progress:
                 progress("Preparing your answer…")
             inference.extend(
-                await natural_answer(self.chat, state, message, commerce, dialogue, timings=timings)
+                await natural_answer(
+                    self.chat,
+                    state,
+                    message,
+                    commerce,
+                    dialogue,
+                    timings=timings,
+                    defaults=defaults,
+                    concise_disclaimer=concise_disclaimer,
+                )
             )
             generation = commerce["answer_generation"]
             if generation["status"] == "fallback":

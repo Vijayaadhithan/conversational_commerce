@@ -278,14 +278,15 @@ def store_reply(store, db, record, request, identity, reply, extra, *, shopping_
         "state_version": version,
         **extra,
     }
+    user_message = record.get("_display_message") or request.message
     db.execute(
         """UPDATE conversations SET updated_at=?,
            title=CASE WHEN title='Querix shopping demo' THEN ? ELSE title END WHERE id=?""",
-        (stamp, request.message[:80], cid),
+        (stamp, user_message[:80], cid),
     )
     db.execute(
         "INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user',?,?)",
-        (cid, request.message, stamp),
+        (cid, user_message, stamp),
     )
     assistant = db.execute(
         "INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'assistant',?,?)",

@@ -114,7 +114,10 @@ def _identity_filters(goal, clauses, values, snow_use):
             r"\bshirts?\b",
             r"\m(cufflinks?|cuff links?|tie clips?|tie bars?|collar stays?|shirt (stays?|clips?|extenders?|hangers?))\M",
         ),
-        (r"\bblazers?\b", r"\m(costumes?|dolls?|patches?|buttons? for blazers?)\M"),
+        (
+            r"\bblazers?\b",
+            r"\m(costumes?|dolls?|patches?|lapel pins?|brooch(es)?|badges?|medals?|buttons? for blazers?)\M",
+        ),
         (
             r"\b(pants|trousers)\b",
             r"\m(belts?|suspenders?|clips?|hangers?) for (jeans|pants|trousers)\M",

@@ -35,6 +35,15 @@ class Settings:
     commerce_decision_review: bool = field(
         default_factory=lambda: flag("COMMERCE_DECISION_REVIEW", "0")
     )
+    commerce_decision_routing: bool = field(
+        default_factory=lambda: flag("COMMERCE_DECISION_ROUTING", "0")
+    )
+    commerce_decision_memory: bool = field(
+        default_factory=lambda: flag("COMMERCE_DECISION_MEMORY", "0")
+    )
+    commerce_concise_disclaimers: bool = field(
+        default_factory=lambda: flag("COMMERCE_CONCISE_DISCLAIMERS", "0")
+    )
     commerce_flash_lite_backup: bool = field(
         default_factory=lambda: flag("COMMERCE_FLASH_LITE_BACKUP", "0")
     )
@@ -100,6 +109,8 @@ class Settings:
         return (
             self.commerce_decision_highlights
             or self.commerce_decision_review
+            or self.commerce_decision_routing
+            or self.commerce_decision_memory
             or self.commerce_flash_lite_backup
         )
 
