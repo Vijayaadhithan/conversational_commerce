@@ -26,7 +26,7 @@ async def google_request(chat, model, path, body, usage_keys):
         breaker.enter(key)
     ticket, successful = None, None
     try:
-        ticket = await asyncio.to_thread(reserve_call, "google", model, "llm")
+        ticket = await asyncio.to_thread(reserve_call, "google", model, "llm", body)
         result = await async_json(
             chat.state.commerce_google,
             "POST",

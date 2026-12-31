@@ -117,7 +117,7 @@ async def hosted_chat(client, settings, payload):
         breaker.enter(key)
     ticket, successful, cancelled = None, False, False
     try:
-        ticket = await asyncio.to_thread(reserve_call, settings.provider, model, "llm")
+        ticket = await asyncio.to_thread(reserve_call, settings.provider, model, "llm", body)
         async with asyncio.timeout(remaining_timeout(settings.timeout)):
             result = await async_json(
                 client,

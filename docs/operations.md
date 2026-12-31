@@ -658,11 +658,20 @@ the 1,000-call pool only covers other services such as hosted reranking. The
 per-user and spending caps continue across all services. Replace the retired
 COMMERCE_GOOGLE_DAILY_CALLS setting with the following limits when upgrading.
 
-| Service | Rolling 60 seconds | UTC day |
-| --- | --- | --- |
-| Gemini Decision | COMMERCE_DECISION_RPM=200 | COMMERCE_DECISION_RPD=10000 |
-| Gemini 3.5 Flash Lite | COMMERCE_FLASH_LITE_RPM=15 | COMMERCE_FLASH_LITE_RPD=500 |
-| All NVIDIA models combined | NVIDIA_RPM=40 | No provider-specific daily cap |
+| Service | Requests per minute | Input tokens per minute | Requests per Pacific day |
+| --- | --- | --- | --- |
+| Gemini Decision | COMMERCE_DECISION_RPM=200 | COMMERCE_DECISION_TPM=50000 | COMMERCE_DECISION_RPD=10000 |
+| Gemini 3.5 Flash Lite | COMMERCE_FLASH_LITE_RPM=15 | COMMERCE_FLASH_LITE_TPM=250000 | COMMERCE_FLASH_LITE_RPD=500 |
+| All NVIDIA models combined | NVIDIA_RPM=40 | No configured limit | No provider-specific daily cap |
+
+Both minute limits use the preceding 60 seconds, including across midnight.
+Google daily request limits reset at midnight in America/Los_Angeles, including
+daylight-saving transitions. App spending, per-user limits and usage reports
+continue to use UTC. The app initially reserves one input token per UTF-8 byte of
+the serialized request, including instructions and schemas. This conservative
+estimate can throttle a request early. Google's reported input count replaces
+the estimate when available. Missing usage keeps the reservation for the rest of
+the window. Output tokens do not count toward input TPM.
 
 Each reservation is checked atomically in the conversation database before dispatch.
 Workers sharing the database share these limits. Failed and ambiguous calls consume

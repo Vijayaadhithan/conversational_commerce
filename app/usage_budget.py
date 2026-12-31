@@ -3,15 +3,24 @@
 import math
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
 from app.request_runtime import check_deadline, usage_context
+from app.text_budget import byte_size
 
 DECISION_MODEL = "gemini-decision-1"
 FLASH_LITE_MODEL = "gemini-3.5-flash-lite"
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+
+def google_day_bounds(now):
+    """The two local midnights can be 23, 24 or 25 hours apart."""
+    start = datetime.fromtimestamp(now, PACIFIC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start.timestamp(), (start + timedelta(days=1)).timestamp()
 
 
 class ModelQuotaExceeded(HTTPException):
@@ -76,6 +85,10 @@ class UsageBudget:
                 quota("COMMERCE_FLASH_LITE_RPD", 500),
             ),
         }
+        self.google_tpm = {
+            DECISION_MODEL: quota("COMMERCE_DECISION_TPM", 50000),
+            FLASH_LITE_MODEL: quota("COMMERCE_FLASH_LITE_TPM", 250000),
+        }
         self.nvidia_rpm = quota("NVIDIA_RPM", 40)
         self.global_calls = int(number("API_DAILY_PROVIDER_CALLS", 1000))
         self.user_calls = int(number("API_USER_DAILY_PROVIDER_CALLS", 200))
@@ -102,9 +115,33 @@ class UsageBudget:
                 CREATE INDEX IF NOT EXISTS usage_day_owner ON provider_usage(day,owner);
                 CREATE INDEX IF NOT EXISTS usage_provider_time ON provider_usage(provider,created_at);
                 CREATE INDEX IF NOT EXISTS usage_model_day ON provider_usage(provider,model,day);
+                CREATE INDEX IF NOT EXISTS usage_model_time ON provider_usage(provider,model,created_at);
+                CREATE TABLE IF NOT EXISTS input_token_reservations (
+                    usage_id TEXT PRIMARY KEY REFERENCES provider_usage(id) ON DELETE CASCADE,
+                    estimated_tokens INTEGER NOT NULL CHECK(estimated_tokens > 0));
             """)
 
-    def _check_quota(self, db, provider, model, now, day):
+    def _check_input_tokens(self, db, model, now, input_tokens):
+        if type(input_tokens) is not int or input_tokens <= 0:
+            raise ValueError("Google input token reservation required")
+        limit = self.google_tpm[model]
+        if input_tokens > limit:
+            raise HTTPException(413, "Input exceeds the model's entire minute allowance")
+        # Read newest first. The first row that exceeds the available budget
+        # is the last reservation that must age out for this request to fit.
+        remaining = limit - input_tokens
+        for stamp, tokens in db.execute(
+            "SELECT u.created_at, coalesce(u.prompt_tokens, r.estimated_tokens, 0) "
+            "FROM provider_usage u LEFT JOIN input_token_reservations r ON u.id=r.usage_id "
+            "WHERE u.provider='google' AND u.model=? AND u.created_at>? "
+            "ORDER BY u.created_at DESC",
+            (model, now - 60),
+        ):
+            remaining -= tokens
+            if remaining < 0:
+                raise ModelQuotaExceeded("Input tokens per minute", stamp + 60 - now)
+
+    def _check_quota(self, db, provider, model, now, input_tokens):
         """Count actual dispatch reservations, including pending and failed calls."""
         if provider == "nvidia":
             # All NVIDIA planner and writer variants share the account limit.
@@ -116,11 +153,14 @@ class UsageBudget:
         else:
             return False
         if daily is not None:
+            start, reset = google_day_bounds(now)
             used = db.execute(
-                f"SELECT count(*) FROM provider_usage WHERE {where} AND day=?", (*args, day)
+                f"SELECT count(*) FROM provider_usage WHERE {where} AND created_at>=? AND created_at<?",
+                (*args, start, reset),
             ).fetchone()[0]
             if used >= daily:
-                raise ModelQuotaExceeded("Daily", 86400 - now % 86400)
+                raise ModelQuotaExceeded("Daily", reset - now)
+            self._check_input_tokens(db, model, now, input_tokens)
         # The Nth newest reservation leaves the rolling window first, even
         # when an operator has just lowered the configured limit.
         full = db.execute(
@@ -132,7 +172,7 @@ class UsageBudget:
             raise ModelQuotaExceeded("Per-minute", full[0] + 60 - now)
         return True
 
-    def reserve(self, owner, provider, model, operation):
+    def reserve(self, owner, provider, model, operation, *, input_tokens=None):
         check_deadline()
         reserve = math.ceil(self.reserve_usd[operation] * 1_000_000)
         with self.store.connect() as db:
@@ -140,7 +180,7 @@ class UsageBudget:
             check_deadline()
             now = time.time()
             day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
-            metered = self._check_quota(db, provider, model, now, day)
+            metered = self._check_quota(db, provider, model, now, input_tokens)
             # In independent mode, keep the deployment cap on remaining services.
             # User and monetary limits still cover every call.
             if self.global_calls and not (self.independent and metered):
@@ -186,6 +226,11 @@ class UsageBudget:
                     reserve,
                 ),
             )
+            if provider == "google" and metered:
+                # Side table keeps the original ledger compatible with rollback images.
+                db.execute(
+                    "INSERT INTO input_token_reservations VALUES (?,?)", (identity, input_tokens)
+                )
         return identity
 
     def finish(self, identity, usage=None):
@@ -198,6 +243,13 @@ class UsageBudget:
                 tokens = usage.get("rerank_tokens")
                 known = type(tokens) is int and 0 <= tokens < 2**63
                 counts = [tokens, None]
+            # An input count can be reported without an output count. Keep it
+            # for TPM accounting even when total cost remains unknown.
+            if row["provider"] == "google" and (
+                type(counts[0]) is not int or not 0 < counts[0] < 2**63
+            ):
+                counts[0] = None
+                known = False
             charge = row["reserved_microusd"]
             if known and row["operation"] == "llm" and (self.input_rate or self.output_rate):
                 charge = math.ceil(counts[0] * self.input_rate + counts[1] * self.output_rate)
@@ -206,7 +258,7 @@ class UsageBudget:
                 (
                     "reported" if known else "unknown",
                     charge,
-                    counts[0] if known else None,
+                    counts[0] if known or row["provider"] == "google" else None,
                     counts[1] if known else None,
                     identity,
                 ),
@@ -233,12 +285,20 @@ class UsageBudget:
             }
 
 
-def reserve_call(provider, model, operation):
+def reserve_call(provider, model, operation, body=None):
     check_deadline()
     context = usage_context.get()
     if context is None:
         return None
     budget, owner = context
+    if provider == "google" and model in budget.google_tpm:
+        if body is None:
+            raise ValueError("Missing Google request body")
+        # Bound the complete text request, including instructions, questions
+        # and schemas. Reconcile against prompt_tokens once Google responds.
+        return budget, budget.reserve(
+            owner, provider, model, operation, input_tokens=byte_size(body)
+        )
     return budget, budget.reserve(owner, provider, model, operation)
 
 

@@ -62,7 +62,9 @@ async def selection_stream(chat, messages, schema):
     ticket = None
     try:
         if not local:
-            ticket = await asyncio.to_thread(reserve_call, settings.provider, settings.model, "llm")
+            ticket = await asyncio.to_thread(
+                reserve_call, settings.provider, settings.model, "llm", body
+            )
         # Bound total time as well as inactivity; a summary must not stall a valid result.
         async with asyncio.timeout(remaining_timeout(min(settings.timeout, 30))):
             async with chat.state.ollama.stream(
