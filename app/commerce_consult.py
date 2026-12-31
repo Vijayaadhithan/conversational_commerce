@@ -243,7 +243,7 @@ async def consultative_answer(
                 model_metadata["writer_backup_model"] = FLASH_LITE_MODEL
                 failure_stage = "backup_consult_generation"
                 with timings.measure("backup_generation_seconds"):
-                    async with asyncio.timeout(min(3, available)):
+                    async with asyncio.timeout(available):
                         result = await _flash_lite_consult(
                             chat, CONSULT_PROMPT, context, min(450, settings.max_tokens)
                         )

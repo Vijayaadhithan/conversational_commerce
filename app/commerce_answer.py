@@ -348,7 +348,7 @@ async def natural_answer(
                 model_metadata["writer_backup_model"] = FLASH_LITE_MODEL
                 failure_stage = "backup_generation_request"
                 with timings.measure("backup_generation_seconds"):
-                    async with asyncio.timeout(min(3, available)):
+                    async with asyncio.timeout(available):
                         result = await flash_lite_answer(
                             chat, writer_prompt, context, min(500, settings.max_tokens)
                         )

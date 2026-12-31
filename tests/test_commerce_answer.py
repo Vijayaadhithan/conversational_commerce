@@ -139,6 +139,33 @@ def test_decision_reviews_primary_or_backup_and_rejects_uncertain_answers(nvidia
     assert any(row.get("eval_count") == 0 for row in usage)
 
 
+def test_flash_writer_can_use_remaining_budget_after_immediate_quota_rejection(monkeypatch):
+    state, value = recommendation()
+    chat, _ = fake_chat(
+        [HTTPException(503), APPROVED],
+        provider="nvidia",
+        commerce_flash_lite_backup=True,
+        commerce_answer_timeout=8,
+        commerce_decision_review=False,
+    )
+
+    async def slow_backup(*args):
+        await asyncio.sleep(3.1)
+        return {
+            "done": True,
+            "message": {
+                "content": json.dumps(
+                    sentence("Option 1 has listing wording about dry skin.", "p1")
+                )
+            },
+        }
+
+    monkeypatch.setattr("app.commerce_answer.flash_lite_answer", slow_backup)
+    asyncio.run(natural_answer(chat, state, "Why these?", value))
+    assert value["answer_generation"]["status"] == "generated"
+    assert value["answer_generation"]["writer_backup_model"] == "gemini-3.5-flash-lite"
+
+
 def test_decision_cooldown_and_persistent_daily_limit_leave_flash_available(tmp_path, monkeypatch):
     monkeypatch.setenv("COMMERCE_DECISION_RPD", "1")
     store = Store(tmp_path / "local.sqlite3")
