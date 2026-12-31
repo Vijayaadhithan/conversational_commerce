@@ -1,5 +1,6 @@
 """Model inference, intent extraction, and conversation memory."""
 
+import json
 import time
 
 import httpx
@@ -9,6 +10,7 @@ from starlette.datastructures import State
 from app.catalog import strict_json
 from app.commerce_errors import InvalidShoppingIntent
 from app.commerce_goals import snow_results_correction
+from app.commerce_google import FLASH_LITE_MODEL, flash_lite_json
 from app.commerce_inspection import followup_plan
 from app.commerce_intent import direct_plan, preserve_literal_metal_goal, style_refinement_plan
 from app.commerce_intent_rules import (
@@ -294,22 +296,41 @@ class ChatService:
             proposed = messages[:-1] + examples[index : index + 2] + messages[-1:]
             if byte_size(proposed) + byte_size(schema) <= self.settings.prompt_budget:
                 messages = proposed
-        result = await self.model_request(
-            "POST",
-            "/api/chat",
-            json={
-                "model": self.settings.commerce_planner_model or self.settings.model,
-                "messages": messages,
-                "format": schema,
-                "stream": False,
-                "keep_alive": self.settings.keep_alive,
-                "options": {
-                    "temperature": 0,
-                    "num_ctx": self.settings.context_size,
-                    "num_predict": self.settings.max_tokens,
+        try:
+            result = await self.model_request(
+                "POST",
+                "/api/chat",
+                json={
+                    "model": self.settings.commerce_planner_model or self.settings.model,
+                    "messages": messages,
+                    "format": schema,
+                    "stream": False,
+                    "keep_alive": self.settings.keep_alive,
+                    "options": {
+                        "temperature": 0,
+                        "num_ctx": self.settings.context_size,
+                        "num_predict": self.settings.max_tokens,
+                    },
                 },
-            },
-        )
+            )
+        except HTTPException as exc:
+            if (
+                exc.status_code != 503
+                or self.settings.provider != "nvidia"
+                or not self.settings.commerce_flash_lite_backup
+            ):
+                raise
+            # Carry the same instructions and evidence into the existing IntentPlan
+            # validation path. Never retry a user or deployment budget rejection.
+            prompt = "\n".join(m["content"] for m in messages if m["role"] == "system")
+            prompt += "\nReturn only JSON matching this schema: " + json.dumps(schema)
+            context = [m for m in messages if m["role"] != "system"]
+            try:
+                result = await flash_lite_json(self, prompt, context, self.settings.max_tokens)
+            except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+                raise HTTPException(502, "Invalid backup planner response") from None
+            result["planner_backup_model"] = FLASH_LITE_MODEL
+            self.state.metrics.increment("planner_backup_total")
         try:
             if result.get("done") is not True or result.get("done_reason") == "length":
                 raise ValueError("Incomplete extraction")

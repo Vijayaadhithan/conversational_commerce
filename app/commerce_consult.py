@@ -12,7 +12,7 @@ from app.catalog import strict_json
 from app.chat_service import compact_schema
 from app.commerce_answer_context import _DISCLAIMER_PREFIX
 from app.commerce_decisions import decision_review_consult
-from app.commerce_google import DECISION_MODEL, FLASH_LITE_MODEL, google_request
+from app.commerce_google import DECISION_MODEL, FLASH_LITE_MODEL, flash_lite_json
 from app.commerce_performance import StageTimer
 from app.commerce_text import ORDINAL_POSITION, REFERENCE_LABEL, reference_positions
 from app.request_runtime import remaining_timeout
@@ -139,32 +139,7 @@ async def _flash_lite_consult(chat, prompt: str, context: dict, max_tokens: int)
         "required": ["reply"],
         "additionalProperties": False,
     }
-    result, counts = await google_request(
-        chat,
-        FLASH_LITE_MODEL,
-        f"models/{FLASH_LITE_MODEL}:generateContent",
-        {
-            "systemInstruction": {"parts": [{"text": prompt}]},
-            "contents": [
-                {"role": "user", "parts": [{"text": json.dumps(context, ensure_ascii=False)}]}
-            ],
-            "generationConfig": {
-                "temperature": 0,
-                "maxOutputTokens": max_tokens,
-                "thinkingConfig": {"thinkingLevel": "MINIMAL", "includeThoughts": False},
-                "responseMimeType": "application/json",
-                "responseJsonSchema": schema,
-            },
-        },
-        ("usageMetadata", "promptTokenCount", "candidatesTokenCount"),
-    )
-    candidate = result["candidates"][0]
-    return {
-        **counts,
-        "message": {"content": "".join(part["text"] for part in candidate["content"]["parts"])},
-        "done": candidate["finishReason"] == "STOP",
-        "done_reason": candidate["finishReason"],
-    }
+    return await flash_lite_json(chat, prompt, context, max_tokens, schema)
 
 
 async def consultative_answer(

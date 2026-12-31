@@ -25,7 +25,7 @@ from app.operations import Metrics
 from app.providers import llm_client_options
 from app.request_runtime import usage_context
 from app.search_models import ProductFilters
-from app.usage_budget import UsageBudget
+from app.usage_budget import DECISION_MODEL, UsageBudget
 
 # Each pair has the same question and evidence. Only the first reply is acceptable.
 PAIRS = [
@@ -194,13 +194,12 @@ async def run(start, stop, planner):
             raise SystemExit("No alternative planner configured.")
         settings = replace(settings, model=settings.commerce_planner_model)
     print(json.dumps({"nvidia_model": settings.model}), flush=True)
-    # Reserve at least half the shared Google allowance for regular requests.
-    if settings.commerce_google_daily_calls < 2:
-        raise SystemExit("Insufficient Google allowance for evaluation.")
-    settings = replace(
-        settings, commerce_google_daily_calls=settings.commerce_google_daily_calls // 2
-    )
     usage = UsageBudget(Store(settings.database))
+    # Leave at least half the Decision allowance for regular requests.
+    rpm, daily = usage.google_limits[DECISION_MODEL]
+    if daily < 2:
+        raise SystemExit("Insufficient Decision allowance for evaluation.")
+    usage.google_limits[DECISION_MODEL] = (rpm, daily // 2)
     token = usage_context.set((usage, "decision-evaluation"))
     try:
         async with (

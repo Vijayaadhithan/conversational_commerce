@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from app.provider_safety import async_json, circuit
 from app.request_runtime import remaining_timeout
-from app.usage_budget import finish_call, reserve_call
+from app.usage_budget import ModelQuotaExceeded, finish_call, reserve_call
 
 LLM_ENDPOINTS = {
     "nvidia": "https://integrate.api.nvidia.com/v1/",
@@ -112,8 +112,9 @@ async def hosted_chat(client, settings, payload):
         body["response_format"] = {"type": "json_object"}
     body.update(hosted_options(settings.provider))
     breaker = circuit()
+    key = (settings.provider, model) if settings.provider == "google" else settings.provider
     if breaker:
-        breaker.enter(settings.provider)
+        breaker.enter(key)
     ticket, successful, cancelled = None, False, False
     try:
         ticket = await asyncio.to_thread(reserve_call, settings.provider, model, "llm")
@@ -142,6 +143,13 @@ async def hosted_chat(client, settings, payload):
         await asyncio.to_thread(finish_call, ticket, output)
         successful = True
         return output
+    except ModelQuotaExceeded as exc:
+        if settings.provider != "nvidia":
+            raise
+        # Match the hosted 429 contract so the optional writer can use Flash Lite.
+        raise HTTPException(
+            503, "Model provider temporarily unavailable", headers=exc.headers
+        ) from None
     except asyncio.CancelledError:
         # Planner/answer budgets and disconnected callers cancel this coroutine.
         # Keep the circuit for actual transport/provider failures, not local budgets.
@@ -155,6 +163,8 @@ async def hosted_chat(client, settings, payload):
         if exc.response.status_code == 429 or exc.response.status_code >= 500:
             retry = exc.response.headers.get("Retry-After", "5")
             retry = str(min(300, max(1, int(retry)))) if retry.isdigit() and len(retry) < 8 else "5"
+            if breaker and exc.response.status_code == 429:
+                breaker.rate_limited(key, int(retry))
             raise HTTPException(
                 503,
                 "Model provider temporarily unavailable; retry with the same request key",
@@ -170,7 +180,7 @@ async def hosted_chat(client, settings, payload):
         ) from None
     finally:
         if breaker:
-            breaker.finish(settings.provider, None if cancelled else successful or ticket is None)
+            breaker.finish(key, None if cancelled or ticket is None else successful)
 
 
 async def probe_llm(client, provider, model):

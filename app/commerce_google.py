@@ -9,10 +9,7 @@ from fastapi import HTTPException
 from app.provider_safety import async_json, circuit
 from app.providers import credential
 from app.request_runtime import remaining_timeout
-from app.usage_budget import finish_call, reserve_call
-
-DECISION_MODEL = "gemini-decision-1"
-FLASH_LITE_MODEL = "gemini-3.5-flash-lite"
+from app.usage_budget import DECISION_MODEL, FLASH_LITE_MODEL, finish_call, reserve_call
 
 
 def google_client_options():
@@ -24,17 +21,12 @@ def google_client_options():
 
 async def google_request(chat, model, path, body, usage_keys):
     breaker = circuit()
+    key = ("google", model)
     if breaker:
-        breaker.enter("google")
+        breaker.enter(key)
     ticket, successful = None, None
     try:
-        ticket = await asyncio.to_thread(
-            reserve_call,
-            "google",
-            model,
-            "llm",
-            provider_limit=chat.settings.commerce_google_daily_calls,
-        )
+        ticket = await asyncio.to_thread(reserve_call, "google", model, "llm")
         result = await async_json(
             chat.state.commerce_google,
             "POST",
@@ -60,7 +52,7 @@ async def google_request(chat, model, path, body, usage_keys):
                 seconds = (
                     int(retry) if len(retry) <= 4 and retry.isascii() and retry.isdecimal() else 60
                 )
-                breaker.rate_limited("google", max(60, min(seconds, 3600)))
+                breaker.rate_limited(key, max(60, min(seconds, 3600)))
             raise HTTPException(429, "Gemini quota reached") from None
         successful = False
         raise HTTPException(503 if status >= 500 else 502, "Gemini request failed") from None
@@ -76,7 +68,7 @@ async def google_request(chat, model, path, body, usage_keys):
     finally:
         if breaker:
             # A caller deadline or locally exhausted budget is not a provider failure.
-            breaker.finish("google", successful)
+            breaker.finish(key, successful)
 
 
 async def decisions(chat, context, questions):
@@ -116,6 +108,18 @@ async def flash_lite_answer(chat, prompt, context, tokens):
         "required": ["sentences"],
         "additionalProperties": False,
     }
+    return await flash_lite_json(chat, prompt, context, tokens, schema)
+
+
+async def flash_lite_json(chat, prompt, context, tokens, schema=None):
+    generation = {
+        "temperature": 0,
+        "maxOutputTokens": tokens,
+        "thinkingConfig": {"thinkingLevel": "MINIMAL", "includeThoughts": False},
+        "responseMimeType": "application/json",
+    }
+    if schema:
+        generation["responseJsonSchema"] = schema
     result, counts = await google_request(
         chat,
         FLASH_LITE_MODEL,
@@ -125,13 +129,7 @@ async def flash_lite_answer(chat, prompt, context, tokens):
             "contents": [
                 {"role": "user", "parts": [{"text": json.dumps(context, ensure_ascii=False)}]}
             ],
-            "generationConfig": {
-                "temperature": 0,
-                "maxOutputTokens": tokens,
-                "thinkingConfig": {"thinkingLevel": "MINIMAL", "includeThoughts": False},
-                "responseMimeType": "application/json",
-                "responseJsonSchema": schema,
-            },
+            "generationConfig": generation,
         },
         ("usageMetadata", "promptTokenCount", "candidatesTokenCount"),
     )

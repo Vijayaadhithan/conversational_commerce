@@ -139,14 +139,22 @@ def test_decision_reviews_primary_or_backup_and_rejects_uncertain_answers(nvidia
     assert any(row.get("eval_count") == 0 for row in usage)
 
 
-def test_google_quota_blocks_flash_and_the_daily_cap_survives_a_new_budget(tmp_path):
+def test_decision_cooldown_and_persistent_daily_limit_leave_flash_available(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMERCE_DECISION_RPD", "1")
     store = Store(tmp_path / "local.sqlite3")
     budget = UsageBudget(store)
-    chat, _ = fake_chat([], commerce_google_daily_calls=1)
+    chat, _ = fake_chat([])
     calls = []
 
     def respond(request):
         calls.append(request.url.path)
+        if request.url.path.endswith(":generateContent"):
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [{"content": {"parts": [{"text": "{}"}]}, "finishReason": "STOP"}]
+                },
+            )
         return httpx.Response(429, headers={"Retry-After": "5"})
 
     async def run():
@@ -159,19 +167,24 @@ def test_google_quota_blocks_flash_and_the_daily_cap_survives_a_new_budget(tmp_p
                 with pytest.raises(HTTPException, match="Gemini quota reached"):
                     await decisions(chat, {}, {})
                 with pytest.raises(HTTPException, match="Provider temporarily unavailable"):
-                    await flash_lite_answer(chat, "", {}, 50)
+                    await decisions(chat, {}, {})
+                assert (await flash_lite_answer(chat, "", {}, 50))["done"]
                 assert budget.reserve("shopper", "nvidia", "primary", "llm")
             finally:
                 usage_context.reset(context)
             context = usage_context.set((UsageBudget(store), "another-shopper"))
             try:
-                with pytest.raises(HTTPException, match="Daily Google usage budget reached"):
-                    await flash_lite_answer(chat, "", {}, 50)
+                with pytest.raises(HTTPException, match="Daily model quota reached"):
+                    await decisions(chat, {}, {})
+                assert (await flash_lite_answer(chat, "", {}, 50))["done"]
             finally:
                 usage_context.reset(context)
 
     asyncio.run(run())
-    assert calls == ["/v1beta/decisions"]
+    assert calls == [
+        "/v1beta/decisions",
+        *["/v1beta/models/gemini-3.5-flash-lite:generateContent"] * 2,
+    ]
 
 
 def test_budget_and_timeout_fall_back_without_partial_text():

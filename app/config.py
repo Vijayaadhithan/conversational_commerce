@@ -47,9 +47,6 @@ class Settings:
     commerce_flash_lite_backup: bool = field(
         default_factory=lambda: flag("COMMERCE_FLASH_LITE_BACKUP", "0")
     )
-    commerce_google_daily_calls: int = field(
-        default_factory=lambda: int(os.getenv("COMMERCE_GOOGLE_DAILY_CALLS", "60"))
-    )
     commerce_sales_shortlists: bool = field(
         default_factory=lambda: flag("COMMERCE_SALES_SHORTLISTS", "0")
     )
@@ -96,8 +93,6 @@ class Settings:
     )
 
     def __post_init__(self):
-        if self.commerce_google_daily_calls < 1:
-            raise ValueError("COMMERCE_GOOGLE_DAILY_CALLS must be positive")
         if (
             not isfinite(self.commerce_planner_budget)
             or not 0 <= self.commerce_planner_budget <= 60

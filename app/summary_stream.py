@@ -54,8 +54,11 @@ async def selection_stream(chat, messages, schema):
         body.update(hosted_options(settings.provider))
     size, done = 0, False
     breaker = circuit() if not local else None
+    key = (
+        (settings.provider, settings.model) if settings.provider == "google" else settings.provider
+    )
     if breaker:
-        breaker.enter(settings.provider)
+        breaker.enter(key)
     ticket = None
     try:
         if not local:
@@ -123,5 +126,5 @@ async def selection_stream(chat, messages, schema):
         raise SummaryStreamError("Summary unavailable") from exc
     finally:
         if breaker:
-            breaker.finish(settings.provider, done or ticket is None)
+            breaker.finish(key, done if ticket else None)
         chat.state.metrics.increment(metric + "_seconds_total", time.monotonic() - started)

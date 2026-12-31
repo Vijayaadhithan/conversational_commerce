@@ -543,15 +543,18 @@ files mode 0600 and out of Git, images and logs. Do not print expanded Compose s
 Hosted adapters verify HTTPS, use bounded requests and sanitized errors, and send keys
 in headers. Queries/catalog excerpts go to selected embedding/ranking providers;
 conversation context goes to the LLM provider. With `COMMERCE_FLASH_LITE_BACKUP=1`,
-eligible NVIDIA writer timeouts or service outages may send the latest message and
-facts to Google for backup writing.
+NVIDIA writer timeouts, service outages and quota limits may send the latest message
+and facts to Google for backup writing. On NVIDIA quota or availability errors the
+shopping planner can also send its prompt, recent dialogue and shopping context to
+Flash Lite. The same intent schema, evidence checks and action validation apply.
+If both planners are unavailable, retry using the same key.
 
 With `COMMERCE_DECISION_REVIEW=1`, eligible generated answers go to Gemini Decision
 with their cited facts and latest request. The three checks each need a score of at
 least 0.8. Rejection, missing scores, timeouts and exhausted quota retain the original
-code-rendered reply. Fast responses skip review. Decision review, optional highlight
-selection and Flash Lite share `COMMERCE_GOOGLE_DAILY_CALLS` (60 per UTC day on the
-demo). Monitor `commerce_decision_review_approved_total`, `commerce_decision_review_rejected_total`
+code-rendered reply. Fast responses skip review. Decision routing, memory, review and
+highlight selection all use the Decision quota. Flash Lite has its own quota and
+cooldown. Monitor `commerce_decision_review_approved_total`, `commerce_decision_review_rejected_total`
 and `commerce_decision_review_unavailable_total` alongside `commerce_grounded_answer_fallback_total`.
 Writer or evidence failures before review only contribute to the latter.
 
@@ -650,8 +653,20 @@ Use backoff with the same key. A disconnected client does not release capacity
 while underlying work continues. Proxy connection/TLS limits remain host responsibilities.
 
 Hosted generation/reranking calls reserve durable usage before dispatch. Default
-UTC-day call caps are 1,000 global and 200 per user. Failed/ambiguous calls still
-consume allowance; completed replays do not. Embeddings and standalone scripts are
+UTC-day call caps are 1,000 global and 200 per user. With API_INDEPENDENT_MODEL_LIMITS=1
+the 1,000-call pool only covers other services such as hosted reranking. The
+per-user and spending caps continue across all services. Replace the retired
+COMMERCE_GOOGLE_DAILY_CALLS setting with the following limits when upgrading.
+
+| Service | Rolling 60 seconds | UTC day |
+| --- | --- | --- |
+| Gemini Decision | COMMERCE_DECISION_RPM=200 | COMMERCE_DECISION_RPD=10000 |
+| Gemini 3.5 Flash Lite | COMMERCE_FLASH_LITE_RPM=15 | COMMERCE_FLASH_LITE_RPD=500 |
+| All NVIDIA models combined | NVIDIA_RPM=40 | No provider-specific daily cap |
+
+Each reservation is checked atomically in the conversation database before dispatch.
+Workers sharing the database share these limits. Failed and ambiguous calls consume
+allowance. Completed replays do not. Embeddings and standalone scripts are
 outside this ledger. Optional USD budgets require conservative positive reserves;
 they are estimates, not guaranteed provider billing caps. `/ops/usage` is admin-only.
 
@@ -831,4 +846,4 @@ Run `python -m scripts.evaluate_decisions --live` with the configured providers.
 Use `--planner` to compare the NVIDIA planner when it differs from the writer.
 Use `--start 0 --stop 2` to run only the first good/bad pair. The script charges
 the normal usage ledger, stops on an unavailable review, and reserves half the
-Google daily allowance for other work. A full run uses 20 calls per reviewer.
+Decision daily allowance for other work. A full run uses 20 calls per reviewer.
